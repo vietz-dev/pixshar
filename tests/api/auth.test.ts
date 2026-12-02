@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { API, ADMIN_EMAIL, ADMIN_PASSWORD, ORIGIN_HEADERS, authedFetch, signInAdmin } from "./helpers.js";
+import {
+  API,
+  ADMIN_EMAIL,
+  ADMIN_PASSWORD,
+  ORIGIN_HEADERS,
+  authedFetch,
+  signInAdmin,
+} from "./helpers.js";
 
 describe("Authentication", () => {
   describe("Given valid admin credentials", () => {
@@ -17,7 +24,9 @@ describe("Authentication", () => {
         expect(body.user.email).toBe(ADMIN_EMAIL);
 
         const cookies = res.headers.getSetCookie();
-        const hasSessionCookie = cookies.some((c) => /^(?:__Secure-)?better-auth\.session_token=/.test(c));
+        const hasSessionCookie = cookies.some((c) =>
+          /^(?:__Secure-)?better-auth\.session_token=/.test(c),
+        );
         expect(hasSessionCookie).toBe(true);
       });
     });
