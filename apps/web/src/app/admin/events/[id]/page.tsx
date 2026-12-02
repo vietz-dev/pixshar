@@ -26,7 +26,7 @@ import PhotoGrid from "../../../../components/PhotoGrid";
 import Lightbox from "../../../../components/Lightbox";
 import DownloadButton from "../../../../components/DownloadButton";
 import DownloadPanel from "../../../../components/DownloadPanel";
-import AlertDialog from "../../../../components/AlertDialog";
+import AlertDialog from "@/components/AlertDialog";
 import UploadTray, { UploadItem, randomTint } from "../../../../components/UploadTray";
 import { presignedUpload } from "../../../../lib/uploadClient";
 

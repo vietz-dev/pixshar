@@ -4,11 +4,10 @@
  * rate limiter from parallel/sequential signInAdmin() calls across suites.
  */
 import { writeFileSync } from "node:fs";
-import { ADMIN_COOKIE_PATH } from "./helpers.js";
+import { ADMIN_COOKIE_PATH, API, ORIGIN_HEADERS } from "./helpers.js";
 
-const SIGN_IN_URL = "http://localhost:3001/api/auth/sign-in/email";
+const SIGN_IN_URL = `${API}/api/auth/sign-in/email`;
 const SIGN_IN_BODY = JSON.stringify({ email: "admin@example.com", password: "changeme" });
-const SIGN_IN_HEADERS = { "Content-Type": "application/json", Origin: "http://localhost:3000" };
 
 export async function setup() {
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -23,7 +22,7 @@ export async function setup() {
 
     const res = await fetch(SIGN_IN_URL, {
       method: "POST",
-      headers: SIGN_IN_HEADERS,
+      headers: ORIGIN_HEADERS,
       body: SIGN_IN_BODY,
     });
 

@@ -31,7 +31,6 @@ export default function LoginPage() {
       }
 
       router.push("/admin");
-      router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("loginFailed"));
     } finally {

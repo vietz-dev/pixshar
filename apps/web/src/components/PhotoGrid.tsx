@@ -51,6 +51,35 @@ function getLayoutParams(
   return { cols, itemW, rowH: itemW };
 }
 
+const imgOrPlaceholder = (p: GridPhoto) => {
+  if (p.thumbUrl) {
+    return (
+      <LazyImage
+        src={p.thumbUrl}
+        placeholderDataUrl={p.placeholderDataUrl ?? null}
+        alt={p.photographerName || ""}
+        objectFit="cover"
+      />
+    );
+  }
+  return (
+    <Flex w="100%" h="100%" bg="bg" color="fgSubtle" align="center" justify="center">
+      <svg
+        width="20"
+        height="20"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      >
+        <rect x="3" y="3" width="18" height="18" rx="2" />
+        <circle cx="8.5" cy="8.5" r="1.5" />
+        <path d="m21 15-5-5L5 21" />
+      </svg>
+    </Flex>
+  );
+};
+
 export default function PhotoGrid({
   photos,
   layout,
@@ -61,6 +90,7 @@ export default function PhotoGrid({
   onToggleSelect,
 }: PhotoGridProps) {
   const t = useTranslations("photoGrid");
+  const tCommon = useTranslations("common");
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerWidth, setContainerWidth] = useState(800);
   const [scrollMargin, setScrollMargin] = useState(0);
@@ -144,7 +174,8 @@ export default function PhotoGrid({
 
   const deleteBtn = (photoId: string) => (
     <chakra.button
-      data-del
+      type="button"
+      aria-label={t("deletePhoto")}
       onClick={(e) => {
         e.stopPropagation();
         onDelete?.(photoId);
@@ -161,7 +192,9 @@ export default function PhotoGrid({
       alignItems="center"
       justifyContent="center"
       cursor="pointer"
-      opacity="0"
+      opacity={{ base: 1, md: 0 }}
+      _groupHover={{ opacity: 1 }}
+      _focusVisible={{ opacity: 1 }}
       transition="opacity .15s"
       zIndex={2}
       _hover={{ bg: "rgba(185,28,28,.9)" }}
@@ -178,35 +211,6 @@ export default function PhotoGrid({
       </svg>
     </chakra.button>
   );
-
-  const imgOrPlaceholder = (p: GridPhoto) => {
-    if (p.thumbUrl) {
-      return (
-        <LazyImage
-          src={p.thumbUrl}
-          placeholderDataUrl={p.placeholderDataUrl ?? null}
-          alt={p.photographerName || ""}
-          objectFit="cover"
-        />
-      );
-    }
-    return (
-      <Flex w="100%" h="100%" bg="bg" color="fgSubtle" align="center" justify="center">
-        <svg
-          width="20"
-          height="20"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-        >
-          <rect x="3" y="3" width="18" height="18" rx="2" />
-          <circle cx="8.5" cy="8.5" r="1.5" />
-          <path d="m21 15-5-5L5 21" />
-        </svg>
-      </Flex>
-    );
-  };
 
   const statusBadge = (p: GridPhoto) =>
     p.status && p.status !== "PROCESSED" ? (
@@ -268,8 +272,10 @@ export default function PhotoGrid({
               {rowPhotos.map((p, col) => {
                 const globalIndex = vRow.index * cols + col;
                 return (
-                  <div
+                  <chakra.div
                     key={p.id}
+                    data-group=""
+                    _hover={!selectable ? commonHover : undefined}
                     style={{
                       ...(isJustified
                         ? { flex: "1 1 200px", minWidth: 90, height: rowH }
@@ -283,39 +289,34 @@ export default function PhotoGrid({
                         selectable && selectedIds?.has(p.id) ? "2.5px solid #2563eb" : "none",
                       outlineOffset: -2,
                     }}
-                    onMouseEnter={(e) => {
-                      if (!selectable) {
-                        const s = e.currentTarget.style;
-                        s.transform = commonHover.transform;
-                        s.boxShadow = commonHover.boxShadow;
-                        s.filter = commonHover.filter;
-                      }
-                      const btn = e.currentTarget.querySelector("[data-del]") as HTMLElement;
-                      if (btn) btn.style.opacity = "1";
-                    }}
-                    onMouseLeave={(e) => {
-                      const s = e.currentTarget.style;
-                      s.transform = "";
-                      s.boxShadow = "";
-                      s.filter = "";
-                      const btn = e.currentTarget.querySelector("[data-del]") as HTMLElement;
-                      if (btn) btn.style.opacity = "0";
-                    }}
                   >
-                    <div
+                    {imgOrPlaceholder(p)}
+                    {statusBadge(p)}
+                    {selectable && selectCheckbox(p.id)}
+                    <chakra.button
+                      type="button"
+                      position="absolute"
+                      inset="0"
+                      w="full"
+                      h="full"
+                      zIndex={1}
+                      aria-label={t(selectable ? "selectPhoto" : "openPhoto", {
+                        name: p.photographerName || tCommon("anonymous"),
+                      })}
+                      aria-pressed={selectable ? (selectedIds?.has(p.id) ?? false) : undefined}
+                      _focusVisible={{
+                        outline: "2px solid",
+                        outlineColor: "accent.600",
+                        outlineOffset: "-3px",
+                      }}
                       onClick={() =>
                         selectable && onToggleSelect
                           ? onToggleSelect(p.id)
                           : onPhotoClick(p, globalIndex)
                       }
-                      style={{ width: "100%", height: "100%" }}
-                    >
-                      {imgOrPlaceholder(p)}
-                      {statusBadge(p)}
-                      {selectable && selectCheckbox(p.id)}
-                    </div>
+                    />
                     {!selectable && onDelete && deleteBtn(p.id)}
-                  </div>
+                  </chakra.div>
                 );
               })}
             </div>

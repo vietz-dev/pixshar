@@ -269,11 +269,16 @@
     }
   },
   "lightbox": {
+    "previous": "Previous photo",
+    "next": "Next photo",
     "download": "Download",
     "downloading": "Loading…",
     "photoAlt": "Photo"
   },
   "photoGrid": {
+    "openPhoto": "Open photo by {name}",
+    "selectPhoto": "Select photo by {name}",
+    "deletePhoto": "Delete photo",
     "noPhotos": "No photos yet — upload some to get started.",
     "statusProcessing": "Processing...",
     "statusFailed": "Failed"

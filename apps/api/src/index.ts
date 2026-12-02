@@ -82,6 +82,7 @@ if (import.meta.main) {
   await startPgNotifyListener();
   const server = Bun.serve({
     port: env.API_PORT,
+    hostname: env.API_HOST,
     // SSE streams are mostly idle between events; Bun's default idleTimeout
     // (~10s) would close them before the keepalive ping. Raise it well past the
     // keepalive interval so long-lived event streams stay open.

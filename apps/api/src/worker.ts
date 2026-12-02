@@ -34,6 +34,7 @@ if (import.meta.main) {
 
   Bun.serve({
     port: env.WORKER_METRICS_PORT,
+    hostname: env.API_HOST,
     async fetch(req) {
       const { pathname } = new URL(req.url);
       if (pathname === "/health") {

@@ -43,12 +43,10 @@ export default function Lightbox({
   const photo = photos[index];
   const counter = `${index + 1} / ${photos.length}`;
   const [downloading, setDownloading] = useState(false);
-  const [imgLoaded, setImgLoaded] = useState(false);
+  const [loadedUrl, setLoadedUrl] = useState<string>();
+  const imgLoaded = loadedUrl === photo?.url;
   const touchStartX = useRef<number | null>(null);
 
-  useEffect(() => {
-    setImgLoaded(false);
-  }, [index]);
   const swipeHandled = useRef(false);
 
   function handleTouchStart(e: React.TouchEvent) {
@@ -206,6 +204,7 @@ export default function Lightbox({
                   </Button>
                 )}
                 <Dialog.CloseTrigger
+                  aria-label={tCommon("close")}
                   position="static"
                   display="flex"
                   alignItems="center"
@@ -232,6 +231,8 @@ export default function Lightbox({
 
             {/* Prev */}
             <chakra.button
+              type="button"
+              aria-label={t("previous")}
               onClick={(e) => {
                 e.stopPropagation();
                 onPrev();
@@ -294,7 +295,7 @@ export default function Lightbox({
                   <Image
                     src={photo.url}
                     alt={photo.photographerName || t("photoAlt")}
-                    onLoad={() => setImgLoaded(true)}
+                    onLoad={() => setLoadedUrl(photo.url)}
                     maxW="min(88vw, 1180px)"
                     maxH="80vh"
                     objectFit="contain"
@@ -358,6 +359,8 @@ export default function Lightbox({
 
             {/* Next */}
             <chakra.button
+              type="button"
+              aria-label={t("next")}
               onClick={(e) => {
                 e.stopPropagation();
                 onNext();

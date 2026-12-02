@@ -1,9 +1,11 @@
+import { readFile } from "node:fs/promises";
 import { type Page, expect } from "@playwright/test";
 
-export const WEB = "http://localhost:3000";
-export const API = "http://localhost:3001";
+export const WEB = process.env.PIXSHAR_TEST_WEB ?? "http://localhost:3000";
+export const API = process.env.PIXSHAR_TEST_API ?? "http://localhost:3001";
 export const ADMIN_EMAIL = "admin@example.com";
 export const ADMIN_PASSWORD = "changeme";
+export const ADMIN_STATE_PATH = "tests/e2e/.auth/admin.json";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Unique slug helper
@@ -49,30 +51,15 @@ export async function loginViaForm(
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function apiSignIn(): Promise<string> {
-  // Retry once after a short delay to recover from BetterAuth rate limiting.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt > 0) await new Promise((r) => setTimeout(r, 3000 * attempt));
-
-    const res = await fetch(`${API}/api/auth/sign-in/email`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Origin: WEB },
-      body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
-    });
-
-    if (res.ok) {
-      const cookies = res.headers
-        .getSetCookie()
-        .map((c) => c.split(";")[0])
-        .join("; ");
-      if (cookies) return cookies;
-    }
-
-    if (res.status !== 429) {
-      throw new Error(`apiSignIn failed: ${res.status} ${await res.text()}`);
-    }
-    // 429 → retry after delay
-  }
-  throw new Error("apiSignIn: exhausted retries due to rate limiting");
+  const state = JSON.parse(await readFile(ADMIN_STATE_PATH, "utf8")) as {
+    cookies: { name: string; value: string }[];
+  };
+  const cookie = state.cookies
+    .filter(({ name }) => name.includes("better-auth.session"))
+    .map(({ name, value }) => `${name}=${value}`)
+    .join("; ");
+  if (!cookie) throw new Error("Playwright setup did not save the admin session");
+  return cookie;
 }
 
 export async function apiCreateEvent(

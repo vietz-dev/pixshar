@@ -188,7 +188,24 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
                 />
               </Field.Root>
 
-              <Box
+              <chakra.input
+                type="file"
+                multiple
+                ref={fileRef}
+                onChange={(e) => addFilesWithMap(e.target.files)}
+                display="none"
+              />
+              <chakra.button
+                type="button"
+                w="full"
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "copy";
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  addFilesWithMap(event.dataTransfer.files);
+                }}
                 onClick={() => fileRef.current?.click()}
                 borderWidth="1.5px"
                 borderStyle="dashed"
@@ -203,14 +220,8 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
                 mb="14px"
                 _hover={{ borderColor: "accent", bg: "accent.subtle" }}
               >
-                <chakra.input
-                  type="file"
-                  multiple
-                  ref={fileRef}
-                  onChange={(e) => addFilesWithMap(e.target.files)}
-                  display="none"
-                />
                 <Flex
+                  as="span"
                   w="40px"
                   h="40px"
                   borderRadius="10px"
@@ -235,13 +246,13 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
                     <path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2" />
                   </svg>
                 </Flex>
-                <Text fontSize="14px" fontWeight="500" mb="2px">
+                <Text as="span" display="block" fontSize="14px" fontWeight="500" mb="2px">
                   {t("chooseTap")}
                 </Text>
-                <Text fontSize="12px" color="fgSubtle">
+                <Text as="span" display="block" fontSize="12px" color="fgSubtle">
                   {t("chooseDrag")}
                 </Text>
-              </Box>
+              </chakra.button>
 
               {total > 0 && (
                 <UploadTray

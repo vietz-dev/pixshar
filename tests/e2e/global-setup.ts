@@ -4,17 +4,16 @@
  * instead of signing in each time, avoiding BetterAuth rate limits.
  */
 import { chromium } from "@playwright/test";
-import path from "node:path";
-
-export const ADMIN_STATE_PATH = path.resolve("tests/e2e/.auth/admin.json");
+import config from "../../playwright.config.js";
+import { ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_STATE_PATH, WEB } from "./helpers.js";
 
 export default async function globalSetup() {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(config.use?.launchOptions);
   const page = await browser.newPage();
 
-  await page.goto("http://localhost:3000/auth/login");
-  await page.locator("input[type='email']").fill("admin@example.com");
-  await page.locator("input[type='password']").fill("changeme");
+  await page.goto(`${WEB}/auth/login`);
+  await page.locator("input[type='email']").fill(ADMIN_EMAIL);
+  await page.locator("input[type='password']").fill(ADMIN_PASSWORD);
   await page.getByRole("button", { name: /sign in/i }).click();
   await page.waitForURL(/\/admin/, { timeout: 15_000 });
 

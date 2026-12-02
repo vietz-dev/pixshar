@@ -14,6 +14,7 @@ interface GalleryEvent {
 
 export default function GalleryGatePage() {
   const t = useTranslations("gallery.gate");
+  const tCommon = useTranslations("common");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -24,23 +25,30 @@ export default function GalleryGatePage() {
   const slug = params.slug as string;
 
   useEffect(() => {
-    // Check if already unlocked — if so, skip straight to the view.
-    fetch(`/api/gallery/${slug}`, { credentials: "include" })
-      .then((res) => {
-        if (res.ok) {
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    async function loadEvent() {
+      try {
+        const gallery = await fetch(`/api/gallery/${slug}`, { credentials: "include", signal });
+        if (gallery.ok) {
           router.push(`/gallery/${slug}/view`);
           return;
         }
-        // Fetch public event info separately so the gate page can show the event name.
-        fetch(`/api/gallery/${slug}/info`)
-          .then((r) => r.json())
-          .then((data) => {
-            if (data && data.id) setEvent(data);
-          })
-          .catch(() => {})
-          .finally(() => setLoadingEvent(false));
-      })
-      .catch(() => setLoadingEvent(false));
+        const info = await fetch(`/api/gallery/${slug}/info`, { signal });
+        if (info.ok) {
+          const data = (await info.json()) as GalleryEvent;
+          if (!signal.aborted) setEvent(data);
+        }
+      } catch {
+        // The password form can still retry after a transient request failure.
+      } finally {
+        if (!signal.aborted) setLoadingEvent(false);
+      }
+    }
+
+    void loadEvent();
+    return () => controller.abort();
   }, [slug, router]);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -70,8 +78,8 @@ export default function GalleryGatePage() {
 
   if (loadingEvent) {
     return (
-      <Flex minH="100vh" align="center" justify="center" color="fgSubtle">
-        <span>…</span>
+      <Flex as="output" minH="100vh" align="center" justify="center" color="fgSubtle">
+        {tCommon("loading")}
       </Flex>
     );
   }
@@ -159,6 +167,9 @@ export default function GalleryGatePage() {
             <Field.Root invalid={!!error}>
               <Input
                 type="password"
+                aria-label={t("passwordPlaceholder")}
+                autoComplete="current-password"
+                required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={t("passwordPlaceholder")}

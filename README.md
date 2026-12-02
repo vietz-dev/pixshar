@@ -1,5 +1,7 @@
 # Pixshar
 
+The [Laravel Rust transition](pixshar-rust/README.md) runs alongside the original app. Its [parity catalog](docs/laravel-rust-parity.md) records the verified routes, compatibility checks and remaining migration work.
+
 A self-hostable, private event photo sharing app.
 
 ## Quick Start

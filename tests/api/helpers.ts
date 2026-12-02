@@ -6,14 +6,14 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 
-export const API = "http://localhost:3001";
+export const API = process.env.PIXSHAR_TEST_API ?? "http://localhost:3001";
 export const ADMIN_EMAIL = "admin@example.com";
 export const ADMIN_PASSWORD = "changeme";
 
 // BetterAuth validates Origin against trustedOrigins — include it in every auth request.
 export const ORIGIN_HEADERS = {
   "Content-Type": "application/json",
-  Origin: "http://localhost:3000",
+  Origin: process.env.PIXSHAR_TEST_WEB ?? "http://localhost:3000",
 };
 
 // globalSetup writes a single admin session here; each test file reads it.

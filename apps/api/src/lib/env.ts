@@ -33,6 +33,7 @@ const schema = z.object({
     .string()
     .transform((v) => v === "true")
     .default("false"),
+  API_HOST: z.string().optional(),
   API_PORT: z.string().transform(Number).default("3001"),
   API_URL: z.string().url(),
   WEB_URL: z.string().url(),

@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { ADMIN_STATE_PATH, WEB } from "./tests/e2e/helpers.js";
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -9,13 +10,18 @@ export default defineConfig({
   globalSetup: "./tests/e2e/global-setup.ts",
 
   use: {
-    baseURL: "http://localhost:3000",
+    baseURL: WEB,
+    launchOptions: {
+      args: [
+        "--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND",
+      ],
+    },
     headless: true,
     screenshot: "only-on-failure",
     video: "retain-on-failure",
     // All tests start pre-authenticated as admin.
     // Tests that need a guest context call page.context().clearCookies().
-    storageState: "tests/e2e/.auth/admin.json",
+    storageState: ADMIN_STATE_PATH,
   },
 
   projects: [

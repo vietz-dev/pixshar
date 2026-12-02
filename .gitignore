@@ -68,3 +68,6 @@ apps/web/tsconfig.tsbuildinfo
 
 # Riptide artifacts (cloud-synced)
 .humanlayer/tasks/
+
+# Local Laravel CLI
+/.local/

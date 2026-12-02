@@ -269,11 +269,16 @@
     }
   },
   "lightbox": {
+    "previous": "Vorheriges Foto",
+    "next": "Nächstes Foto",
     "download": "Herunterladen",
     "downloading": "Lädt…",
     "photoAlt": "Foto"
   },
   "photoGrid": {
+    "openPhoto": "Foto von {name} öffnen",
+    "selectPhoto": "Foto von {name} auswählen",
+    "deletePhoto": "Foto löschen",
     "noPhotos": "Noch keine Fotos — lade welche hoch, um loszulegen.",
     "statusProcessing": "Wird verarbeitet...",
     "statusFailed": "Fehlgeschlagen"
