@@ -2,7 +2,7 @@ use std::io::ErrorKind;
 use std::{io::Cursor, path::Path};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use image::{DynamicImage, ImageFormat, ImageReader, Limits, codecs::jpeg::JpegEncoder};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, codecs::jpeg::JpegEncoder};
 use laravel::db;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -278,18 +278,22 @@ pub fn decode_image(bytes: &[u8]) -> laravel::Result<DynamicImage> {
     }
     let invalid = |_| laravel::abort_with(422, "Invalid image");
     let mut image = ImageReader::with_format(Cursor::new(bytes), format);
-    let (width, height) = ImageReader::with_format(Cursor::new(bytes), format)
-        .into_dimensions()
-        .map_err(invalid)?;
-    if !valid_dimensions(width, height) {
-        return Err(laravel::abort_with(422, "Image dimensions exceed limits"));
-    }
     let mut limits = Limits::default();
     limits.max_image_width = Some(16000);
     limits.max_image_height = Some(16000);
     limits.max_alloc = Some(224 * 1024 * 1024);
-    image.limits(limits);
-    image.decode().map_err(invalid)
+    image.limits(limits.clone());
+    let mut decoder = image.into_decoder().map_err(invalid)?;
+    let (width, height) = decoder.dimensions();
+    if !valid_dimensions(width, height) {
+        return Err(laravel::abort_with(422, "Image dimensions exceed limits"));
+    }
+    limits.reserve(decoder.total_bytes()).map_err(invalid)?;
+    decoder.set_limits(limits).map_err(invalid)?;
+    let orientation = decoder.orientation().map_err(invalid)?;
+    let mut image = DynamicImage::from_decoder(decoder).map_err(invalid)?;
+    image.apply_orientation(orientation);
+    Ok(image)
 }
 
 fn valid_dimensions(width: u32, height: u32) -> bool {

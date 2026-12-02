@@ -245,73 +245,31 @@ describe("Gallery archive download", () => {
     });
   });
 
-  // ── READY payload shape ────────────────────────────────────────────────────
-
-  describe("Gallery download when archive is READY", () => {
-    it("Given a READY job (0 photos), Then payload has parts array and correct fields", async () => {
-      // Force a build on an event with 0 photos — worker should mark it READY
-      // immediately (no photos to zip → 0-entry archive in 1 part, or maybe no
-      // parts at all for 0-photo event). We test that the payload is well-formed.
-      const emptyEvent = await createEvent(adminCookie, { password: "ready-test" });
-      const emptyGalleryCookie = await unlockGallery(emptyEvent.slug, "ready-test");
-
-      try {
-        await authedFetch(`/api/events/${emptyEvent.id}/download/build-now`, adminCookie, {
-          method: "POST",
-        });
-
-        // Poll up to 15s for READY (0 photos → instant build)
-        let status = "QUEUED";
-        for (let i = 0; i < 30; i++) {
-          await new Promise((r) => setTimeout(r, 500));
-          const s = await authedFetch(`/api/events/${emptyEvent.id}/download/status`, adminCookie);
-          const b = (await s.json()) as { status: string };
-          status = b.status;
-          if (status === "READY" || status === "FAILED" || status === "CANCELLED") break;
-        }
-
-        if (status !== "READY") {
-          // 0-photo build might not produce a READY archive (implementation may skip)
-          // That's acceptable — just verify the endpoint doesn't crash.
-          return;
-        }
-
-        const res = await fetch(`${API}/api/gallery/${emptyEvent.slug}/download`, {
-          headers: { Cookie: emptyGalleryCookie },
-        });
-        expect(res.status).toBe(200);
-        const body = (await res.json()) as {
-          defaultQuality: string;
-          variants: Record<
-            string,
-            {
-              status: string;
-              parts?: { index: number; url: string; sizeBytes: number }[];
-              partCount?: number;
-            }
-          >;
-        };
-
-        // We built the ORIGINAL variant (build-now defaults to ORIGINAL), so its
-        // variant payload is the READY one to assert against.
-        const original = body.variants.ORIGINAL;
-        expect(original.status).toBe("READY");
-        expect(Array.isArray(original.parts)).toBe(true);
-        expect(typeof original.partCount).toBe("number");
-
-        if (original.parts && original.parts.length > 0) {
-          const part = original.parts[0];
-          expect(typeof part.index).toBe("number");
-          expect(typeof part.url).toBe("string");
-          expect(part.url).toMatch(/^https?:\/\//);
-          expect(typeof part.sizeBytes).toBe("number");
-          // URL must carry Content-Disposition with the event slug
-          expect(part.url).toMatch(/response-content-disposition/i);
-        }
-      } finally {
-        await deleteEvent(adminCookie, emptyEvent.id);
-      }
-    });
+  it("keeps an empty gallery without downloadable parts after build-now", async () => {
+    const empty = await createEvent(adminCookie, { password: "empty-archive" });
+    try {
+      const result = await authedFetch(`/api/events/${empty.id}/download/build-now`, adminCookie, {
+        method: "POST",
+      });
+      expect(result.status).toBe(200);
+      const cookie = await unlockGallery(empty.slug, "empty-archive");
+      const response = await fetch(`${API}/api/gallery/${empty.slug}/download`, {
+        headers: { Cookie: cookie },
+      });
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      const emptyVariant = { parts: [], partCount: 0, photoCount: 0, totalSizeBytes: 0 };
+      expect(body).toMatchObject({
+        ...emptyVariant,
+        defaultQuality: "DISPLAY",
+        variants: {
+          DISPLAY: emptyVariant,
+          ORIGINAL: { ...emptyVariant, status: "NONE", building: false },
+        },
+      });
+    } finally {
+      await deleteEvent(adminCookie, empty.id);
+    }
   });
 
   // ── Multi-part boundary: planArchiveParts enforces limit ──────────────────
