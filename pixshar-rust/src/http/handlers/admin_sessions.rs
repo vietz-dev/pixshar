@@ -1,8 +1,10 @@
 use laravel::{config::Section, db, prelude::*};
-use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::admin_auth::{AdminSession, admin_session, auth_error, private_json};
+use super::{
+    admin_auth::{AdminSession, admin_session, auth_error, private_json},
+    validation::auth_fields,
+};
 use crate::config::pixshar::Pixshar;
 
 pub(super) async fn require(settings: &Pixshar, request: &Request, fresh: bool) -> Result<AdminSession, Response> {
@@ -45,25 +47,17 @@ pub async fn index(settings: Section<Pixshar>, request: Request) -> laravel::Res
     Ok(private_json(sessions))
 }
 
-#[derive(Deserialize)]
-struct Revocation {
-    token: String,
-}
-
 pub async fn destroy(settings: Section<Pixshar>, request: Request) -> laravel::Result<Response> {
     let admin = match require(&settings, &request, false).await {
         Ok(admin) => admin,
         Err(response) => return Ok(response),
     };
-    let Ok(input) = request
-        .content()
-        .and_then(|body| serde_json::from_slice::<Revocation>(body).ok())
-        .ok_or(())
-    else {
-        return Ok(auth_error(StatusCode::BAD_REQUEST, "VALIDATION_ERROR", "Invalid token"));
+    let input = match auth_fields(&request, [("token", "string", true)]) {
+        Ok(input) => input,
+        Err(response) => return Ok(response),
     };
     let user = admin.id;
-    let token = input.token;
+    let token = input["token"].as_str().or_abort(500)?;
     db::query!(r#"DELETE FROM session WHERE "userId" = {user} AND token = {token}"#)
         .delete()
         .await?;

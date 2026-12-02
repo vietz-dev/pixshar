@@ -93,7 +93,17 @@ impl JsonFields {
 }
 
 fn invalid_type(expected: &str, value: Option<&Value>, path: &[&str]) -> Value {
-    let received = match value {
+    let received = json_type(value);
+    let message = if value.is_none() {
+        "Required".to_owned()
+    } else {
+        format!("Expected {expected}, received {received}")
+    };
+    json!({ "code": "invalid_type", "expected": expected, "received": received, "path": path, "message": message })
+}
+
+fn json_type(value: Option<&Value>) -> &'static str {
+    match value {
         None => "undefined",
         Some(Value::Null) => "null",
         Some(Value::Array(_)) => "array",
@@ -101,11 +111,40 @@ fn invalid_type(expected: &str, value: Option<&Value>, path: &[&str]) -> Value {
         Some(Value::String(_)) => "string",
         Some(Value::Bool(_)) => "boolean",
         Some(Value::Number(_)) => "number",
-    };
-    let message = if value.is_none() {
-        "Required".to_owned()
+    }
+}
+
+pub(super) fn auth_fields<const N: usize>(
+    request: &Request,
+    fields: [(&str, &str, bool); N],
+) -> Result<Value, Response> {
+    let value = request
+        .content()
+        .and_then(|body| serde_json::from_slice::<Value>(body).ok())
+        .unwrap_or(Value::Null);
+    let mut issues = Vec::new();
+    if value.is_object() {
+        for (field, expected, required) in fields {
+            let field_value = value.get(field);
+            let received = json_type(field_value);
+            if received != expected && (field_value.is_some() || required) {
+                issues.push(format!(
+                    "[body.{field}] Invalid input: expected {expected}, received {received}"
+                ));
+            }
+        }
     } else {
-        format!("Expected {expected}, received {received}")
-    };
-    json!({ "code": "invalid_type", "expected": expected, "received": received, "path": path, "message": message })
+        let detail = value.is_null() && request.content().is_none();
+        let kind = json_type((!detail).then_some(&value));
+        issues.push(format!("[body] Invalid input: expected object, received {kind}"));
+    }
+    if issues.is_empty() {
+        Ok(value)
+    } else {
+        Err(super::admin_auth::auth_error(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            &issues.join("; "),
+        ))
+    }
 }

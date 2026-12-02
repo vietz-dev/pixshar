@@ -5,7 +5,6 @@ use laravel::cookie::{Cookie, SameSite};
 use laravel::db;
 use laravel::http::Method;
 use laravel::prelude::*;
-use laravel::rate_limit::{self, Limit};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::Sha256;
@@ -35,6 +34,7 @@ pub(super) struct AdminSession {
     pub(super) session: Value,
     pub(super) user: Value,
     pub(super) fresh: bool,
+    short_lived: bool,
 }
 
 impl AdminSession {
@@ -97,14 +97,6 @@ pub async fn sign_in(settings: Section<Pixshar>, request: Request) -> laravel::R
         return Ok(error(StatusCode::SERVICE_UNAVAILABLE, "Session signing unavailable"));
     };
     let email = form.email.to_lowercase();
-    let ip = request.ip().to_string();
-    let rate_key = format!("admin-login:{ip}");
-    if rate_limit::attempt(&rate_key, Limit::per_minute(20)).await?.is_err() {
-        return Ok(error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Too many requests. Please try again later.",
-        ));
-    }
     let credential = db::query!(
         r#"
         SELECT u.id, a.password FROM "user" u JOIN account a ON a."userId" = u.id
@@ -118,9 +110,7 @@ pub async fn sign_in(settings: Section<Pixshar>, request: Request) -> laravel::R
         .map(|row| row.try_get::<String>("password"))
         .transpose()?
         .unwrap_or_else(|| DUMMY_HASH.to_owned());
-    let valid = tokio::task::spawn_blocking(move || verify_password(&form.password, &hash))
-        .await
-        .map_err(|_| laravel::Error::msg("Password verification failed"))?;
+    let valid = password_task(move || verify_password(&form.password, &hash)).await?;
     let Some(row) = credential.filter(|_| valid) else {
         return Ok(Response::new((
             StatusCode::UNAUTHORIZED,
@@ -144,8 +134,6 @@ pub async fn sign_in(settings: Section<Pixshar>, request: Request) -> laravel::R
     let remember = form.remember_me != Some(false);
     let token = db::transaction(async |tx| issue_session(tx, &user_id, remember, &request).await).await?;
     let session = find_session(token.clone()).await?.or_abort(500)?;
-    let mut cookie = session_cookie(&settings, sign_token(&token, secret));
-    let remember_name = dont_remember_name(&settings);
     let mut body = json!({ "redirect": form.callback_url.as_ref().is_some_and(|url| !url.is_empty()),
         "token": token, "user": session.user });
     let response = if let Some(callback) = form.callback_url {
@@ -154,14 +142,20 @@ pub async fn sign_in(settings: Section<Pixshar>, request: Request) -> laravel::R
     } else {
         private_json(body)
     };
-    if !remember {
-        let marker = auth_cookie(&settings, remember_name, sign_token("true", secret));
-        Ok(response.with_cookie(cookie).with_cookie(marker))
-    } else {
-        cookie = cookie.max_age(7.days());
-        let marker = auth_cookie(&settings, remember_name, String::new()).max_age(0.seconds());
-        Ok(response.with_cookie(cookie).with_cookie(marker))
-    }
+    Ok(with_session_cookies(
+        response, &settings, &token, secret, remember, true,
+    ))
+}
+
+pub(super) async fn password_task<T: Send + 'static>(task: impl FnOnce() -> T + Send + 'static) -> laravel::Result<T> {
+    static HASH_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let permit = HASH_SLOTS.acquire().await.expect("auth hash semaphore is never closed");
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        task()
+    })
+    .await
+    .map_err(|_| laravel::Error::msg("Password task failed"))
 }
 
 pub(super) async fn issue_session(
@@ -196,6 +190,62 @@ pub(super) fn dont_remember(settings: &Pixshar, request: &Request) -> bool {
             .cookie(&dont_remember_name(settings))
             .is_some_and(|value| verify_token(&value, secret) == Some("true"))
     })
+}
+
+fn with_session_cookies(
+    response: Response,
+    settings: &Pixshar,
+    token: &str,
+    secret: &str,
+    remember: bool,
+    clear_marker: bool,
+) -> Response {
+    let cookie = session_cookie(settings, sign_token(token, secret));
+    let marker = dont_remember_name(settings);
+    if !remember {
+        response
+            .with_cookie(cookie)
+            .with_cookie(auth_cookie(settings, marker, sign_token("true", secret)))
+    } else {
+        let response = response.with_cookie(cookie.max_age(7.days()));
+        if clear_marker {
+            response.with_cookie(auth_cookie(settings, marker, String::new()).max_age(0.seconds()))
+        } else {
+            response
+        }
+    }
+}
+
+pub(super) fn refresh_profile_cookie(
+    response: Response,
+    settings: &Pixshar,
+    request: &Request,
+    admin: &AdminSession,
+) -> laravel::Result<Response> {
+    let secret = settings.gallery_signing_key.as_deref().or_abort(503)?;
+    let token = admin.session["token"].as_str().or_abort(500)?;
+    let remember = !admin.short_lived && !dont_remember(settings, request);
+    let response = with_session_cookies(response, settings, token, secret, remember, false);
+    let cache = format!("{}better-auth.session_data", cookie_prefix(settings));
+
+    // Legacy cache snapshots carry the bearer token and can outlive a database revocation.
+    let mut names = std::collections::BTreeSet::from([cache.as_str()]);
+    for header in request.headers().get_all("cookie") {
+        if let Ok(header) = header.to_str() {
+            for (name, _) in header.split(';').filter_map(|pair| pair.trim().split_once('=')) {
+                if name
+                    .strip_prefix(cache.as_str())
+                    .and_then(|suffix| suffix.strip_prefix('.'))
+                    .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
+                {
+                    names.insert(name);
+                }
+            }
+        }
+    }
+    Ok(names.into_iter().fold(response, |response, name| {
+        response.with_cookie(auth_cookie(settings, name.to_owned(), String::new()).max_age(0.seconds()))
+    }))
 }
 
 pub(super) fn valid_callback(settings: &Pixshar, url: &str) -> bool {
@@ -285,6 +335,7 @@ async fn find_session(token: String) -> laravel::Result<Option<AdminSession>> {
     let row = db::query!(
         r#"
         SELECT u.id, s."createdAt" > timezone('UTC', now()) - interval '24 hours' AS fresh,
+        s."expiresAt" - s."createdAt" <= interval '24 hours' AS short_lived,
         to_jsonb(u) || jsonb_build_object(
             'createdAt', to_char(u."createdAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
             'updatedAt', to_char(u."updatedAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
@@ -304,6 +355,7 @@ async fn find_session(token: String) -> laravel::Result<Option<AdminSession>> {
             session: row.try_get("session")?,
             user: row.try_get("person")?,
             fresh: row.try_get("fresh")?,
+            short_lived: row.try_get("short_lived")?,
         })
     })
     .transpose()

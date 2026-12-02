@@ -1,15 +1,14 @@
-use laravel::{
-    config::Section,
-    db,
-    prelude::*,
-    rate_limit::{self, Limit},
-};
+use laravel::{config::Section, db, prelude::*};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    admin_auth::{auth_error, dont_remember, issue_session, private_json, session_cookie, sign_token},
+    admin_auth::{
+        auth_error, dont_remember, issue_session, password_task, private_json, refresh_profile_cookie, session_cookie,
+        sign_token,
+    },
     admin_sessions::require,
+    validation::auth_fields,
 };
 use crate::{
     config::pixshar::Pixshar,
@@ -153,7 +152,7 @@ pub async fn update_profile(settings: Section<Pixshar>, request: Request) -> lar
     let replace_image = image.is_some();
     let name = name.and_then(Value::as_str);
     let image = image.and_then(Value::as_str);
-    let user = admin.id;
+    let user = &admin.id;
     db::query!(
         r#"UPDATE "user" SET name = COALESCE({name}, name),
         image = CASE WHEN {replace_image} THEN {image} ELSE image END,
@@ -161,21 +160,7 @@ pub async fn update_profile(settings: Section<Pixshar>, request: Request) -> lar
     )
     .update()
     .await?;
-    Ok(success())
-}
-
-#[derive(Deserialize)]
-struct PasswordInput {
-    password: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ChangePassword {
-    current_password: String,
-    new_password: String,
-    #[serde(default)]
-    revoke_other_sessions: bool,
+    refresh_profile_cookie(success(), &settings, &request, &admin)
 }
 
 pub async fn check_password(settings: Section<Pixshar>, request: Request) -> laravel::Result<Response> {
@@ -183,12 +168,11 @@ pub async fn check_password(settings: Section<Pixshar>, request: Request) -> lar
         Ok(admin) => admin,
         Err(response) => return Ok(response),
     };
-    if !password_attempt(&admin.id).await? {
-        return Ok(too_many());
-    }
-    let Some(PasswordInput { password }) = request.content().and_then(|body| serde_json::from_slice(body).ok()) else {
-        return Ok(bad("VALIDATION_ERROR", "Password is required"));
+    let input = match auth_fields(&request, [("password", "string", true)]) {
+        Ok(input) => input,
+        Err(response) => return Ok(response),
     };
+    let password = input["password"].as_str().or_abort(500)?;
     let valid = match credential(&admin.id).await? {
         Some((_, stored)) => verify(password, stored).await?,
         None => false,
@@ -205,16 +189,21 @@ pub async fn change_password(settings: Section<Pixshar>, request: Request) -> la
         Ok(admin) => admin,
         Err(response) => return Ok(response),
     };
-    if !password_attempt(&admin.id).await? {
-        return Ok(too_many());
-    }
-    let Some(input) = request
-        .content()
-        .and_then(|body| serde_json::from_slice::<ChangePassword>(body).ok())
-    else {
-        return Ok(bad("VALIDATION_ERROR", "Current and new passwords are required"));
+    let input = match auth_fields(
+        &request,
+        [
+            ("newPassword", "string", true),
+            ("currentPassword", "string", true),
+            ("revokeOtherSessions", "boolean", false),
+        ],
+    ) {
+        Ok(input) => input,
+        Err(response) => return Ok(response),
     };
-    match input.new_password.encode_utf16().count() {
+    let new_password = input["newPassword"].as_str().or_abort(500)?;
+    let current_password = input["currentPassword"].as_str().or_abort(500)?;
+    let revoke_other_sessions = input["revokeOtherSessions"].as_bool().unwrap_or(false);
+    match new_password.encode_utf16().count() {
         0..=7 => return Ok(bad("PASSWORD_TOO_SHORT", "Password too short")),
         129.. => return Ok(bad("PASSWORD_TOO_LONG", "Password too long")),
         _ => {}
@@ -222,12 +211,11 @@ pub async fn change_password(settings: Section<Pixshar>, request: Request) -> la
     let Some((account, stored)) = credential(&admin.id).await? else {
         return Ok(bad("CREDENTIAL_ACCOUNT_NOT_FOUND", "Credential account not found"));
     };
-    if !verify(input.current_password, stored.clone()).await? {
+    if !verify(current_password, stored.clone()).await? {
         return Ok(bad("INVALID_PASSWORD", "Invalid password"));
     }
-    let replacement = tokio::task::spawn_blocking(move || hash_password(&input.new_password))
-        .await
-        .map_err(|_| laravel::Error::msg("Password task failed"))??;
+    let new_password = new_password.to_owned();
+    let replacement = password_task(move || hash_password(&new_password)).await??;
     let user = &admin.id;
     let remember = !dont_remember(&settings, &request);
     let secret = settings.gallery_signing_key.as_deref().or_abort(503)?;
@@ -242,7 +230,7 @@ pub async fn change_password(settings: Section<Pixshar>, request: Request) -> la
         if changed != 1 {
             return Ok(None);
         }
-        let token = if input.revoke_other_sessions {
+        let token = if revoke_other_sessions {
             db::query!(tx, r#"DELETE FROM session WHERE "userId" = {user}"#)
                 .delete()
                 .await?;
@@ -276,21 +264,12 @@ async fn credential(user: &str) -> laravel::Result<Option<(String, String)>> {
         .transpose()
 }
 
-async fn verify(password: String, stored: String) -> laravel::Result<bool> {
+async fn verify(password: &str, stored: String) -> laravel::Result<bool> {
     if password.len() > 1024 {
         return Ok(false);
     }
-    tokio::task::spawn_blocking(move || verify_password(&password, &stored))
-        .await
-        .map_err(|_| laravel::Error::msg("Password task failed"))
-}
-
-async fn password_attempt(user: &str) -> laravel::Result<bool> {
-    Ok(
-        rate_limit::attempt(&format!("admin-password:{user}"), Limit::per_minute(10))
-            .await?
-            .is_ok(),
-    )
+    let password = password.to_owned();
+    password_task(move || verify_password(&password, &stored)).await
 }
 
 fn success() -> Response {
@@ -301,7 +280,4 @@ fn account_not_found() -> Response {
 }
 fn bad(code: &str, message: &str) -> Response {
     auth_error(StatusCode::BAD_REQUEST, code, message)
-}
-fn too_many() -> Response {
-    auth_error(StatusCode::TOO_MANY_REQUESTS, "TOO_MANY_REQUESTS", "Too many requests")
 }

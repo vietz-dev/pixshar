@@ -6,16 +6,13 @@ import { rm } from "node:fs/promises";
  */
 import { chromium } from "@playwright/test";
 import config from "../../playwright.config.js";
-import { ADMIN_EMAIL, ADMIN_PASSWORD, adminStatePath, WEB } from "./helpers.js";
+import { adminStatePath, loginViaForm } from "./helpers.js";
 
 export default async function globalSetup() {
   const browser = await chromium.launch(config.use?.launchOptions);
   const page = await browser.newPage();
 
-  await page.goto(`${WEB}/auth/login`);
-  await page.locator("input[type='email']").fill(ADMIN_EMAIL);
-  await page.locator("input[type='password']").fill(ADMIN_PASSWORD);
-  await page.getByRole("button", { name: /sign in/i }).click();
+  await loginViaForm(page);
   await page.waitForURL(/\/admin/, { timeout: 15_000 });
 
   await page.context().storageState({ path: adminStatePath() });

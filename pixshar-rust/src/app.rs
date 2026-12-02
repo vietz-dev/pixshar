@@ -1,7 +1,7 @@
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 
-use crate::http::middleware::HandleInertiaRequests;
+use crate::http::{auth_limits, middleware::HandleInertiaRequests};
 use crate::models::User;
 use crate::{config::pixshar::Pixshar, ops, routes};
 
@@ -32,6 +32,7 @@ pub fn configure() -> ApplicationBuilder {
             middleware.append(ops::security_headers);
             middleware.api(|api| {
                 api.prepend(ops::measure);
+                api.append(auth_limits::limit);
             });
             middleware.web(|web| {
                 web.prepend(ops::measure);

@@ -45,7 +45,25 @@ export async function loginViaForm(
   await page.goto(`${WEB}/auth/login`);
   await page.locator("input[type='email']").fill(email);
   await page.locator("input[type='password']").fill(password);
-  await page.getByRole("button", { name: /sign in/i }).click();
+  const submit = async () => {
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (result) =>
+          result.url().endsWith("/api/auth/sign-in/email") && result.request().method() === "POST",
+      ),
+      page.getByRole("button", { name: /sign in/i }).click(),
+    ]);
+    return response;
+  };
+  const response = await submit();
+  if (response.status() === 429) {
+    const seconds = Number(response.headers()["x-retry-after"]);
+    expect(seconds).toBeGreaterThan(0);
+    expect(seconds).toBeLessThanOrEqual(10);
+    await response.finished();
+    await new Promise((resolve) => setTimeout(resolve, seconds * 1000 + 100));
+    expect((await submit()).status()).not.toBe(429);
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

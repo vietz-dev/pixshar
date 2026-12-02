@@ -102,13 +102,12 @@ async fn lists_scope_to_owner_and_revocation_uses_valid_session(app: Application
     let first = login(&app, "first@example.com", None).await;
     let second = login(&app, "first@example.com", Some(false)).await;
     let other = login(&app, "other@example.com", None).await;
-    let expired = login(&app, "first@example.com", None).await;
-    let token = &expired.token;
     db::query!(
-        r#"UPDATE session SET "expiresAt" = timezone('UTC', now()) - interval '1 second'
-        WHERE token = {token}"#
+        r#"INSERT INTO session (id, "userId", token, "createdAt", "updatedAt", "expiresAt")
+        VALUES ('expired-session', 'first-owner', 'expired-token',
+        timezone('UTC', now()), timezone('UTC', now()), timezone('UTC', now()) - interval '1 second')"#
     )
-    .update()
+    .insert()
     .await?;
     for path in ["/api/auth/list-sessions", "/api/auth/list-accounts"] {
         app.get(path)
