@@ -3,7 +3,7 @@ use laravel::{Application, inertia, model};
 
 use crate::http::middleware::HandleInertiaRequests;
 use crate::models::User;
-use crate::routes;
+use crate::{config::pixshar::Pixshar, ops, routes};
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
@@ -17,11 +17,24 @@ pub fn configure() -> ApplicationBuilder {
                 .web(routes::web::routes)
                 .api(routes::api::routes)
                 .routes(routes::api::operational_routes)
-                .channels(routes::channels::routes)
                 .health("/up");
         })
-        .with_middleware(|middleware, _| {
+        .with_middleware(|middleware, config| {
+            let proxy_rules = &config.section::<Pixshar>().trusted_proxies;
+            if !proxy_rules.is_empty() {
+                middleware.trust_proxies(
+                    proxy_rules
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|rule| !rule.is_empty() && *rule != "*"),
+                );
+            }
+            middleware.append(ops::security_headers);
+            middleware.api(|api| {
+                api.prepend(ops::measure);
+            });
             middleware.web(|web| {
+                web.prepend(ops::measure);
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
         })

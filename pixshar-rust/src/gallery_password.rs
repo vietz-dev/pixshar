@@ -1,5 +1,5 @@
 use aes_gcm::Aes256Gcm;
-use aes_gcm::aead::{AeadInOut, KeyInit, Nonce};
+use aes_gcm::aead::{AeadInOut, KeyInit, Nonce, Tag};
 use subtle::ConstantTimeEq;
 use unicode_normalization::UnicodeNormalization;
 
@@ -55,4 +55,27 @@ fn derive_key(password: &str, salt: &str) -> laravel::Result<[u8; 64]> {
     scrypt::scrypt(normalized.as_bytes(), salt.as_bytes(), &params, &mut key)
         .map_err(|_| laravel::Error::msg("Could not derive the gallery password hash"))?;
     Ok(key)
+}
+
+pub fn decrypt_password(stored: &str, key: Option<&str>) -> laravel::Result<String> {
+    let Some(envelope) = stored.strip_prefix("enc1:") else {
+        return Ok(stored.to_owned());
+    };
+    let invalid = || laravel::Error::msg("Invalid Pixshar gallery encryption envelope");
+    let [iv, encrypted, tag]: [&str; 3] = envelope
+        .split(':')
+        .collect::<Vec<_>>()
+        .try_into()
+        .map_err(|_| invalid())?;
+    let key = hex::decode(key.ok_or_else(invalid)?).map_err(|_| invalid())?;
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| invalid())?;
+    let iv = hex::decode(iv).map_err(|_| invalid())?;
+    let nonce = Nonce::<Aes256Gcm>::try_from(iv.as_slice()).map_err(|_| invalid())?;
+    let tag = hex::decode(tag).map_err(|_| invalid())?;
+    let tag = Tag::<Aes256Gcm>::try_from(tag.as_slice()).map_err(|_| invalid())?;
+    let mut bytes = hex::decode(encrypted).map_err(|_| invalid())?;
+    cipher
+        .decrypt_inout_detached(&nonce, b"", bytes.as_mut_slice().into(), &tag)
+        .map_err(|_| invalid())?;
+    String::from_utf8(bytes).map_err(|_| invalid())
 }

@@ -1,5 +1,6 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, KeyInit as _, Mac as _};
+use laravel::axum::{body::Body, extract::Request as RawRequest};
 use laravel::config::Section;
 use laravel::cookie::{Cookie, SameSite};
 use laravel::db::{self, col};
@@ -11,7 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::Sha256;
 
-use super::legacy::error;
+use super::admin_auth::valid_origin;
+use super::{error, validation::JsonFields};
 use crate::config::pixshar::Pixshar;
 use crate::gallery_password::verify_password;
 
@@ -19,8 +21,8 @@ const SESSION_SECONDS: i64 = 7 * 24 * 60 * 60;
 const CLOCK_TOLERANCE_SECONDS: i64 = 60;
 
 #[derive(db::FromRow, Serialize)]
-struct GalleryInfo {
-    id: String,
+pub(super) struct GalleryInfo {
+    pub id: String,
     name: String,
     description: Option<String>,
 }
@@ -53,11 +55,6 @@ struct JwtHeader {
     alg: String,
 }
 
-#[derive(Deserialize)]
-struct Unlock {
-    password: String,
-}
-
 pub async fn show(Params(slug): Params<String>) -> laravel::Result<Response> {
     let info = db::table("event")
         .select(["id", "name", "description"])
@@ -71,13 +68,12 @@ pub async fn show(Params(slug): Params<String>) -> laravel::Result<Response> {
     })
 }
 
-pub async fn gallery(
-    Params(slug): Params<String>,
-    settings: Section<Pixshar>,
-    request: Request,
-) -> laravel::Result<Response> {
+pub(super) async fn guest_session(slug: &str, settings: &Pixshar, request: &Request) -> Result<GalleryInfo, Response> {
+    if !valid_origin(settings, request) {
+        return Err(error(StatusCode::FORBIDDEN, "Invalid origin"));
+    }
     let Some(token) = request.cookie(&format!("gallery_{slug}")) else {
-        return Ok(error(StatusCode::UNAUTHORIZED, "Gallery session required"));
+        return Err(error(StatusCode::UNAUTHORIZED, "Gallery session required"));
     };
     let Some(session) = settings
         .gallery_signing_key
@@ -85,15 +81,32 @@ pub async fn gallery(
         .filter(|secret| secret.len() >= 32)
         .and_then(|secret| verify_gallery_session(secret, &token))
     else {
-        return Ok(error(StatusCode::UNAUTHORIZED, "Invalid gallery session"));
+        return Err(error(StatusCode::UNAUTHORIZED, "Invalid gallery session"));
     };
     let Some(event) = db::table("event")
         .select(["id", "name", "description"])
-        .filter(col("slug").eq(slug.as_str()) & col("id").eq(session.event_id.as_str()))
+        .filter(col("slug").eq(slug) & col("id").eq(session.event_id.as_str()))
         .first::<GalleryInfo>()
-        .await?
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "Gallery session lookup failed");
+            super::error(StatusCode::SERVICE_UNAVAILABLE, "Gallery storage unavailable")
+        })?
     else {
-        return Ok(error(StatusCode::UNAUTHORIZED, "Invalid gallery session"));
+        return Err(error(StatusCode::UNAUTHORIZED, "Invalid gallery session"));
+    };
+
+    Ok(event)
+}
+
+pub async fn gallery(
+    Params(slug): Params<String>,
+    settings: Section<Pixshar>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let event = match guest_session(&slug, &settings, &request).await {
+        Ok(event) => event,
+        Err(response) => return Ok(response),
     };
 
     let rate_key = format!("gallery-fetch:{slug}:{}", request.ip());
@@ -117,7 +130,7 @@ pub async fn gallery(
         .order_by(col("createdAt").desc())
         .get::<GalleryPhoto>()
         .await?;
-    let photos: Vec<_> = stream::iter(rows.into_iter().map(photo_payload))
+    let photos: Vec<_> = stream::iter(rows.into_iter().map(|photo| photo_payload(&event.id, photo)))
         .buffered(16)
         .try_collect()
         .await?;
@@ -132,7 +145,11 @@ pub async fn gallery(
     .with_header("cache-control", "private, no-store"))
 }
 
-async fn photo_payload(photo: GalleryPhoto) -> laravel::Result<serde_json::Value> {
+async fn photo_payload(event_id: &str, photo: GalleryPhoto) -> laravel::Result<serde_json::Value> {
+    let prefix = format!("{event_id}/{}/", photo.id);
+    if !photo.thumb_key.starts_with(&prefix) || !photo.display_key.starts_with(&prefix) {
+        return Err(laravel::Error::msg("Gallery variants do not belong to photo"));
+    }
     let disk = storage::disk("gallery_media")?;
     let (thumb, display) = tokio::try_join!(
         disk.temporary_url(&photo.thumb_key, 1.hours()),
@@ -151,15 +168,21 @@ async fn photo_payload(photo: GalleryPhoto) -> laravel::Result<serde_json::Value
 pub async fn store(
     Params(slug): Params<String>,
     settings: Section<Pixshar>,
-    request: Request,
+    request: RawRequest,
 ) -> laravel::Result<Response> {
-    let input = request
-        .content()
-        .and_then(|bytes| serde_json::from_slice::<Unlock>(bytes).ok());
-    let body = match input {
-        Some(body) if (1..=128).contains(&body.password.encode_utf16().count()) => body,
-        _ => return Ok(error(StatusCode::BAD_REQUEST, "Invalid password")),
+    let (parts, body) = request.into_parts();
+    let request = Request::from_http(RawRequest::from_parts(parts, Body::empty()));
+    if !valid_origin(&settings, &request) {
+        return Ok(error(StatusCode::FORBIDDEN, "Invalid origin"));
+    }
+    let mut fields = match JsonFields::from_request(&request, body).await {
+        Ok(fields) => fields,
+        Err(response) => return Ok(response),
     };
+    let password = fields.string("password", 1, 128, false);
+    if let Err(response) = fields.finish() {
+        return Ok(response);
+    }
 
     let Some(event) = db::table("event")
         .select(["id", "passwordHash as password_hash"])
@@ -182,8 +205,15 @@ pub async fn store(
         return Ok(error(StatusCode::SERVICE_UNAVAILABLE, "Gallery sign-in unavailable"));
     };
 
-    let valid = tokio::task::spawn_blocking(move || verify_password(&body.password, &event.password_hash)).await;
-    if !valid.unwrap_or(false) {
+    let valid = tokio::task::spawn_blocking(move || verify_password(&password, &event.password_hash)).await;
+    let valid = valid.unwrap_or(false);
+    crate::ops::count(
+        "pixshar_gallery_unlocks_total",
+        "result",
+        if valid { "success" } else { "failure" },
+        1,
+    );
+    if !valid {
         return Ok(error(StatusCode::UNAUTHORIZED, "Invalid password"));
     }
 

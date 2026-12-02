@@ -151,71 +151,78 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
 
   if (valid.length === 0) return;
 
-  // 2. Init — server dedups and returns URLs for the files that need uploading.
-  const res = await fetch(initUrl, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      files: valid.map((v) => v.meta),
-      ...(photographerName ? { photographerName } : {}),
-    }),
-  });
-  if (!res.ok) {
-    for (const v of valid) onStatus(v.it.uid, "error");
-    throw new Error("Upload init failed");
-  }
-  const { photos } = (await res.json()) as { photos: InitResult[] };
-
-  // Results are index-aligned with the files we sent.
-  const fresh: { uid: string; file: File; uploadUrl: string; contentType: string; id: string }[] =
-    [];
-  photos.forEach((r, i) => {
-    const v = valid[i];
-    if (!v) return;
-    if (r.duplicate || !r.uploadUrl || !r.id) {
-      onStatus(v.it.uid, "skipped");
-    } else {
-      fresh.push({
-        uid: v.it.uid,
-        file: v.it.file,
-        uploadUrl: r.uploadUrl,
-        contentType: r.contentType ?? fileContentType(v.it.file),
-        id: r.id,
-      });
-    }
-  });
-
-  // 3. Upload fresh files directly to S3, capped at batchSize concurrent PUTs.
-  const uploadedIds: string[] = [];
-  let idx = 0;
-  while (idx < fresh.length) {
+  for (let offset = 0; offset < valid.length; offset += 200) {
     if (shouldAbort?.()) break;
-    const batch = fresh.slice(idx, idx + batchSize);
-    batch.forEach((b) => onStatus(b.uid, "uploading", 0));
-    await Promise.allSettled(
-      batch.map(async (b) => {
-        try {
-          await putToS3(b.file, b.uploadUrl, b.contentType, (pct) =>
-            onStatus(b.uid, "uploading", pct),
-          );
-          onStatus(b.uid, "done", 100);
-          uploadedIds.push(b.id);
-        } catch {
-          onStatus(b.uid, "error", 0);
-        }
-      }),
-    );
-    idx += batchSize;
+    await uploadBatch(valid.slice(offset, offset + 200));
   }
 
-  // 4. Tell the server which uploads landed so it can start processing.
-  if (uploadedIds.length > 0) {
-    await fetch(completeUrl, {
+  async function uploadBatch(validBatch: typeof valid) {
+    // 2. Init — server dedups and returns URLs for the files that need uploading.
+    const res = await fetch(initUrl, {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ photoIds: uploadedIds }),
-    }).catch(() => {});
+      body: JSON.stringify({
+        files: validBatch.map((v) => v.meta),
+        ...(photographerName ? { photographerName } : {}),
+      }),
+    });
+    if (!res.ok) {
+      for (const v of validBatch) onStatus(v.it.uid, "error");
+      throw new Error("Upload init failed");
+    }
+    const { photos } = (await res.json()) as { photos: InitResult[] };
+
+    // Results are index-aligned with the files we sent.
+    const fresh: { uid: string; file: File; uploadUrl: string; contentType: string; id: string }[] =
+      [];
+    photos.forEach((r, i) => {
+      const v = validBatch[i];
+      if (!v) return;
+      if (r.duplicate || !r.uploadUrl || !r.id) {
+        onStatus(v.it.uid, "skipped");
+      } else {
+        fresh.push({
+          uid: v.it.uid,
+          file: v.it.file,
+          uploadUrl: r.uploadUrl,
+          contentType: r.contentType ?? fileContentType(v.it.file),
+          id: r.id,
+        });
+      }
+    });
+
+    // 3. Upload fresh files directly to S3, capped at batchSize concurrent PUTs.
+    const uploadedIds: string[] = [];
+    let idx = 0;
+    while (idx < fresh.length) {
+      if (shouldAbort?.()) break;
+      const batch = fresh.slice(idx, idx + batchSize);
+      batch.forEach((b) => onStatus(b.uid, "uploading", 0));
+      await Promise.allSettled(
+        batch.map(async (b) => {
+          try {
+            await putToS3(b.file, b.uploadUrl, b.contentType, (pct) =>
+              onStatus(b.uid, "uploading", pct),
+            );
+            onStatus(b.uid, "done", 100);
+            uploadedIds.push(b.id);
+          } catch {
+            onStatus(b.uid, "error", 0);
+          }
+        }),
+      );
+      idx += batchSize;
+    }
+
+    // 4. Tell the server which uploads landed so it can start processing.
+    if (uploadedIds.length > 0) {
+      await fetch(completeUrl, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ photoIds: uploadedIds }),
+      }).catch(() => {});
+    }
   }
 }

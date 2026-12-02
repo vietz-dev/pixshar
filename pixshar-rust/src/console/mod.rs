@@ -6,3 +6,5 @@ use laravel::schedule::{self, Schedule};
 fn schedule(schedule: &mut Schedule) {
     schedule.command("inspire").hourly();
 }
+
+mod pixshar;
