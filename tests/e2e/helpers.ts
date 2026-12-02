@@ -3,9 +3,11 @@ import { type Page, expect } from "@playwright/test";
 
 export const WEB = process.env.PIXSHAR_TEST_WEB ?? "http://localhost:3000";
 export const API = process.env.PIXSHAR_TEST_API ?? "http://localhost:3001";
-export const ADMIN_EMAIL = "admin@example.com";
-export const ADMIN_PASSWORD = "changeme";
-export const ADMIN_STATE_PATH = "tests/e2e/.auth/admin.json";
+export const ADMIN_EMAIL = process.env.PIXSHAR_TEST_ADMIN_EMAIL ?? "admin@example.com";
+export const ADMIN_PASSWORD = process.env.PIXSHAR_TEST_ADMIN_PASSWORD ?? "changeme";
+export function adminStatePath(): string {
+  return process.env.PIXSHAR_TEST_BROWSER_STATE!;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Unique slug helper
@@ -51,7 +53,7 @@ export async function loginViaForm(
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function apiSignIn(): Promise<string> {
-  const state = JSON.parse(await readFile(ADMIN_STATE_PATH, "utf8")) as {
+  const state = JSON.parse(await readFile(adminStatePath(), "utf8")) as {
     cookies: { name: string; value: string }[];
   };
   const cookie = state.cookies

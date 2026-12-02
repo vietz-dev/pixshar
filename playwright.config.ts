@@ -1,12 +1,22 @@
 import { defineConfig, devices } from "@playwright/test";
-import { ADMIN_STATE_PATH, WEB } from "./tests/e2e/helpers.js";
+import { adminStatePath, WEB } from "./tests/e2e/helpers.js";
+
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const run = (process.env.PIXSHAR_TEST_BROWSER_RUN ??= mkdtempSync(
+  join(tmpdir(), "pixshar-browser-"),
+));
+process.env.PIXSHAR_TEST_BROWSER_STATE ??= join(run, "admin.json");
 
 export default defineConfig({
+  outputDir: join(run, "results"),
   testDir: "./tests/e2e",
   timeout: 30_000,
   retries: process.env.CI ? 2 : 0,
   workers: 1, // serial — tests share a live DB and auth state
-  reporter: [["list"], ["html", { open: "never", outputFolder: "tests/e2e/report" }]],
+  reporter: [["list"], ["html", { open: "never", outputFolder: join(run, "report") }]],
   globalSetup: "./tests/e2e/global-setup.ts",
 
   use: {
@@ -21,7 +31,7 @@ export default defineConfig({
     video: "retain-on-failure",
     // All tests start pre-authenticated as admin.
     // Tests that need a guest context call page.context().clearCookies().
-    storageState: ADMIN_STATE_PATH,
+    storageState: adminStatePath(),
   },
 
   projects: [

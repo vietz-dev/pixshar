@@ -1,8 +1,10 @@
 services:
     postgres:
-        ports: !override ['127.0.0.1:5432:5432']
+        ports: !override ['127.0.0.1:${PIXSHAR_FIXTURE_PG_PORT:-5432}:5432']
     minio:
-        ports: !override ['127.0.0.1:9000:9000', '127.0.0.1:9001:9001']
+        ports: !override
+            - '127.0.0.1:${PIXSHAR_FIXTURE_S3_PORT:-9000}:9000'
+            - '127.0.0.1:${PIXSHAR_FIXTURE_S3_CONSOLE_PORT:-9001}:9001'
     minio-init:
         entrypoint:
             - /bin/sh

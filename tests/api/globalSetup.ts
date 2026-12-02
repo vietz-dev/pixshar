@@ -3,11 +3,11 @@
  * caches the cookie to a temp file. This avoids hitting BetterAuth's
  * rate limiter from parallel/sequential signInAdmin() calls across suites.
  */
-import { writeFileSync } from "node:fs";
-import { ADMIN_COOKIE_PATH, API, ORIGIN_HEADERS } from "./helpers.js";
+import { rmSync, writeFileSync } from "node:fs";
+import { ADMIN_COOKIE_PATH, ADMIN_EMAIL, ADMIN_PASSWORD, API, ORIGIN_HEADERS } from "./helpers.js";
 
 const SIGN_IN_URL = `${API}/api/auth/sign-in/email`;
-const SIGN_IN_BODY = JSON.stringify({ email: "admin@example.com", password: "changeme" });
+const SIGN_IN_BODY = JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
 
 export async function setup() {
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -31,8 +31,8 @@ export async function setup() {
         .getSetCookie()
         .map((c) => c.split(";")[0])
         .join("; ");
-      writeFileSync(ADMIN_COOKIE_PATH, cookies, "utf-8");
-      return;
+      writeFileSync(ADMIN_COOKIE_PATH, cookies, { mode: 0o600 });
+      return () => rmSync(ADMIN_COOKIE_PATH, { force: true });
     }
 
     if (res.status !== 429) {

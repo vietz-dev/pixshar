@@ -1,11 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { ADMIN_EMAIL, ADMIN_PASSWORD, WEB, uniqueSlug } from "./helpers.js";
+import { ADMIN_EMAIL, ADMIN_PASSWORD, WEB, apiSignIn, uniqueSlug } from "./helpers.js";
 
-const baseline = process.env.PIXSHAR_TRANSITION_API;
-const baselineWeb = process.env.PIXSHAR_TRANSITION_WEB ?? "http://localhost:3000";
 const output = process.env.PIXSHAR_SCREENSHOTS;
 const password = "winter-fixture-2026";
 
@@ -46,7 +45,7 @@ async function syntheticPhoto(page: Page, startColor: string) {
   return Buffer.from(data, "base64");
 }
 
-async function uploadLegacyPhoto(api: APIRequestContext, eventId: string, image: Buffer) {
+async function uploadPhoto(api: APIRequestContext, eventId: string, image: Buffer) {
   const init = await api.post(`/api/upload/events/${eventId}/photos/init`, {
     data: {
       photographerName: "Studio Fixture",
@@ -77,18 +76,14 @@ async function uploadLegacyPhoto(api: APIRequestContext, eventId: string, image:
   return photo.id;
 }
 
-test("shares legacy media through Laravel and keeps gallery, uploads and ZIPs usable", async ({
+test("native gallery uploads, archive generations, real downloads and bulk confirmation", async ({
   playwright,
   page,
   browser,
-}) => {
-  test.skip(!baseline, "Requires the isolated baseline API specified in the port runbook");
-  test.setTimeout(150_000);
+}, testInfo) => {
+  test.setTimeout(80_000);
+  const adminCookie = await apiSignIn();
 
-  const legacy = await playwright.request.newContext({
-    baseURL: baseline,
-    extraHTTPHeaders: { Origin: baselineWeb },
-  });
   const guest = await browser.newContext({
     storageState: { cookies: [], origins: [] },
     viewport: { width: 390, height: 844 },
@@ -101,18 +96,11 @@ test("shares legacy media through Laravel and keeps gallery, uploads and ZIPs us
   const ids: string[] = [];
   let passed = false;
   try {
-    expect(
-      (
-        await legacy.post("/api/auth/sign-in/email", {
-          data: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
-        })
-      ).ok(),
-    ).toBeTruthy();
-    const legacyEvent = await legacy.post("/api/events", {
+    const fixture = await page.request.post(`${WEB}/api/events`, {
       data: { slug, name: "Winter Studio", password, description: "Synthetic preview gallery" },
     });
-    expect(legacyEvent.status()).toBe(201);
-    ids.push(((await legacyEvent.json()) as { id: string }).id);
+    expect(fixture.status()).toBe(201);
+    ids.push(((await fixture.json()) as { id: string }).id);
 
     const emptyPassword = "  Winter Ｓtudio  ";
     const newEvent = await page.request.post(`${WEB}/api/events`, {
@@ -126,23 +114,23 @@ test("shares legacy media through Laravel and keeps gallery, uploads and ZIPs us
     };
     ids.push(created.id);
     expect(created.createdAt).toMatch(/Z$/);
-    const legacyDetail = await legacy.get(`/api/events/${created.id}`);
-    expect(legacyDetail.ok()).toBeTruthy();
-    expect((await legacyDetail.json()).password).toBe(emptyPassword);
+    const detail = await page.request.get(`${WEB}/api/events/${created.id}`);
+    expect(detail.ok()).toBeTruthy();
+    expect((await detail.json()).password).toBe(emptyPassword);
     expect(
       (
-        await legacy.post(`/api/gallery/${emptySlug}/unlock`, {
+        await page.request.post(`${WEB}/api/gallery/${emptySlug}/unlock`, {
           data: { password: emptyPassword },
         })
       ).ok(),
     ).toBeTruthy();
 
     const original = await syntheticPhoto(page, "#6489ac");
-    const originalId = await uploadLegacyPhoto(legacy, ids[0], original);
+    const originalId = await uploadPhoto(page.request, ids[0], original);
     await expect
       .poll(
         async () => {
-          const response = await legacy.get(`/api/events/${ids[0]}`);
+          const response = await page.request.get(`${WEB}/api/events/${ids[0]}`);
           return (await response.json()).photos[0]?.status;
         },
         { timeout: 45_000 },
@@ -157,9 +145,11 @@ test("shares legacy media through Laravel and keeps gallery, uploads and ZIPs us
     });
     expect((await guest.request.get(`${WEB}/api/gallery/${slug}`)).status()).toBe(401);
 
-    const legacyUnlock = await legacy.post(`/api/gallery/${slug}/unlock`, { data: { password } });
-    expect(legacyUnlock.ok()).toBeTruthy();
-    const cookie = (await legacy.storageState()).cookies.find(
+    const adminUnlock = await page.request.post(`${WEB}/api/gallery/${slug}/unlock`, {
+      data: { password },
+    });
+    expect(adminUnlock.ok()).toBeTruthy();
+    const cookie = (await page.request.storageState()).cookies.find(
       ({ name }) => name === `gallery_${slug}`,
     );
     expect(cookie).toBeDefined();
@@ -211,6 +201,8 @@ test("shares legacy media through Laravel and keeps gallery, uploads and ZIPs us
     const originalResponse = await guest.request.get(originalUrl);
     expect(originalResponse.ok()).toBeTruthy();
     expect(await originalResponse.body()).toEqual(original);
+    expect(originalResponse.headers()["content-disposition"]).toMatch(/\.jpg"/);
+    expect(originalResponse.headers()["content-type"]).toBe("image/png");
 
     const photo = mobile.getByRole("button", { name: "Open photo by Studio Fixture" });
     await expect(photo).toBeVisible();
@@ -226,6 +218,28 @@ test("shares legacy media through Laravel and keeps gallery, uploads and ZIPs us
       390,
     );
     await capture(mobile, "04-mobile-gallery.png");
+
+    type Part = {
+      index: number;
+      url: string;
+      membershipSig: string;
+      photoCount: number;
+      rebuilding: boolean;
+    };
+    async function readArchives() {
+      const response = await guest.request.get(`${WEB}/api/gallery/${slug}/download`);
+      expect(response.ok()).toBeTruthy();
+      return (await response.json()).variants as Record<
+        "DISPLAY" | "ORIGINAL",
+        { parts: Part[]; status: string }
+      >;
+    }
+    await expect
+      .poll(async () => Object.values(await readArchives()).map(({ parts }) => parts.length), {
+        timeout: 15_000,
+      })
+      .toEqual([1, 1]);
+    const first = await readArchives();
 
     await mobile.getByRole("button", { name: "Upload your photos" }).tap();
     await mobile.getByRole("textbox", { name: /name/i }).fill("Guest Fixture");
@@ -267,29 +281,63 @@ test("shares legacy media through Laravel and keeps gallery, uploads and ZIPs us
       )
       .toEqual([2, 2]);
 
-    const archive = await guest.request.get(`${WEB}/api/gallery/${slug}/download`);
-    const { variants } = (await archive.json()) as {
-      variants: Record<string, { parts: { url: string | null }[] }>;
-    };
-    const parts = [...variants.DISPLAY.parts, ...variants.ORIGINAL.parts];
-    await Promise.all(
-      parts.map(async ({ url: partUrl }) => {
-        expect(partUrl).toBeTruthy();
-        const zip = await guest.request.get(partUrl ?? "");
-        expect(zip.ok()).toBeTruthy();
-        expect((await zip.body()).subarray(0, 4).toString("hex")).toBe("504b0304");
-      }),
-    );
+    await mobile
+      .getByRole("dialog", { name: "Share your photos" })
+      .getByRole("button", { name: "Close", exact: true })
+      .tap();
+    await expect(mobile.getByRole("button", { name: "Open photo by Guest Fixture" })).toBeVisible();
+    const appended = await readArchives();
+    for (const quality of ["DISPLAY", "ORIGINAL"] as const) {
+      expect(appended[quality].parts).toHaveLength(2);
+      expect(appended[quality].parts[0].index).toBe(first[quality].parts[0].index);
+      expect(appended[quality].parts[0].membershipSig).toBe(first[quality].parts[0].membershipSig);
+      expect(new URL(appended[quality].parts[0].url).pathname).toBe(
+        new URL(first[quality].parts[0].url).pathname,
+      );
+    }
 
     await mobile.goto(`${WEB}/gallery/${slug}/download`);
     const partLink = mobile.locator("a[download]").first();
     await expect(partLink).toBeVisible();
     await expect(mobile.getByRole("tab", { name: /^compact/i })).toBeVisible();
     await capture(mobile, "05-mobile-downloads.png");
-    await partLink.evaluate((anchor) =>
-      anchor.addEventListener("click", (event) => event.preventDefault()),
-    );
-    await partLink.tap();
+
+    for (const quality of ["DISPLAY", "ORIGINAL"] as const) {
+      await mobile
+        .getByTestId(quality === "DISPLAY" ? "variant-toggle-kompakt" : "variant-toggle-original")
+        .click();
+      const downloading = mobile.waitForEvent("download");
+      await partLink.click();
+      const downloaded = await downloading;
+      expect(downloaded.suggestedFilename()).toMatch(/-part-1-of-2\.zip$/);
+      const file = testInfo.outputPath(`${quality}.zip`);
+      await downloaded.saveAs(file);
+      const result = JSON.parse(
+        execFileSync(
+          "python3",
+          [
+            "-c",
+            `
+import hashlib, json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    assert archive.testzip() is None
+    [name] = archive.namelist()
+    body = archive.read(name)
+    print(json.dumps({"name": name, "magic": body[:4].hex(), "hash": hashlib.sha256(body).hexdigest()}))
+`,
+            file,
+          ],
+          { encoding: "utf8" },
+        ),
+      );
+      expect(result.name).toBe(`${slug}/studio_fixture/${originalId}.jpg`);
+      if (quality === "ORIGINAL") {
+        expect(result.magic).toBe("89504e47");
+        expect(result.hash).toBe(createHash("sha256").update(original).digest("hex"));
+      } else {
+        expect(result.magic).toMatch(/^ffd8ff/);
+      }
+    }
     await expect
       .poll(() =>
         mobile.evaluate(
@@ -303,6 +351,49 @@ test("shares legacy media through Laravel and keeps gallery, uploads and ZIPs us
         ),
       )
       .toBeTruthy();
+
+    await mobile.reload();
+    await expect(mobile.locator("a[download]").first()).toBeVisible();
+    await expect
+      .poll(() =>
+        mobile.evaluate(
+          (eventSlug) =>
+            Object.keys(localStorage).some((key) =>
+              key.startsWith(`pixshar_dl_${eventSlug}_ORIGINAL_part_`),
+            ),
+          slug,
+        ),
+      )
+      .toBeTruthy();
+
+    for (const quality of ["DISPLAY", "ORIGINAL"] as const) {
+      expect(
+        (
+          await page.request.post(
+            `${WEB}/api/events/${ids[0]}/download/rebuild-all?quality=${quality}`,
+          )
+        ).ok(),
+      ).toBeTruthy();
+    }
+    await expect
+      .poll(
+        async () => {
+          const rebuilt = await readArchives();
+          return (["DISPLAY", "ORIGINAL"] as const).every(
+            (quality) =>
+              rebuilt[quality].status === "READY" &&
+              rebuilt[quality].parts.length === 2 &&
+              rebuilt[quality].parts.every(
+                (part, index) =>
+                  new URL(part.url).pathname.includes("-g2-") &&
+                  !part.rebuilding &&
+                  appended[quality].parts[index].membershipSig === part.membershipSig,
+              ),
+          );
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(true);
 
     await mobile.goto(`${WEB}/gallery/${emptySlug}`);
     await mobile.locator("input[type=password]").fill(emptyPassword);
@@ -385,6 +476,28 @@ test("shares legacy media through Laravel and keeps gallery, uploads and ZIPs us
       await session.dispose();
     }
 
+    await page.getByRole("button", { name: "Select", exact: true }).click();
+    await page.getByRole("button", { name: "Select all", exact: true }).click();
+    await page.getByRole("button", { name: "Delete (2)", exact: true }).click();
+    const bulk = page.getByRole("alertdialog", { name: "Delete 2 photos?" });
+    const removed = page.waitForResponse(
+      (response) =>
+        response.request().method() === "DELETE" &&
+        response.url().endsWith(`/api/events/${ids[0]}/photos`),
+    );
+    await bulk.getByRole("button", { name: "Delete 2 photos", exact: true }).click();
+    expect((await removed).status()).toBe(200);
+    await expect(open).not.toBeVisible();
+    await expect
+      .poll(
+        async () => {
+          const state = await readArchives();
+          return (["DISPLAY", "ORIGINAL"] as const).map((quality) => state[quality].parts.length);
+        },
+        { timeout: 30_000 },
+      )
+      .toEqual([0, 0]);
+
     passed = true;
     if (process.env.PIXSHAR_KEEP_FIXTURE === "1") {
       console.log(`Preview gallery: ${WEB}/gallery/${slug}`);
@@ -393,10 +506,17 @@ test("shares legacy media through Laravel and keeps gallery, uploads and ZIPs us
       );
     }
   } finally {
-    await guest.close();
     if (!passed || process.env.PIXSHAR_KEEP_FIXTURE !== "1") {
-      await Promise.all(ids.map((id) => legacy.delete(`/api/events/${id}`)));
+      await Promise.all(
+        ids.map((id) =>
+          fetch(`${WEB}/api/events/${id}`, {
+            method: "DELETE",
+            headers: { Cookie: adminCookie },
+            signal: AbortSignal.timeout(5000),
+          }),
+        ),
+      );
     }
-    await legacy.dispose();
+    await guest.close();
   }
 });

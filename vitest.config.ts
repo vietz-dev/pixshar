@@ -1,4 +1,9 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig } from "vitest/config";
+
+process.env.PIXSHAR_TEST_COOKIE_FILE ??= join(mkdtempSync(join(tmpdir(), "pixshar-api-")), "admin");
 
 export default defineConfig({
   test: {

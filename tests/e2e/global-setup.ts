@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises";
 /**
  * Playwright global setup: logs in once and saves browser storage state.
  * All tests that need an authenticated admin context load this state
@@ -5,7 +6,7 @@
  */
 import { chromium } from "@playwright/test";
 import config from "../../playwright.config.js";
-import { ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_STATE_PATH, WEB } from "./helpers.js";
+import { ADMIN_EMAIL, ADMIN_PASSWORD, adminStatePath, WEB } from "./helpers.js";
 
 export default async function globalSetup() {
   const browser = await chromium.launch(config.use?.launchOptions);
@@ -17,6 +18,9 @@ export default async function globalSetup() {
   await page.getByRole("button", { name: /sign in/i }).click();
   await page.waitForURL(/\/admin/, { timeout: 15_000 });
 
-  await page.context().storageState({ path: ADMIN_STATE_PATH });
+  await page.context().storageState({ path: adminStatePath() });
   await browser.close();
+  return async () => {
+    await rm(adminStatePath(), { force: true });
+  };
 }

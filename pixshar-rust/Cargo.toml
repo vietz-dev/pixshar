@@ -10,7 +10,11 @@ publish = false
 name = "app"
 
 [dependencies]
-aws-sdk-s3 = { version = "=1.163.0", default-features = false, features = ["default-https-client", "rt-tokio", "rustls"] }
+aws-sdk-s3 = { version = "=1.163.0", default-features = false, features = [
+    "default-https-client",
+    "rt-tokio",
+    "rustls",
+] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 zip = { version = "7", default-features = false }
 sha1 = "0.11"

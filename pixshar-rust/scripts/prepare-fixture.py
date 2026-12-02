@@ -41,7 +41,6 @@ def main():
     rust.update(
         APP_KEY="base64:" + b64encode(token_bytes(32)).decode("ascii"),
         DATABASE_URL="postgres://pixshar:pixshar@127.0.0.1:5432/pixshar",
-        PIXSHAR_LEGACY_API="http://127.0.0.1:13001",
     )
     for name in (
         "BETTER_AUTH_SECRET", "GALLERY_ENCRYPTION_KEY", "S3_ENDPOINT",

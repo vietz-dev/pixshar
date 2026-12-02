@@ -4,11 +4,11 @@
  */
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client } from "@aws-sdk/client-s3";
 
 export const API = process.env.PIXSHAR_TEST_API ?? "http://localhost:3001";
-export const ADMIN_EMAIL = "admin@example.com";
-export const ADMIN_PASSWORD = "changeme";
+export const ADMIN_EMAIL = process.env.PIXSHAR_TEST_ADMIN_EMAIL ?? "admin@example.com";
+export const ADMIN_PASSWORD = process.env.PIXSHAR_TEST_ADMIN_PASSWORD ?? "changeme";
 
 // BetterAuth validates Origin against trustedOrigins — include it in every auth request.
 export const ORIGIN_HEADERS = {
@@ -17,7 +17,7 @@ export const ORIGIN_HEADERS = {
 };
 
 // globalSetup writes a single admin session here; each test file reads it.
-export const ADMIN_COOKIE_PATH = "/tmp/pixshar-admin-cookie.txt";
+export const ADMIN_COOKIE_PATH = process.env.PIXSHAR_TEST_COOKIE_FILE!;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Session
@@ -139,20 +139,34 @@ export async function unlockGallery(slug: string, password: string): Promise<str
 // Photo upload + processing (drives the real image-processor + download jobs)
 // ─────────────────────────────────────────────────────────────────────────────
 
-// Minio, host-reachable (path-style). Presigned URLs sign the minio:9000
-// hostname only reachable inside the Docker network, so tests PUT directly.
-const testS3 = new S3Client({
-  endpoint: "http://localhost:9000",
-  region: "us-east-1",
-  credentials: { accessKeyId: "minioadmin", secretAccessKey: "minioadmin" },
+export const testS3 = new S3Client({
+  endpoint: process.env.PIXSHAR_TEST_S3_ENDPOINT ?? "http://localhost:9000",
+  region: process.env.PIXSHAR_TEST_S3_REGION ?? "us-east-1",
+  credentials: {
+    accessKeyId: process.env.PIXSHAR_TEST_S3_ACCESS_KEY ?? "minioadmin",
+    secretAccessKey: process.env.PIXSHAR_TEST_S3_SECRET_KEY ?? "minioadmin",
+  },
   forcePathStyle: true,
 });
-const S3_BUCKET = "pixshar";
+export const S3_BUCKET = process.env.PIXSHAR_TEST_S3_BUCKET ?? "pixshar";
 
-/** Valid 1×1 blue-pixel PNG — decodable by Bun.Image (so processing succeeds). */
-function bluePng(): Buffer {
+export async function uploadSigned(
+  url: string,
+  bytes: Buffer,
+  contentType = "image/png",
+): Promise<void> {
+  const put = await fetch(url, {
+    method: "PUT",
+    headers: { "Content-Type": contentType },
+    body: bytes,
+  });
+  if (!put.ok) throw new Error(`Signed upload failed ${put.status}: ${await put.text()}`);
+}
+
+/** Valid 1×1 blue-pixel PNG — with verified PNG chunk CRCs. */
+export function bluePng(): Buffer {
   return Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADklEQVQI12P4z8BQDwADhQGAWjR9awAAAABJRU5ErkJggg==",
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPgyDgEAAGuATPf3v73AAAAAElFTkSuQmCC",
     "base64",
   );
 }
@@ -206,17 +220,10 @@ export async function uploadAndProcessPhoto(cookie: string, event: TestEvent): P
     }),
   });
   if (!initRes.ok) throw new Error(`upload init failed ${initRes.status}: ${await initRes.text()}`);
-  const { photos } = (await initRes.json()) as { photos: Array<{ id: string }> };
+  const { photos } = (await initRes.json()) as { photos: Array<{ id: string; uploadUrl: string }> };
   const photoId = photos[0].id;
 
-  await testS3.send(
-    new PutObjectCommand({
-      Bucket: S3_BUCKET,
-      Key: `${event.id}/${photoId}/original.png`,
-      Body: bytes,
-      ContentType: "image/png",
-    }),
-  );
+  await uploadSigned(photos[0].uploadUrl, bytes);
 
   const completeRes = await authedFetch(`/api/upload/events/${event.id}/photos/complete`, cookie, {
     method: "POST",
