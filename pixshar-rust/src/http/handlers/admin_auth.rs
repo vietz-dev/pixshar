@@ -26,12 +26,15 @@ struct Login {
     email: String,
     password: String,
     remember_me: Option<bool>,
+    #[serde(rename = "callbackURL")]
+    callback_url: Option<String>,
 }
 
 pub(super) struct AdminSession {
     pub id: String,
-    session: Value,
-    user: Value,
+    pub(super) session: Value,
+    pub(super) user: Value,
+    pub(super) fresh: bool,
 }
 
 impl AdminSession {
@@ -60,16 +63,34 @@ pub async fn sign_in(settings: Section<Pixshar>, request: Request) -> laravel::R
     if !valid_origin(&settings, &request) {
         return Ok(error(StatusCode::FORBIDDEN, "Invalid origin"));
     }
-    let Some(form) = request
-        .content()
-        .and_then(|bytes| serde_json::from_slice::<Login>(bytes).ok())
-        .filter(|input| {
-            input.email.len() <= 254
-                && input.email.contains('@')
-                && !input.password.is_empty()
-                && input.password.len() <= 1024
+    let is_form = request
+        .header("content-type")
+        .is_some_and(|value| value.split(';').next() == Some("application/x-www-form-urlencoded"));
+    let form = request.content().and_then(|bytes| {
+        if is_form {
+            serde_urlencoded::from_bytes::<Login>(bytes).ok()
+        } else {
+            serde_json::from_slice::<Login>(bytes).ok()
+        }
+    });
+    if is_form
+        && request.content().is_some_and(|body| {
+            serde_urlencoded::from_bytes::<std::collections::HashMap<String, String>>(body)
+                .is_ok_and(|fields| fields.contains_key("rememberMe"))
         })
-    else {
+    {
+        return Ok(auth_error(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            "[body.rememberMe] Invalid input: expected boolean, received string",
+        ));
+    }
+    let Some(form) = form.filter(|input| {
+        input.email.len() <= 254
+            && input.email.contains('@')
+            && !input.password.is_empty()
+            && input.password.len() <= 1024
+    }) else {
         return Ok(error(StatusCode::BAD_REQUEST, "Invalid email or password"));
     };
     let Some(secret) = settings.gallery_signing_key.as_deref().filter(|key| key.len() >= 32) else {
@@ -111,25 +132,29 @@ pub async fn sign_in(settings: Section<Pixshar>, request: Request) -> laravel::R
         )));
     };
     let user_id: String = row.try_get("id")?;
-    let session_id = hex::encode(random_bytes::<16>()?);
-    let token = hex::encode(random_bytes::<32>()?);
-    let user_agent = request
-        .header("user-agent")
-        .map(|agent| agent.chars().take(512).collect::<String>());
-    db::query!(
-        r#"
-        INSERT INTO session (id, "userId", token, "expiresAt", "createdAt", "updatedAt", "ipAddress", "userAgent")
-        VALUES ({session_id}, {user_id}, {token}, timezone('UTC', now()) + interval '7 days',
-                timezone('UTC', now()), timezone('UTC', now()), {ip}, {user_agent})
-        "#
-    )
-    .insert()
-    .await?;
+    if let Some(callback) = form.callback_url.as_deref()
+        && !valid_callback(&settings, callback)
+    {
+        return Ok(auth_error(
+            StatusCode::FORBIDDEN,
+            "INVALID_CALLBACK_URL",
+            "Invalid callbackURL",
+        ));
+    }
+    let remember = form.remember_me != Some(false);
+    let token = db::transaction(async |tx| issue_session(tx, &user_id, remember, &request).await).await?;
     let session = find_session(token.clone()).await?.or_abort(500)?;
     let mut cookie = session_cookie(&settings, sign_token(&token, secret));
     let remember_name = dont_remember_name(&settings);
-    let response = private_json(json!({ "redirect": false, "token": token, "user": session.user }));
-    if form.remember_me == Some(false) {
+    let mut body = json!({ "redirect": form.callback_url.as_ref().is_some_and(|url| !url.is_empty()),
+        "token": token, "user": session.user });
+    let response = if let Some(callback) = form.callback_url {
+        body["url"] = json!(callback);
+        private_json(body).with_header("location", callback)
+    } else {
+        private_json(body)
+    };
+    if !remember {
         let marker = auth_cookie(&settings, remember_name, sign_token("true", secret));
         Ok(response.with_cookie(cookie).with_cookie(marker))
     } else {
@@ -139,14 +164,57 @@ pub async fn sign_in(settings: Section<Pixshar>, request: Request) -> laravel::R
     }
 }
 
+pub(super) async fn issue_session(
+    tx: &mut db::AnyTransaction<'_>,
+    user_id: &str,
+    remember: bool,
+    request: &Request,
+) -> laravel::Result<String> {
+    let session_id = hex::encode(random_bytes::<16>()?);
+    let token = hex::encode(random_bytes::<32>()?);
+    let ip = request.ip().to_string();
+    let user_agent = request
+        .header("user-agent")
+        .map(|agent| agent.chars().take(512).collect::<String>());
+    let hours = if remember { 168_i32 } else { 24_i32 };
+    db::query!(
+        tx,
+        r#"
+        INSERT INTO session (id, "userId", token, "expiresAt", "createdAt", "updatedAt", "ipAddress", "userAgent")
+        VALUES ({session_id}, {user_id}, {token}, timezone('UTC', now()) + make_interval(hours => {hours}),
+                timezone('UTC', now()), timezone('UTC', now()), {ip}, {user_agent})
+        "#
+    )
+    .insert()
+    .await?;
+    Ok(token)
+}
+
+pub(super) fn dont_remember(settings: &Pixshar, request: &Request) -> bool {
+    settings.gallery_signing_key.as_deref().is_some_and(|secret| {
+        request
+            .cookie(&dont_remember_name(settings))
+            .is_some_and(|value| verify_token(&value, secret) == Some("true"))
+    })
+}
+
+pub(super) fn valid_callback(settings: &Pixshar, url: &str) -> bool {
+    use laravel::http::client::reqwest::Url;
+    if url.starts_with('/') && !url.starts_with("//") && !url.contains(['\\', '\r', '\n']) {
+        return true;
+    }
+    Url::parse(url)
+        .ok()
+        .zip(Url::parse(&settings.origin).ok())
+        .is_some_and(|(url, origin)| url.origin() == origin.origin())
+}
+
 pub async fn show(settings: Section<Pixshar>, request: Request) -> laravel::Result<Response> {
     let Some(token) = read_token(&settings, &request) else {
         return Ok(private_json(Value::Null));
     };
     let secret = settings.gallery_signing_key.as_deref().or_abort(503)?;
-    let dont_remember = request
-        .cookie(&dont_remember_name(&settings))
-        .is_some_and(|value| verify_token(&value, secret) == Some("true"));
+    let dont_remember = dont_remember(&settings, &request);
     let skip_refresh = request
         .uri()
         .query()
@@ -158,7 +226,8 @@ pub async fn show(settings: Section<Pixshar>, request: Request) -> laravel::Resu
             r#"UPDATE session SET "expiresAt" = timezone('UTC', now()) + interval '7 days',
             "updatedAt" = timezone('UTC', now()) WHERE token = {token}
             AND "expiresAt" > timezone('UTC', now())
-            AND "expiresAt" <= timezone('UTC', now()) + interval '6 days'"#
+            AND "expiresAt" <= timezone('UTC', now()) + interval '6 days'
+            AND "expiresAt" - "createdAt" > interval '24 hours'"#
         )
         .update()
         .await?
@@ -195,7 +264,11 @@ pub async fn sign_out(settings: Section<Pixshar>, request: Request) -> laravel::
 }
 
 pub async fn disabled() -> Response {
-    error(StatusCode::FORBIDDEN, "Email and password sign up is not enabled")
+    auth_error(
+        StatusCode::BAD_REQUEST,
+        "EMAIL_PASSWORD_SIGN_UP_DISABLED",
+        "Email and password sign up is not enabled",
+    )
 }
 
 pub(super) fn valid_origin(settings: &Pixshar, request: &Request) -> bool {
@@ -211,7 +284,8 @@ pub(super) fn valid_origin(settings: &Pixshar, request: &Request) -> bool {
 async fn find_session(token: String) -> laravel::Result<Option<AdminSession>> {
     let row = db::query!(
         r#"
-        SELECT u.id, to_jsonb(u) || jsonb_build_object(
+        SELECT u.id, s."createdAt" > timezone('UTC', now()) - interval '24 hours' AS fresh,
+        to_jsonb(u) || jsonb_build_object(
             'createdAt', to_char(u."createdAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
             'updatedAt', to_char(u."updatedAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
         ) AS person, to_jsonb(s) || jsonb_build_object(
@@ -229,12 +303,18 @@ async fn find_session(token: String) -> laravel::Result<Option<AdminSession>> {
             id: row.try_get("id")?,
             session: row.try_get("session")?,
             user: row.try_get("person")?,
+            fresh: row.try_get("fresh")?,
         })
     })
     .transpose()
 }
 
-fn private_json(value: Value) -> Response {
+pub(super) fn auth_error(status: StatusCode, code: &str, message: &str) -> Response {
+    Response::new((status, Json(json!({ "message": message, "code": code }))))
+        .with_header("cache-control", "private, no-store")
+}
+
+pub(super) fn private_json(value: Value) -> Response {
     Response::new(Json(value)).with_header("cache-control", "private, no-store")
 }
 
@@ -256,7 +336,7 @@ fn dont_remember_name(settings: &Pixshar) -> String {
     format!("{}better-auth.dont_remember", cookie_prefix(settings))
 }
 
-fn session_cookie(settings: &Pixshar, value: String) -> Cookie {
+pub(super) fn session_cookie(settings: &Pixshar, value: String) -> Cookie {
     auth_cookie(settings, cookie_name(settings), value)
 }
 
@@ -268,7 +348,7 @@ fn auth_cookie(settings: &Pixshar, name: String, value: String) -> Cookie {
         .path("/")
 }
 
-fn sign_token(token: &str, secret: &str) -> String {
+pub(super) fn sign_token(token: &str, secret: &str) -> String {
     let mut signer = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC key length");
     signer.update(token.as_bytes());
     format!("{token}.{}", STANDARD.encode(signer.finalize().into_bytes()))

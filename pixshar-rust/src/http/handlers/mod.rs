@@ -1,4 +1,7 @@
+pub mod admin_accounts;
 pub mod admin_auth;
+pub mod admin_sessions;
+pub mod auth_availability;
 pub mod downloads;
 pub mod events;
 pub mod gallery_access;
