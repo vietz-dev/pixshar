@@ -230,3 +230,134 @@ async fn supports_effective_profile_and_password_controls(app: Application) -> l
         .assert_ok();
     Ok(())
 }
+
+async fn age_session(session: &Session, hours: i32, seconds_left: i32) -> laravel::Result<()> {
+    let token = &session.token;
+    db::query!(
+        r#"UPDATE session SET
+          "createdAt" = timezone('UTC', statement_timestamp()) + make_interval(secs => {seconds_left}::int)
+            - make_interval(hours => {hours}),
+          "updatedAt" = timezone('UTC', statement_timestamp()) + make_interval(secs => {seconds_left}::int)
+            - make_interval(hours => {hours}),
+          "expiresAt" = timezone('UTC', statement_timestamp()) + make_interval(secs => {seconds_left}::int)
+          WHERE token = {token}"#
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
+async fn session_state(app: &Application, session: &Session) -> Value {
+    app.get("/api/auth/get-session?disableRefresh=true")
+        .header("Cookie", &session.cookie)
+        .await
+        .json()["session"]
+        .clone()
+}
+
+#[laravel::test]
+async fn refreshes_only_due_persistent_sessions_with_legacy_response_headers(app: Application) -> laravel::Result<()> {
+    seed_user("refresh-owner", "refresh@example.com").await?;
+    let persistent = login(&app, "refresh@example.com", None).await;
+    let short = login(&app, "refresh@example.com", Some(false)).await;
+    age_session(&persistent, 168, 6 * 86400 + 5).await?;
+    let before = session_state(&app, &persistent).await;
+    let dashboard = app.get("/api/events").header("Cookie", &persistent.cookie).await;
+    dashboard.assert_ok();
+    assert!(dashboard.header("set-cookie").is_none());
+    assert_eq!(session_state(&app, &persistent).await, before);
+
+    age_session(&persistent, 168, 6 * 86400 - 5).await?;
+    let before = session_state(&app, &persistent).await;
+    app.get("/api/auth/get-session?disableRefresh=false")
+        .header("Cookie", &persistent.cookie)
+        .await
+        .assert_ok();
+    assert_eq!(session_state(&app, &persistent).await, before);
+    let list_accounts = app
+        .get("/api/auth/list-accounts?disableRefresh=true")
+        .header("Cookie", &persistent.cookie)
+        .await;
+    list_accounts.assert_ok();
+    assert!(list_accounts.header("set-cookie").is_none());
+    assert_eq!(session_state(&app, &persistent).await, before);
+    let dashboard = app.get("/api/events").header("Cookie", &persistent.cookie).await;
+    dashboard.assert_ok();
+    assert!(dashboard.header("set-cookie").is_none());
+    let after = session_state(&app, &persistent).await;
+    assert_eq!(before["createdAt"], after["createdAt"]);
+    assert_ne!(before["updatedAt"], after["updatedAt"]);
+    assert_ne!(before["expiresAt"], after["expiresAt"]);
+
+    age_session(&persistent, 168, 300).await?;
+    let before = session_state(&app, &persistent).await;
+    let stale = app
+        .get("/api/auth/list-sessions")
+        .header("Cookie", &persistent.cookie)
+        .await;
+    stale.assert_status(403).assert_json_path("code", "SESSION_NOT_FRESH");
+    assert!(stale.header("set-cookie").is_none());
+    let after = session_state(&app, &persistent).await;
+    assert_eq!(before["createdAt"], after["createdAt"]);
+    assert_ne!(before["expiresAt"], after["expiresAt"]);
+
+    age_session(&persistent, 168, 300).await?;
+    let before = session_state(&app, &persistent).await;
+    let profile = app
+        .post("/api/auth/update-user")
+        .header("Cookie", &persistent.cookie)
+        .json(json!({ "name": "Refreshed fixture" }))
+        .await;
+    profile.assert_ok().assert_json_path("status", true);
+    assert!(profile.header("set-cookie").unwrap().contains("Max-Age=604800"));
+    let after = session_state(&app, &persistent).await;
+    assert_eq!(before["createdAt"], after["createdAt"]);
+    assert_ne!(before["expiresAt"], after["expiresAt"]);
+
+    age_session(&persistent, 168, 300).await?;
+    let before = session_state(&app, &persistent).await;
+    let explicit = app
+        .get("/api/auth/get-session?disableRefresh=")
+        .header("Cookie", &persistent.cookie)
+        .await;
+    explicit
+        .assert_ok()
+        .assert_json_path("session.token", &persistent.token);
+    assert!(explicit.header("set-cookie").unwrap().contains("Max-Age=604799"));
+    assert_ne!(explicit.json()["session"]["expiresAt"], before["expiresAt"]);
+
+    age_session(&short, 24, 300).await?;
+    let before = session_state(&app, &short).await;
+    let dashboard = app.get("/api/events").header("Cookie", &short.cookie).await;
+    dashboard.assert_ok();
+    assert!(dashboard.header("set-cookie").is_none());
+    let profile = app
+        .post("/api/auth/update-user")
+        .header("Cookie", &short.cookie)
+        .json(json!({ "name": "Short fixture" }))
+        .await;
+    profile.assert_ok();
+    assert!(!profile.header("set-cookie").unwrap().contains("Max-Age"));
+    assert_eq!(session_state(&app, &short).await, before);
+
+    age_session(&persistent, 168, -1).await?;
+    let expired = app
+        .get("/api/auth/get-session")
+        .header("Cookie", &persistent.cookie)
+        .await;
+    expired.assert_ok();
+    assert_eq!(expired.json(), Value::Null);
+    assert!(expired.header("set-cookie").unwrap().contains("Max-Age=0"));
+    let token = &persistent.token;
+    assert_eq!(
+        db::query!("SELECT count(*) FROM session WHERE token = {token}")
+            .scalar::<i64>()
+            .await?,
+        Some(0)
+    );
+    app.get("/api/events")
+        .header("Cookie", &persistent.cookie)
+        .await
+        .assert_status(401);
+    Ok(())
+}

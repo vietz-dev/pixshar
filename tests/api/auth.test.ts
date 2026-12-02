@@ -60,6 +60,10 @@ describe("Authentication", () => {
         });
 
         expect(res.status).toBe(401);
+        expect(await res.json()).toEqual({
+          code: "INVALID_EMAIL_OR_PASSWORD",
+          message: "Invalid email or password",
+        });
       });
     });
 
@@ -71,6 +75,10 @@ describe("Authentication", () => {
         });
 
         expect(res.status).toBe(401);
+        expect(await res.json()).toEqual({
+          code: "INVALID_EMAIL_OR_PASSWORD",
+          message: "Invalid email or password",
+        });
       });
     });
   });
@@ -233,6 +241,30 @@ describe("Effective BetterAuth HTTP contracts", () => {
     const after = await postAuth("change-password", cookie, invalid);
     expect(after.status).toBe(400);
     expect(await after.json()).toMatchObject({ code: "INVALID_PASSWORD" });
+  });
+
+  it("rejects form payloads for both JSON-only password operations", async () => {
+    const cookie = await signInAdmin();
+    const mediaType = "application/x-www-form-urlencoded";
+    // This request also consumes a slot, so keep it after the explicit rate regression.
+    for (const [path, fields] of [
+      ["verify-password", { password: ADMIN_PASSWORD }],
+      [
+        "change-password",
+        { currentPassword: ADMIN_PASSWORD, newPassword: "unused-fixture-secret" },
+      ],
+    ] as const) {
+      const result = await authedFetch(`/api/auth/${path}`, cookie, {
+        method: "POST",
+        headers: { "Content-Type": mediaType },
+        body: new URLSearchParams(Object.entries(fields)),
+      });
+      expect(result.status).toBe(415);
+      expect(await result.json()).toEqual({
+        code: "UNSUPPORTED_MEDIA_TYPE",
+        message: `Content-Type "${mediaType}" is not allowed. Allowed types: application/json`,
+      });
+    }
   });
 
   it("retains form login, safe callback metadata and disabled public entry points", async () => {

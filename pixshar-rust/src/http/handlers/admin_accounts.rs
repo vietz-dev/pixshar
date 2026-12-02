@@ -164,12 +164,12 @@ pub async fn update_profile(settings: Section<Pixshar>, request: Request) -> lar
 }
 
 pub async fn check_password(settings: Section<Pixshar>, request: Request) -> laravel::Result<Response> {
-    let admin = match require(&settings, &request, false).await {
-        Ok(admin) => admin,
-        Err(response) => return Ok(response),
-    };
     let input = match auth_fields(&request, [("password", "string", true)]) {
         Ok(input) => input,
+        Err(response) => return Ok(response),
+    };
+    let admin = match require(&settings, &request, false).await {
+        Ok(admin) => admin,
         Err(response) => return Ok(response),
     };
     let password = input["password"].as_str().or_abort(500)?;
@@ -185,10 +185,6 @@ pub async fn check_password(settings: Section<Pixshar>, request: Request) -> lar
 }
 
 pub async fn change_password(settings: Section<Pixshar>, request: Request) -> laravel::Result<Response> {
-    let admin = match require(&settings, &request, false).await {
-        Ok(admin) => admin,
-        Err(response) => return Ok(response),
-    };
     let input = match auth_fields(
         &request,
         [
@@ -198,6 +194,10 @@ pub async fn change_password(settings: Section<Pixshar>, request: Request) -> la
         ],
     ) {
         Ok(input) => input,
+        Err(response) => return Ok(response),
+    };
+    let admin = match require(&settings, &request, false).await {
+        Ok(admin) => admin,
         Err(response) => return Ok(response),
     };
     let new_password = input["newPassword"].as_str().or_abort(500)?;

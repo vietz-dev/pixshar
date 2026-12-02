@@ -2,19 +2,23 @@ use laravel::{config::Section, db, prelude::*};
 use serde_json::{Value, json};
 
 use super::{
-    admin_auth::{AdminSession, admin_session, auth_error, private_json},
+    admin_auth::{AdminSession, auth_error, private_json, refresh_disabled, require_session},
     validation::auth_fields,
 };
 use crate::config::pixshar::Pixshar;
 
 pub(super) async fn require(settings: &Pixshar, request: &Request, fresh: bool) -> Result<AdminSession, Response> {
-    let admin = admin_session(settings, request).await.map_err(|response| {
-        if response.status() == StatusCode::UNAUTHORIZED {
-            auth_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Unauthorized")
-        } else {
-            response
-        }
-    })?;
+    // Account-info's schema strips unknown query fields in the legacy SDK.
+    let skip_refresh = request.path() != "/api/auth/account-info" && refresh_disabled(request);
+    let admin = require_session(settings, request, skip_refresh)
+        .await
+        .map_err(|response| {
+            if response.status() == StatusCode::UNAUTHORIZED {
+                auth_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Unauthorized")
+            } else {
+                response
+            }
+        })?;
     if fresh && !admin.fresh {
         return Err(auth_error(
             StatusCode::FORBIDDEN,
@@ -48,12 +52,12 @@ pub async fn index(settings: Section<Pixshar>, request: Request) -> laravel::Res
 }
 
 pub async fn destroy(settings: Section<Pixshar>, request: Request) -> laravel::Result<Response> {
-    let admin = match require(&settings, &request, false).await {
-        Ok(admin) => admin,
-        Err(response) => return Ok(response),
-    };
     let input = match auth_fields(&request, [("token", "string", true)]) {
         Ok(input) => input,
+        Err(response) => return Ok(response),
+    };
+    let admin = match require(&settings, &request, false).await {
+        Ok(admin) => admin,
         Err(response) => return Ok(response),
     };
     let user = admin.id;

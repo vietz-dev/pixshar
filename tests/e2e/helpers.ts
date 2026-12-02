@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { type Page, expect } from "@playwright/test";
+import { type Page, type Response, expect } from "@playwright/test";
 
 export const WEB = process.env.PIXSHAR_TEST_WEB ?? "http://localhost:3000";
 export const API = process.env.PIXSHAR_TEST_API ?? "http://localhost:3001";
@@ -41,7 +41,7 @@ export async function loginViaForm(
   page: Page,
   email = ADMIN_EMAIL,
   password = ADMIN_PASSWORD,
-): Promise<void> {
+): Promise<Response> {
   await page.goto(`${WEB}/auth/login`);
   await page.locator("input[type='email']").fill(email);
   await page.locator("input[type='password']").fill(password);
@@ -62,8 +62,11 @@ export async function loginViaForm(
     expect(seconds).toBeLessThanOrEqual(10);
     await response.finished();
     await new Promise((resolve) => setTimeout(resolve, seconds * 1000 + 100));
-    expect((await submit()).status()).not.toBe(429);
+    const retried = await submit();
+    expect(retried.status()).not.toBe(429);
+    return retried;
   }
+  return response;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

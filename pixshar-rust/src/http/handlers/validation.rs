@@ -118,14 +118,34 @@ pub(super) fn auth_fields<const N: usize>(
     request: &Request,
     fields: [(&str, &str, bool); N],
 ) -> Result<Value, Response> {
-    let value = request
-        .content()
-        .and_then(|body| serde_json::from_slice::<Value>(body).ok())
-        .unwrap_or(Value::Null);
+    use super::admin_auth::auth_error;
+
+    let value = if let Some(body) = request.content().filter(|body| !body.is_empty()) {
+        let content_type = request.header("content-type").unwrap_or("");
+        let media_type = content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+        if !media_type.contains("application/json") {
+            let message = if content_type.is_empty() {
+                "Content-Type is required. Allowed types: application/json".to_owned()
+            } else {
+                format!("Content-Type \"{content_type}\" is not allowed. Allowed types: application/json")
+            };
+            return Err(auth_error(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "UNSUPPORTED_MEDIA_TYPE",
+                &message,
+            ));
+        }
+        Some(
+            serde_json::from_slice::<Value>(body)
+                .map_err(|_| auth_error(StatusCode::BAD_REQUEST, "BAD_REQUEST", "Invalid JSON in request body"))?,
+        )
+    } else {
+        None
+    };
     let mut issues = Vec::new();
-    if value.is_object() {
+    if let Some(Value::Object(fields_sent)) = &value {
         for (field, expected, required) in fields {
-            let field_value = value.get(field);
+            let field_value = fields_sent.get(field);
             let received = json_type(field_value);
             if received != expected && (field_value.is_some() || required) {
                 issues.push(format!(
@@ -134,14 +154,13 @@ pub(super) fn auth_fields<const N: usize>(
             }
         }
     } else {
-        let detail = value.is_null() && request.content().is_none();
-        let kind = json_type((!detail).then_some(&value));
+        let kind = json_type(value.as_ref());
         issues.push(format!("[body] Invalid input: expected object, received {kind}"));
     }
     if issues.is_empty() {
-        Ok(value)
+        Ok(value.expect("validated object"))
     } else {
-        Err(super::admin_auth::auth_error(
+        Err(auth_error(
             StatusCode::BAD_REQUEST,
             "VALIDATION_ERROR",
             &issues.join("; "),

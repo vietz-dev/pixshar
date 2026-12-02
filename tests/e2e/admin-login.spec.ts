@@ -35,13 +35,15 @@ test.describe("Admin login", () => {
 
     test.describe("When an admin submits wrong credentials", () => {
       test("Then they see an error message and stay on the login page", async ({ page }) => {
-        await loginViaForm(page, ADMIN_EMAIL, "wrong-password");
+        const response = await loginViaForm(page, ADMIN_EMAIL, "wrong-password");
 
-        await expect(page.locator("input[type='email']")).toBeVisible();
-        // BetterAuth returns "Invalid email or password" (or similar)
-        await expect(
-          page.locator("text=/invalid|incorrect|failed|unauthorized/i").first(),
-        ).toBeVisible({ timeout: 8_000 });
+        expect(response.status()).toBe(401);
+        expect(await response.json()).toEqual({
+          code: "INVALID_EMAIL_OR_PASSWORD",
+          message: "Invalid email or password",
+        });
+        await expect(page).toHaveURL(/\/auth\/login/);
+        await expect(page.getByText("Invalid email or password", { exact: true })).toBeVisible();
       });
     });
   });

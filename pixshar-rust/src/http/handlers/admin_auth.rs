@@ -35,6 +35,8 @@ pub(super) struct AdminSession {
     pub(super) user: Value,
     pub(super) fresh: bool,
     short_lived: bool,
+    refresh_due: bool,
+    seconds_left: i64,
 }
 
 impl AdminSession {
@@ -44,18 +46,27 @@ impl AdminSession {
 }
 
 pub(super) async fn admin_session(settings: &Pixshar, request: &Request) -> Result<AdminSession, Response> {
+    require_session(settings, request, false).await
+}
+
+pub(super) async fn require_session(
+    settings: &Pixshar,
+    request: &Request,
+    skip_refresh: bool,
+) -> Result<AdminSession, Response> {
     if !valid_origin(settings, request) {
         return Err(error(StatusCode::FORBIDDEN, "Invalid origin"));
     }
     let Some(token) = read_token(settings, request) else {
         return Err(error(StatusCode::UNAUTHORIZED, "Unauthorized"));
     };
-    find_session(token)
+    load_session(settings, request, &token, skip_refresh)
         .await
         .map_err(|error| {
             tracing::error!(%error, "Admin session lookup failed");
             super::error(StatusCode::SERVICE_UNAVAILABLE, "Session storage unavailable")
         })?
+        .map(|(session, _)| session)
         .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Unauthorized"))
 }
 
@@ -112,14 +123,11 @@ pub async fn sign_in(settings: Section<Pixshar>, request: Request) -> laravel::R
         .unwrap_or_else(|| DUMMY_HASH.to_owned());
     let valid = password_task(move || verify_password(&form.password, &hash)).await?;
     let Some(row) = credential.filter(|_| valid) else {
-        return Ok(Response::new((
+        return Ok(auth_error(
             StatusCode::UNAUTHORIZED,
-            Json(json!({
-                "error": "Invalid email or password",
-                "message": "Invalid email or password",
-                "code": "INVALID_EMAIL_OR_PASSWORD",
-            })),
-        )));
+            "INVALID_EMAIL_OR_PASSWORD",
+            "Invalid email or password",
+        ));
     };
     let user_id: String = row.try_get("id")?;
     if let Some(callback) = form.callback_url.as_deref()
@@ -133,7 +141,7 @@ pub async fn sign_in(settings: Section<Pixshar>, request: Request) -> laravel::R
     }
     let remember = form.remember_me != Some(false);
     let token = db::transaction(async |tx| issue_session(tx, &user_id, remember, &request).await).await?;
-    let session = find_session(token.clone()).await?.or_abort(500)?;
+    let session = find_session(&token).await?.or_abort(500)?;
     let mut body = json!({ "redirect": form.callback_url.as_ref().is_some_and(|url| !url.is_empty()),
         "token": token, "user": session.user });
     let response = if let Some(callback) = form.callback_url {
@@ -226,6 +234,10 @@ pub(super) fn refresh_profile_cookie(
     let token = admin.session["token"].as_str().or_abort(500)?;
     let remember = !admin.short_lived && !dont_remember(settings, request);
     let response = with_session_cookies(response, settings, token, secret, remember, false);
+    Ok(expire_session_cache(response, settings, request))
+}
+
+fn expire_session_cache(mut response: Response, settings: &Pixshar, request: &Request) -> Response {
     let cache = format!("{}better-auth.session_data", cookie_prefix(settings));
 
     // Legacy cache snapshots carry the bearer token and can outlive a database revocation.
@@ -243,9 +255,10 @@ pub(super) fn refresh_profile_cookie(
             }
         }
     }
-    Ok(names.into_iter().fold(response, |response, name| {
-        response.with_cookie(auth_cookie(settings, name.to_owned(), String::new()).max_age(0.seconds()))
-    }))
+    for name in names {
+        response = response.with_cookie(auth_cookie(settings, name.to_owned(), String::new()).max_age(0.seconds()));
+    }
+    response
 }
 
 pub(super) fn valid_callback(settings: &Pixshar, url: &str) -> bool {
@@ -259,35 +272,30 @@ pub(super) fn valid_callback(settings: &Pixshar, url: &str) -> bool {
         .is_some_and(|(url, origin)| url.origin() == origin.origin())
 }
 
+pub(super) fn refresh_disabled(request: &Request) -> bool {
+    // BetterAuth coerces query strings with JavaScript truthiness, including "false".
+    request.uri().query().is_some_and(|query| {
+        let fields: Vec<(String, String)> = serde_urlencoded::from_str(query).unwrap_or_default();
+        let mut values = fields.into_iter().filter(|(name, _)| name == "disableRefresh");
+        values
+            .next()
+            .is_some_and(|(_, value)| !value.is_empty() || values.next().is_some())
+    })
+}
+
 pub async fn show(settings: Section<Pixshar>, request: Request) -> laravel::Result<Response> {
     let Some(token) = read_token(&settings, &request) else {
         return Ok(private_json(Value::Null));
     };
-    let secret = settings.gallery_signing_key.as_deref().or_abort(503)?;
-    let dont_remember = dont_remember(&settings, &request);
-    let skip_refresh = request
-        .uri()
-        .query()
-        .is_some_and(|query| query.split('&').any(|field| field == "disableRefresh=true"));
-    let updated = if dont_remember || skip_refresh {
-        0
-    } else {
-        db::query!(
-            r#"UPDATE session SET "expiresAt" = timezone('UTC', now()) + interval '7 days',
-            "updatedAt" = timezone('UTC', now()) WHERE token = {token}
-            AND "expiresAt" > timezone('UTC', now())
-            AND "expiresAt" <= timezone('UTC', now()) + interval '6 days'
-            AND "expiresAt" - "createdAt" > interval '24 hours'"#
-        )
-        .update()
-        .await?
-    };
-    let Some(session) = find_session(token.clone()).await? else {
-        return Ok(private_json(Value::Null));
+    let Some((session, renewed)) = load_session(&settings, &request, &token, refresh_disabled(&request)).await? else {
+        return Ok(clear_session_cookies(private_json(Value::Null), &settings, &request));
     };
     let mut response = private_json(json!({ "session": session.session, "user": session.user }));
-    if updated != 0 {
-        response = response.with_cookie(session_cookie(&settings, sign_token(&token, secret)).max_age(7.days()));
+    if renewed {
+        let secret = settings.gallery_signing_key.as_deref().or_abort(503)?;
+        response = response
+            .with_cookie(session_cookie(&settings, sign_token(&token, secret)).max_age(session.seconds_left.seconds()));
+        response = expire_session_cache(response, &settings, &request);
     }
     Ok(response)
 }
@@ -299,18 +307,64 @@ pub async fn sign_out(settings: Section<Pixshar>, request: Request) -> laravel::
     if let Some(token) = read_token(&settings, &request) {
         db::query!("DELETE FROM session WHERE token = {token}").delete().await?;
     }
-    let mut response = private_json(json!({ "success": true }))
-        .with_cookie(session_cookie(&settings, String::new()).max_age(0.seconds()));
-    for suffix in ["session_data", "dont_remember"] {
-        let name = format!("{}better-auth.{suffix}", cookie_prefix(&settings));
-        response = response.with_cookie(
-            Cookie::new(name, "")
-                .secure(settings.secure_cookies)
-                .path("/")
-                .max_age(0.seconds()),
-        );
+    Ok(clear_session_cookies(
+        private_json(json!({ "success": true })),
+        &settings,
+        &request,
+    ))
+}
+
+fn clear_session_cookies(response: Response, settings: &Pixshar, request: &Request) -> Response {
+    let response = response
+        .with_cookie(session_cookie(settings, String::new()).max_age(0.seconds()))
+        .with_cookie(auth_cookie(settings, dont_remember_name(settings), String::new()).max_age(0.seconds()));
+    expire_session_cache(response, settings, request)
+}
+
+async fn load_session(
+    settings: &Pixshar,
+    request: &Request,
+    token: &str,
+    skip_refresh: bool,
+) -> laravel::Result<Option<(AdminSession, bool)>> {
+    let mut session = find_session(token).await?;
+    let mut renewed = false;
+    if session.as_ref().is_some_and(|row| row.refresh_due && !row.short_lived)
+        && !skip_refresh
+        && !dont_remember(settings, request)
+    {
+        renewed = db::transaction(async |tx| {
+            // Check expiry using a new statement clock after acquiring the row lock.
+            let locked = db::query!(tx, "SELECT 1 FROM session WHERE token = {token} FOR UPDATE")
+                .scalar::<i32>()
+                .await?;
+            if locked.is_none() {
+                return Ok(false);
+            }
+            let changed = db::query!(
+                tx,
+                r#"UPDATE session SET "expiresAt" = timezone('UTC', statement_timestamp()) + interval '7 days',
+                   "updatedAt" = timezone('UTC', statement_timestamp())
+                   WHERE token = {token}
+                     AND "expiresAt" > timezone('UTC', statement_timestamp())
+                     AND "expiresAt" <= timezone('UTC', statement_timestamp()) + interval '6 days'
+                     AND "expiresAt" - "createdAt" > interval '24 hours'"#
+            )
+            .update()
+            .await?;
+            Ok(changed != 0)
+        })
+        .await?;
+        session = find_session(token).await?;
     }
-    Ok(response)
+    if session.is_none() {
+        db::query!(
+            r#"DELETE FROM session WHERE token = {token} AND "expiresAt" <= timezone('UTC', statement_timestamp())"#
+        )
+        .delete()
+        .await?;
+    }
+    Ok(session.map(|row| (row, renewed)))
 }
 
 pub async fn disabled() -> Response {
@@ -331,10 +385,12 @@ pub(super) fn valid_origin(settings: &Pixshar, request: &Request) -> bool {
     }
 }
 
-async fn find_session(token: String) -> laravel::Result<Option<AdminSession>> {
+async fn find_session(token: &str) -> laravel::Result<Option<AdminSession>> {
     let row = db::query!(
         r#"
-        SELECT u.id, s."createdAt" > timezone('UTC', now()) - interval '24 hours' AS fresh,
+        SELECT u.id, s."createdAt" > timezone('UTC', statement_timestamp()) - interval '24 hours' AS fresh,
+        s."expiresAt" <= timezone('UTC', statement_timestamp()) + interval '6 days' AS refresh_due,
+        floor(extract(epoch from (s."expiresAt" - timezone('UTC', statement_timestamp()))))::bigint AS seconds_left,
         s."expiresAt" - s."createdAt" <= interval '24 hours' AS short_lived,
         to_jsonb(u) || jsonb_build_object(
             'createdAt', to_char(u."createdAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
@@ -344,7 +400,7 @@ async fn find_session(token: String) -> laravel::Result<Option<AdminSession>> {
             'createdAt', to_char(s."createdAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
             'updatedAt', to_char(s."updatedAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
         ) AS session FROM session s JOIN "user" u ON s."userId" = u.id
-        WHERE s.token = {token} AND s."expiresAt" > timezone('UTC', now())
+        WHERE s.token = {token} AND s."expiresAt" > timezone('UTC', statement_timestamp())
         "#
     )
     .select_one()
@@ -356,6 +412,8 @@ async fn find_session(token: String) -> laravel::Result<Option<AdminSession>> {
             user: row.try_get("person")?,
             fresh: row.try_get("fresh")?,
             short_lived: row.try_get("short_lived")?,
+            refresh_due: row.try_get("refresh_due")?,
+            seconds_left: row.try_get("seconds_left")?,
         })
     })
     .transpose()
