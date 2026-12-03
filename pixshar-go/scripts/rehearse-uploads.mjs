@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer, request as httpRequest } from "node:http";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
 const container = process.argv[2];
 const origin = new URL(process.env.PIXSHAR_TEST_API ?? "");
@@ -126,7 +130,201 @@ const sizeError = { error: "Original was not uploaded with the expected size" };
 const scopeError = { error: "Original has invalid object scope" };
 const foreignOwner = `upload-regression-owner-${Date.now()}`;
 
+const workerBinary = process.argv[3] && resolve(process.argv[3]);
+const workers = new Map();
+const blockedGets = new Set();
+const failedGets = new Map();
+const seenGets = new Set();
+let proxy;
+
+async function startWorkers(count) {
+  if (!proxy) {
+    proxy = createServer((incoming, response) => {
+      const key = decodeURIComponent(new URL(incoming.url, endpoint).pathname).slice(bucket.length + 2);
+      if (incoming.method === "GET") {
+        seenGets.add(key);
+        if (blockedGets.has(key)) {
+          failedGets.set(key, (failedGets.get(key) ?? 0) + 1);
+          response.writeHead(503, { "Content-Type": "application/xml" });
+          response.end("<Error><Code>ServiceUnavailable</Code><Message>Synthetic recovery fixture outage</Message></Error>");
+          return;
+        }
+      }
+      const upstream = httpRequest(new URL(incoming.url, endpoint), {
+        method: incoming.method, headers: incoming.headers,
+      }, (result) => {
+        response.writeHead(result.statusCode, result.headers);
+        result.pipe(response);
+      });
+      upstream.on("error", () => response.destroy());
+      response.on("close", () => upstream.destroy());
+      incoming.pipe(upstream);
+    });
+    proxy.listen(0, "127.0.0.1");
+    await once(proxy, "listening");
+  }
+  for (let i = 0; i < count; i++) {
+    const child = spawn(workerBinary, ["pixshar:work"], {
+      cwd: fileURLToPath(new URL("../", import.meta.url)),
+      env: {
+        ...process.env,
+        S3_ENDPOINT: `http://127.0.0.1:${proxy.address().port}`,
+        PIXSHAR_METRICS_PORT: "0",
+      },
+      stdio: "inherit",
+    });
+    workers.set(child, once(child, "exit"));
+  }
+}
+
+async function stopWorkers(signal = "SIGTERM") {
+  for (const [child, done] of workers) {
+    child.kill(signal);
+    await done;
+    workers.delete(child);
+  }
+}
+
+async function eventually(note, test) {
+  for (let attempt = 0; attempt < 75; attempt++) {
+    if (await test()) return;
+    await sleep(400);
+  }
+  assert.fail(note);
+}
+
+async function stagingExists(key) {
+  try {
+    await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+    return true;
+  } catch (error) {
+    if (error.$metadata?.httpStatusCode === 404) return false;
+    throw error;
+  }
+}
+
+const sqlKey = (key) => {
+  assert.match(key, /^[a-z0-9_./-]+$/);
+  return `'${key}'`;
+};
+
+function expireReservation(upload) {
+  const id = quote(upload.id);
+  sql(`UPDATE pixshar_guest_upload SET expires_at=now()-interval '2 minutes',probe_at=now()-interval '1 minute'
+        WHERE photo_id=${id};
+       UPDATE photo SET "updatedAt"=now()-interval '17 minutes',native_probe_at=now()-interval '1 minute'
+        WHERE id=${id};
+       UPDATE pixshar_object_cleanup SET scheduled_at=now()-interval '1 minute'
+        WHERE NOT prefix AND key LIKE '%/' || ${id} || '/%'`);
+}
+
+async function rehearseExpiredGuestUploads() {
+  await stopWorkers("SIGKILL");
+  const pending = async (label) => {
+    const album = await event(label);
+    const cookie = await unlock(album);
+    const upload = await initialize(album.guest, cookie, file(bytes));
+    return { album, cookie, upload, key: objectPath(upload) };
+  };
+  const recovered = await pending("expired");
+  const retryGuest = await unlock(recovered.album);
+  const retryUpload = await initialize(recovered.album.guest, retryGuest, file(bytes));
+  assert.equal(retryUpload.id, recovered.upload.id);
+  await put(recovered.upload, bytes);
+  await put(retryUpload, bytes);
+  assert(await stagingExists(recovered.key));
+  expireReservation(recovered.upload);
+  await complete(recovered.album.guest, recovered.cookie, [recovered.upload.id], 404, missing);
+
+  const missingObject = await pending("expired-missing");
+  expireReservation(missingObject.upload);
+  const oversized = await pending("expired-oversized");
+  await s3.send(new PutObjectCommand({
+    Bucket: bucket, Key: oversized.key, Body: Buffer.alloc((50 << 20) + 1), ContentType: "image/png",
+  }));
+  expireReservation(oversized.upload);
+
+  const wrongHash = await pending("expired-hash");
+  await put(wrongHash.upload, otherBytes);
+  expireReservation(wrongHash.upload);
+  const wrongType = await pending("expired-type");
+  await s3.send(new PutObjectCommand({
+    Bucket: bucket, Key: wrongType.key, Body: bytes, ContentType: "image/jpeg",
+  }));
+  expireReservation(wrongType.upload);
+
+  const revoked = await pending("revoked");
+  await put(revoked.upload, bytes);
+  expireReservation(revoked.upload);
+  sql(`DELETE FROM pixshar_guest_upload WHERE photo_id=${quote(revoked.upload.id)}`);
+  const incorrect = await pending("incorrect-key");
+  const wrongPath = incorrect.key.replace(incorrect.upload.id, "sibling-photo");
+  await s3.send(new PutObjectCommand({ Bucket: bucket, Key: wrongPath, Body: bytes, ContentType: "image/png" }));
+  sql(`UPDATE pixshar_guest_upload SET object_key=${sqlKey(wrongPath)} WHERE photo_id=${quote(incorrect.upload.id)}`);
+  expireReservation(incorrect.upload);
+
+  const removedPhoto = await pending("removed-photo");
+  const removedEvent = await pending("removed-event");
+  for (const removed of [removedPhoto, removedEvent]) {
+    const resize = removed === removedPhoto ? `/photos/${removed.upload.id}` : "";
+    await request(`/api/events/${removed.album.id}` + resize, { method: "DELETE", cookie: admin });
+    if (removed === removedEvent) events.splice(events.indexOf(removed.album.id), 1);
+    assert.equal(sql(`SELECT count(*) FROM pixshar_guest_upload WHERE photo_id=${quote(removed.upload.id)}`), "0");
+    // A presigned PUT issued before deletion can still write stage bytes.
+    await put(removed.upload, bytes);
+    sql(`UPDATE pixshar_object_cleanup SET scheduled_at=now()-interval '1 minute'
+         WHERE prefix AND key LIKE ${sqlKey(removed.album.id + "/")} || '%'`);
+  }
+
+  const temporary = await pending("temporary-store-error");
+  await put(temporary.upload, bytes);
+  expireReservation(temporary.upload);
+  blockedGets.add(temporary.key);
+  await startWorkers(2);
+
+  await published(recovered.album, recovered.upload.id);
+  await complete(recovered.album.guest, recovered.cookie, [recovered.upload.id], 404, missing);
+  const duplicate = await initialize(recovered.album.guest, recovered.cookie, file(bytes));
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(duplicate.id, null);
+  const recoveredID = quote(recovered.upload.id);
+  assert.equal(sql(`SELECT attempts || ':' || "uploadedBy" FROM photo WHERE id=${recoveredID}`), "1:GUEST");
+  assert.equal(sql(`SELECT "processedPhotoCount" FROM event WHERE id=${quote(recovered.album.id)}`), "1");
+
+  await eventually("guest recovery did not retry after the injected 503", () =>
+    (failedGets.get(temporary.key) ?? 0) > 0 &&
+    sql(`SELECT count(*) FROM pixshar_guest_upload WHERE photo_id=${quote(temporary.upload.id)}
+         AND probe_at BETWEEN now() AND now()+interval '30 seconds'`) === "1");
+  assert(await stagingExists(temporary.key));
+  assert.equal(sql(`SELECT status FROM photo WHERE id=${quote(temporary.upload.id)}`), "PENDING");
+  blockedGets.delete(temporary.key);
+  sql(`UPDATE pixshar_guest_upload SET probe_at=now() WHERE photo_id=${quote(temporary.upload.id)}`);
+  await published(temporary.album, temporary.upload.id);
+
+  for (const rejected of [missingObject, oversized, wrongHash, wrongType, revoked, incorrect]) {
+    const id = quote(rejected.upload.id);
+    await eventually("recovery did not settle a rejected expired grant", () =>
+      sql(`SELECT count(*) FROM pixshar_guest_upload WHERE photo_id=${id}`) === "0");
+    sql(`UPDATE photo SET native_probe_at=now() WHERE id=${id}`);
+    await eventually("photo did not fail after the last invalid or missing candidate was retired", () =>
+      sql(`SELECT status FROM photo WHERE id=${id}`) === "FAILED");
+    await eventually("expired orphan staging object was not removed", async () => !(await stagingExists(rejected.key)));
+    const original = `${rejected.album.id}/${rejected.upload.id}/original.png`;
+    assert.equal(await stagingExists(original), false);
+  }
+  assert.equal(seenGets.has(wrongPath), false, "worker read an object outside the reserved path");
+  for (const removed of [removedPhoto, removedEvent]) {
+    const id = quote(removed.upload.id);
+    await eventually("removed photo's late staged PUT was not cleaned", async () => !(await stagingExists(removed.key)));
+    assert.equal(sql(`SELECT count(*) FROM photo WHERE id=${id}`), "0");
+    assert.equal(await stagingExists(`${removed.album.id}/${removed.upload.id}/original.png`), false);
+  }
+  console.log("Expired guest PUT recovered with two workers; one publication, unchanged bytes, expired HTTP Complete denied.");
+  console.log("MinIO 503 retried with stage intact; absent, oversized, wrong MIME/hash, invalid scope, revoked and deleted uploads did not publish.");
+}
+
 try {
+  if (workerBinary) await startWorkers(1);
   const resumed = await event("resume");
   const wrongEvent = await event("foreign");
   const guest = await unlock(resumed);
@@ -230,11 +428,17 @@ try {
   await request(wrongEvent.admin + "/status", { cookie: admin, status: 403, expected: { error: "Forbidden" } });
   sql(`UPDATE event SET "createdById"=${quote(account.user.id)} WHERE id=${quote(wrongEvent.id)}`);
   console.log("Owned, missing and foreign admin upload status contracts passed.");
+  if (workerBinary) await rehearseExpiredGuestUploads();
 } finally {
-  for (const id of events) {
-    // Restore ownership if an assertion interrupted the owner-boundary check.
-    sql(`UPDATE event SET "createdById"=${quote(account.user.id)} WHERE id=${quote(id)}`);
-    await request(`/api/events/${id}`, { method: "DELETE", cookie: admin });
+  try {
+    for (const id of events) {
+      // Restore ownership if an assertion interrupted the owner-boundary check.
+      sql(`UPDATE event SET "createdById"=${quote(account.user.id)} WHERE id=${quote(id)}`);
+      await request(`/api/events/${id}`, { method: "DELETE", cookie: admin });
+    }
+    sql(`DELETE FROM "user" WHERE id=${quote(foreignOwner)}`);
+  } finally {
+    await stopWorkers();
+    proxy?.close();
   }
-  sql(`DELETE FROM "user" WHERE id=${quote(foreignOwner)}`);
 }

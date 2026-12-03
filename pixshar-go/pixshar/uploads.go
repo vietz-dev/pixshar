@@ -355,15 +355,20 @@ type rowQueryer interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
-func (a *App) completion(ctx context.Context, db rowQueryer, event, id, guest string, lock bool) (uploadCompletion, error) {
+func readUploadPhoto(ctx context.Context, db rowQueryer, event, id string, lock bool) (uploadPhoto, error) {
 	suffix := ""
 	if lock {
 		suffix = " FOR UPDATE"
 	}
 	p, err := scanUploadPhoto(db.QueryRow(ctx, `SELECT `+uploadPhotoFields+` FROM photo WHERE "eventId"=$1 AND id=$2`+suffix, event, id))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return uploadCompletion{}, uploadMissing
+		return p, uploadMissing
 	}
+	return p, err
+}
+
+func (a *App) completion(ctx context.Context, db rowQueryer, event, id, guest string, lock bool) (uploadCompletion, error) {
+	p, err := readUploadPhoto(ctx, db, event, id, lock)
 	if err != nil {
 		return uploadCompletion{}, err
 	}
@@ -371,22 +376,25 @@ func (a *App) completion(ctx context.Context, db rowQueryer, event, id, guest st
 	if p.Staging != nil {
 		key = *p.Staging
 	}
-	ext := strings.TrimPrefix(filepath.Ext(p.Original), ".")
 	if guest != "" {
 		err := db.QueryRow(ctx, `SELECT object_key FROM pixshar_guest_upload
-			WHERE photo_id=$1 AND guest=$2 AND expires_at>clock_timestamp()`, id, guest).Scan(&key)
+            WHERE photo_id=$1 AND guest=$2 AND expires_at>clock_timestamp()`, id, guest).Scan(&key)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return uploadCompletion{}, uploadMissing
 		}
 		if err != nil {
 			return uploadCompletion{}, err
 		}
-		if key != stagingKey(event, id, ext, guest) {
-			return uploadCompletion{}, uploadScope
-		}
 	}
-	if !validPhotoObjectKey(event, id, p.Original) || !validPhotoObjectKey(event, id, key) ||
-		(p.Staging != nil && (p.Original != originalKey(event, id, ext) || !validStagingKey(event, id, ext, *p.Staging))) {
+	return completionForKey(event, guest, p, key)
+}
+
+func completionForKey(event, guest string, p uploadPhoto, key string) (uploadCompletion, error) {
+	ext := strings.TrimPrefix(filepath.Ext(p.Original), ".")
+	if !validPhotoObjectKey(event, p.ID, p.Original) || !validPhotoObjectKey(event, p.ID, key) ||
+		(guest != "" && (p.Staging == nil || key != stagingKey(event, p.ID, ext, guest) ||
+			!validStagingKey(event, p.ID, ext, key))) ||
+		(p.Staging != nil && (p.Original != originalKey(event, p.ID, ext) || !validStagingKey(event, p.ID, ext, *p.Staging))) {
 		return uploadCompletion{}, uploadScope
 	}
 	return uploadCompletion{uploadPhoto: p, Key: key}, nil
@@ -447,7 +455,8 @@ func (a *App) verifyUpload(ctx context.Context, p uploadCompletion, guest bool) 
 		return uploadSize
 	}
 
-	if imageTypes[aws.ToString(obj.ContentType)] != strings.TrimPrefix(filepath.Ext(p.Original), ".") {
+	kind := imageTypes[aws.ToString(obj.ContentType)]
+	if kind == "" || kind != strings.TrimPrefix(filepath.Ext(p.Original), ".") {
 		return uploadMetadata
 	}
 	digest := sha256.New()

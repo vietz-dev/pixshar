@@ -79,6 +79,15 @@ node pixshar-go/scripts/rehearse-uploads.mjs pixshar-upload-fix-go-postgres-1
 
 The rehearsal covers guest resumption of an admin upload, isolation between two sessions and events, staged size and byte checks, abandoned guest PUT recovery, atomic failed-row adoption, rollback of conflicting batches, rejection of imported sibling-photo object keys and the owned/missing/foreign status contract. It downloads the completed originals from MinIO to verify the bytes.
 
+For the expiry and worker-outage case, leave the fixture web running and keep its workers stopped. Pass the built binary as the second argument. The rehearsal owns its workers and its temporary loopback S3 proxy. It stops a worker, lets real signed PUTs land in MinIO, ages the grant and cleanup timestamps, and starts two workers. The proxy injects a temporary 503 for one staged object. The rehearsal verifies that an expired HTTP Complete remains rejected, valid bytes publish once, and missing, invalid, revoked and deleted uploads do not publish.
+
+```sh
+node pixshar-go/scripts/rehearse-uploads.mjs \
+  pixshar-upload-fix-recovery-postgres-1 "$PWD/tmp/go-guest-recovery-fixture/pixshar-go"
+```
+
+The 15-minute HTTP expiry limits new guest actions. The worker keeps an internal recovery record for a waiting photo until it verifies the object or confirms that it is absent or invalid after the PUT window and its one-minute grace period. A storage error keeps the record for retry. Go streams the object once to verify Complete or recovery and reads it again for image processing. Rust's first check uses HEAD. Include the difference in S3 request and byte counts when comparing end-to-end performance.
+
 ## Rehearse restore and worker takeover
 
 To compare a matched restore, start a Rust fixture with Compose project `pixshar-go-rust-check`, seed it with the script, and let both archive qualities reach READY. Once tests and other writes to that fixture have completed, point the restore rehearsal at that Rust origin. It uses a fresh database and bucket within the Go fixture, copies the comparison gallery objects, starts an isolated Go origin and replays cookies issued before the PostgreSQL dump. The rehearsal compares five photos and both ZIPs using the actual application URLs, then stops the temporary Go web process. The database and bucket names are printed for inspection.
@@ -108,3 +117,18 @@ PIXSHAR_TEST_MULTIPART=1 S3_BUCKET=pixshar-go-worker-check \
 ```
 
 For a real handover, use the PostgreSQL/S3 snapshot, writer drain, original secrets, and domain rules in the [Rust transition runbook](../docs/laravel-rust-transition.md). Run Go's `pixshar:migrate` and `pixshar:adopt-legacy-jobs --legacy-drained` on the isolated copy. The SQL migration takes a PostgreSQL advisory lock and preserves IDs and old object keys. Run web and workers against the same Go-owned database and store.
+
+## Prepare the private Go preview update
+
+The existing Tailnet mappings still point HTTPS 18454 to Go web at `127.0.0.1:18111` and HTTPS 18455 to its MinIO at `127.0.0.1:19012`. The current recovery work does not change those mappings. The local Go listener on 18110 and the Tailnet Go listener share the comparison database and worker.
+
+Once the recovery commit is accepted, check that the source tree is clean at the accepted revision and build a separate binary from it. The recovery changes use the existing frontend assets. Keep the existing binary path for rollback. A clean Go build records the source revision in its metadata.
+
+```sh
+git status --short --branch
+GOTOOLCHAIN=go1.27.4 go -C pixshar-go build -o ../tmp/go/pixshar-go-accepted .
+go version -m tmp/go/pixshar-go-accepted
+/Applications/Tailscale.app/Contents/MacOS/Tailscale serve status
+```
+
+At cutover, drain the Go listeners and old Go worker for that fixture before migration. An old worker can discard expired recovery records. Preserve the existing Go database, bucket, secrets, cookie names and S3 endpoints. The local comparison uses `tmp/go/fixture/environment` and `tmp/go/fixture/go.env`. The Tailnet listener uses the same base environment and `tmp/go/fixture/tailnet.env`. From `pixshar-go/`, source the base environment, clear the Rust-only `DB_CONNECTION`, and run the accepted binary's `pixshar:migrate`. Restart both Go listeners with their respective environment files and the same loopback ports. Start `pixshar:work` with the base environment and the existing worker metrics port. Keep both Serve proxy targets. Verify local and private health, the synthetic admin and guest gallery, and a signed upload/download through HTTPS. The Rust services use their own configuration.

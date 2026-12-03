@@ -322,10 +322,12 @@ func (a *App) probeUploads(ctx context.Context) error {
 		return err
 	}
 	p, err := a.completion(ctx, a.DB, event, id, "", false)
-	if err != nil || p.Status != "PENDING" || p.Ready {
-		return err
+	if err == nil {
+		if p.Status != "PENDING" || p.Ready {
+			return nil
+		}
+		err = a.verifyUpload(ctx, p, false)
 	}
-	err = a.verifyUpload(ctx, p, false)
 	if err == nil {
 		_, err = a.DB.Exec(ctx, `UPDATE photo SET native_ready_at=now() WHERE id=$1 AND status='PENDING'
             AND native_ready_at IS NULL AND "updatedAt"=$2 AND COALESCE(native_upload_key,"originalKey")=$3`, id, updated, p.Key)
@@ -337,7 +339,8 @@ func (a *App) probeUploads(ctx context.Context) error {
 	}
 	_, err = a.DB.Exec(ctx, `UPDATE photo SET status='FAILED',"lastError"='Upload did not complete',"updatedAt"=now()
         WHERE id=$1 AND status='PENDING' AND native_ready_at IS NULL AND "updatedAt"=$2
-        AND "updatedAt"<now()-interval '16 minutes'`, id, updated)
+        AND "updatedAt"<now()-interval '16 minutes'
+        AND NOT EXISTS (SELECT 1 FROM pixshar_guest_upload g WHERE g.photo_id=photo.id)`, id, updated)
 	return err
 }
 
@@ -345,7 +348,8 @@ func (a *App) cleanObjects(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
 		var key string
 		var prefix bool
-		err := tx.QueryRow(ctx, `SELECT key,prefix FROM pixshar_object_cleanup WHERE scheduled_at<=now()
+		err := tx.QueryRow(ctx, `SELECT c.key,c.prefix FROM pixshar_object_cleanup c WHERE c.scheduled_at<=now()
+            AND (c.prefix OR NOT EXISTS (SELECT 1 FROM pixshar_guest_upload g WHERE g.object_key=c.key))
             ORDER BY scheduled_at FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&key, &prefix)
 		if err != nil {
 			return err

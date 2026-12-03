@@ -64,6 +64,7 @@ func (a *App) Migrate(ctx context.Context, dir string) error {
                 probe_at timestamp NOT NULL, expires_at timestamp NOT NULL,
                 PRIMARY KEY(photo_id,guest));
             CREATE INDEX IF NOT EXISTS pixshar_guest_upload_probe ON pixshar_guest_upload(probe_at);
+            CREATE INDEX IF NOT EXISTS pixshar_guest_upload_object ON pixshar_guest_upload(object_key);
             CREATE INDEX IF NOT EXISTS pixshar_guest_upload_expiry ON pixshar_guest_upload(expires_at);
             CREATE TABLE IF NOT EXISTS pixshar_object_cleanup (
                 key text NOT NULL,prefix boolean NOT NULL DEFAULT false,
