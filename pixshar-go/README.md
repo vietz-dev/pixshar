@@ -69,6 +69,18 @@ node pixshar-go/scripts/capture-comparison.mjs tmp/go/comparison.json tmp/go/scr
 
 Use the same comparison seed script against a fresh Rust fixture started with its runbook. It uploads the same five checked-in synthetic files under the same gallery slug, account, labels and password. The assigned IDs are independent. Compare generated media geometry and rendered pixels using the shared orientation check. Compare original and restored bytes with SHA-256.
 
+## Rehearse upload recovery
+
+Use the Go start steps above with a new fixture directory, free ports and a dedicated Compose project such as `pixshar-upload-fix-go`. Apply `pixshar:migrate` before starting web and worker. From the repository root, source that fixture's environment, set `PIXSHAR_TEST_API` to the exact Go origin and run the rehearsal. It verifies the local Postgres and MinIO port mappings before writing fixtures.
+
+```sh
+node pixshar-go/scripts/rehearse-uploads.mjs pixshar-upload-fix-go-postgres-1
+```
+
+The rehearsal covers guest resumption of an admin upload, isolation between two sessions and events, staged size and byte checks, abandoned guest PUT recovery, atomic failed-row adoption, rollback of conflicting batches, rejection of imported sibling-photo object keys and the owned/missing/foreign status contract. It downloads the completed originals from MinIO to verify the bytes.
+
+## Rehearse restore and worker takeover
+
 To compare a matched restore, start a Rust fixture with Compose project `pixshar-go-rust-check`, seed it with the script, and let both archive qualities reach READY. Once tests and other writes to that fixture have completed, point the restore rehearsal at that Rust origin. It uses a fresh database and bucket within the Go fixture, copies the comparison gallery objects, starts an isolated Go origin and replays cookies issued before the PostgreSQL dump. The rehearsal compares five photos and both ZIPs using the actual application URLs, then stops the temporary Go web process. The database and bucket names are printed for inspection.
 
 ```sh

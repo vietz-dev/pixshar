@@ -61,7 +61,7 @@ func DeletePhotos(r *web.Request, id string) *web.Response {
 				return err
 			}
 			for _, key := range []string{p.Original, p.Display, p.Thumb} {
-				if validObjectKey(id, key) {
+				if validPhotoObjectKey(id, p.ID, key) {
 					if err := enqueueCleanup(r, tx, key, false, 0); err != nil {
 						return err
 					}

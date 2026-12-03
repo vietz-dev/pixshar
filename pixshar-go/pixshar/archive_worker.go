@@ -214,7 +214,7 @@ func (a *App) planArchive(ctx context.Context, job archiveJob, slug string, phot
 		if assigned[photo.ID] {
 			continue
 		}
-		if !validObjectKey(job.Event, photo.Source) {
+		if !validPhotoObjectKey(job.Event, photo.ID, photo.Source) {
 			return nil, errors.New("invalid archive object scope")
 		}
 		bytes, err := a.objectSize(ctx, photo.Source)
@@ -330,7 +330,7 @@ func (a *App) writeArchive(ctx context.Context, file io.Writer, event, slug stri
 	archive := zip.NewWriter(file)
 	var raw int64
 	for _, photo := range photos {
-		if !validObjectKey(event, photo.Source) {
+		if !validPhotoObjectKey(event, photo.ID, photo.Source) {
 			return errors.New("invalid archive object scope")
 		}
 		member, err := archive.CreateHeader(&zip.FileHeader{Name: photo.entry(slug), Method: zip.Store})

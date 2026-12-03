@@ -220,7 +220,7 @@ func photosWithURLs(r *web.Request, id string, guest bool) ([]Object, error) {
 			key, _ := photo[variant+"Key"].(string)
 			url := ""
 			if key != "" {
-				if !validObjectKey(id, key) {
+				if !validPhotoObjectKey(id, photo["id"].(string), key) {
 					return nil, errors.New("photo variant outside event scope")
 				}
 				url, err = a.getURL(r, key, "")

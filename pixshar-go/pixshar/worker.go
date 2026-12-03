@@ -60,6 +60,7 @@ func (a *App) Work(ctx context.Context) error {
 	run(100*time.Second, a.workPhoto)
 	run(100*time.Second, a.workPhoto)
 	run(100*time.Second, a.probeUploads)
+	run(100*time.Second, a.probeGuestUploads)
 	run(100*time.Second, a.cleanObjects)
 	run(10*time.Minute, a.workArchive)
 	workers.Wait()
@@ -106,8 +107,13 @@ func (a *App) workPhoto(ctx context.Context) error {
 }
 
 func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
-	if !validObjectKey(claim.Event, claim.Source) || !validObjectKey(claim.Event, claim.Original) {
-		return errors.New("invalid object scope")
+	if !validPhotoObjectKey(claim.Event, claim.ID, claim.Source) || !validPhotoObjectKey(claim.Event, claim.ID, claim.Original) {
+		return fmt.Errorf("%w: invalid object scope", invalidImage)
+	}
+	extension := strings.TrimPrefix(filepath.Ext(claim.Original), ".")
+	if claim.Staged && (claim.Original != originalKey(claim.Event, claim.ID, extension) ||
+		!validStagingKey(claim.Event, claim.ID, extension, claim.Source) || claim.Expected <= 0) {
+		return fmt.Errorf("%w: invalid staging metadata", invalidImage)
 	}
 	dir, err := os.MkdirTemp("", "pixshar-photo-")
 	if err != nil {
@@ -141,8 +147,7 @@ func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
 		return fmt.Errorf("%w: %w", invalidImage, err)
 	}
 	if claim.Staged {
-		ext := strings.TrimPrefix(filepath.Ext(claim.Original), ".")
-		if kind != ext && !((ext == "heic" || ext == "heif") && kind == "heic") {
+		if kind != extension && !((extension == "heic" || extension == "heif") && kind == "heic") {
 			return fmt.Errorf("%w: MIME type does not match", invalidImage)
 		}
 	}
@@ -213,6 +218,13 @@ func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
 		if claim.Staged {
 			if err := enqueueCleanup(ctx, tx, claim.Source, false, 16*time.Minute); err != nil {
 				return err
+			}
+			// A browser may still hold the admin PUT after a guest finishes first.
+			adminStage := stagingKey(claim.Event, claim.ID, extension, "")
+			if adminStage != claim.Source {
+				if err := enqueueCleanup(ctx, tx, adminStage, false, 16*time.Minute); err != nil {
+					return err
+				}
 			}
 		}
 		return a.scheduleArchives(ctx, tx, event)
@@ -299,30 +311,33 @@ func (a *App) putFile(ctx context.Context, key, path, mediaType string) error {
 }
 
 func (a *App) probeUploads(ctx context.Context) error {
-	var id, event, key string
-	var expected int64
+	var id, event string
+	var updated time.Time
 	err := a.DB.QueryRow(ctx, `WITH next AS (
         SELECT id FROM photo WHERE status='PENDING' AND native_ready_at IS NULL AND native_probe_at<=now()
         ORDER BY native_probe_at,id FOR UPDATE SKIP LOCKED LIMIT 1
         ) UPDATE photo p SET native_probe_at=now()+interval '30 seconds' FROM next WHERE p.id=next.id
-        RETURNING p.id,p."eventId",COALESCE(p.native_upload_key,p."originalKey"),COALESCE(p.native_expected_size,0)`).
-		Scan(&id, &event, &key, &expected)
+        RETURNING p.id,p."eventId",p."updatedAt"`).Scan(&id, &event, &updated)
 	if err != nil {
 		return err
 	}
-	if !validObjectKey(event, key) {
-		return errors.New("invalid staged object scope")
-	}
-	size, err := a.objectSize(ctx, key)
-	if err != nil {
+	p, err := a.completion(ctx, a.DB, event, id, "", false)
+	if err != nil || p.Status != "PENDING" || p.Ready {
 		return err
 	}
-	if size > 0 && size <= maxPhotoBytes && (expected == 0 || size == expected) {
-		_, err = a.DB.Exec(ctx, `UPDATE photo SET native_ready_at=now() WHERE id=$1 AND status='PENDING' AND native_ready_at IS NULL`, id)
-	} else {
-		_, err = a.DB.Exec(ctx, `UPDATE photo SET status='FAILED',"lastError"='Upload did not complete',"updatedAt"=now()
-            WHERE id=$1 AND status='PENDING' AND native_ready_at IS NULL AND "createdAt"<now()-interval '16 minutes'`, id)
+	err = a.verifyUpload(ctx, p, false)
+	if err == nil {
+		_, err = a.DB.Exec(ctx, `UPDATE photo SET native_ready_at=now() WHERE id=$1 AND status='PENDING'
+            AND native_ready_at IS NULL AND "updatedAt"=$2 AND COALESCE(native_upload_key,"originalKey")=$3`, id, updated, p.Key)
+		return err
 	}
+	var rejected uploadProblem
+	if !errors.As(err, &rejected) {
+		return err
+	}
+	_, err = a.DB.Exec(ctx, `UPDATE photo SET status='FAILED',"lastError"='Upload did not complete',"updatedAt"=now()
+        WHERE id=$1 AND status='PENDING' AND native_ready_at IS NULL AND "updatedAt"=$2
+        AND "updatedAt"<now()-interval '16 minutes'`, id, updated)
 	return err
 }
 

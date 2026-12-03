@@ -58,6 +58,13 @@ func (a *App) Migrate(ctx context.Context, dir string) error {
                 WHERE status IN ('PENDING','PROCESSING');
             CREATE INDEX IF NOT EXISTS pixshar_upload_probe ON photo(native_probe_at)
                 WHERE status='PENDING' AND native_ready_at IS NULL;
+            CREATE TABLE IF NOT EXISTS pixshar_guest_upload (
+                photo_id text NOT NULL REFERENCES photo(id) ON DELETE CASCADE,
+                guest text NOT NULL, object_key text NOT NULL,
+                probe_at timestamp NOT NULL, expires_at timestamp NOT NULL,
+                PRIMARY KEY(photo_id,guest));
+            CREATE INDEX IF NOT EXISTS pixshar_guest_upload_probe ON pixshar_guest_upload(probe_at);
+            CREATE INDEX IF NOT EXISTS pixshar_guest_upload_expiry ON pixshar_guest_upload(expires_at);
             CREATE TABLE IF NOT EXISTS pixshar_object_cleanup (
                 key text NOT NULL,prefix boolean NOT NULL DEFAULT false,
                 scheduled_at timestamp NOT NULL DEFAULT now(), PRIMARY KEY(key,prefix));

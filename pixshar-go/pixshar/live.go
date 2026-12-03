@@ -91,7 +91,7 @@ func PhotoStream(r *web.Request, id string) *web.Response {
 			}
 			for _, variant := range []string{"thumb", "display"} {
 				key := photo[variant+"Key"].(string)
-				if !validObjectKey(id, key) {
+				if !validPhotoObjectKey(id, photo["id"].(string), key) {
 					return nil
 				}
 				url, err := From(r).getURL(r, key, "")

@@ -2,9 +2,16 @@ package pixshar
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"path"
+	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -22,6 +29,18 @@ var imageTypes = map[string]string{"image/jpeg": "jpg", "image/png": "png", "ima
 
 func validObjectKey(event, key string) bool {
 	return event != "" && strings.HasPrefix(key, event+"/") && !strings.Contains(key, "/../")
+}
+
+func validPhotoObjectKey(event, photo, key string) bool {
+	prefix := event + "/" + photo + "/"
+	return photo != "" && event != "" && !strings.ContainsAny(event+photo, "/\\") &&
+		event != ".." && photo != ".." && strings.HasPrefix(key, prefix) && len(key) > len(prefix) &&
+		!strings.Contains(key, "\\") && key == path.Clean(key)
+}
+
+func isMissingObject(err error) bool {
+	var api smithy.APIError
+	return errors.As(err, &api) && (api.ErrorCode() == "NotFound" || api.ErrorCode() == "NoSuchKey")
 }
 
 func (a *App) getURL(ctx context.Context, key, name string) (string, error) {
@@ -49,8 +68,7 @@ func (a *App) putURL(ctx context.Context, key, contentType string, size int64) (
 func (a *App) objectSize(ctx context.Context, key string) (int64, error) {
 	result, err := a.S3.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &a.Bucket, Key: &key})
 	if err != nil {
-		var api smithy.APIError
-		if errors.As(err, &api) && (api.ErrorCode() == "NotFound" || api.ErrorCode() == "NoSuchKey") {
+		if isMissingObject(err) {
 			return 0, nil
 		}
 		return 0, err
@@ -72,6 +90,64 @@ func (f uploadFile) valid() bool {
 		f.Size > 0 && f.Size <= maxPhotoBytes && len(f.Hash) == 64 && f.Hash == strings.ToLower(f.Hash) && err == nil
 }
 
+type uploadPhoto struct {
+	ID, Original, Status, Hash string
+	Staging                    *string
+	Expected                   *int64
+	Ready                      bool
+}
+
+const uploadPhotoFields = `id,"originalKey",status,native_upload_key,COALESCE("fileHash",''),native_expected_size,native_ready_at IS NOT NULL`
+
+func scanUploadPhoto(row pgx.Row) (uploadPhoto, error) {
+	var p uploadPhoto
+	err := row.Scan(&p.ID, &p.Original, &p.Status, &p.Staging, &p.Hash, &p.Expected, &p.Ready)
+	return p, err
+}
+
+type uploadProblem struct {
+	status int
+	msg    string
+}
+
+func (p uploadProblem) Error() string { return p.msg }
+
+var (
+	uploadMissing  = uploadProblem{404, "Photo not found"}
+	uploadScope    = uploadProblem{409, "Original has invalid object scope"}
+	uploadMetadata = uploadProblem{409, "Existing upload has different metadata"}
+	uploadSize     = uploadProblem{409, "Original was not uploaded with the expected size"}
+	uploadHash     = uploadProblem{409, "Original was not uploaded with the expected SHA-256"}
+)
+
+func uploadFailure(err error) *web.Response {
+	var rejection uploadProblem
+	if errors.As(err, &rejection) {
+		return problem(rejection.status, rejection.msg)
+	}
+	return failure(err)
+}
+
+func originalKey(event, photo, ext string) string {
+	return event + "/" + photo + "/original." + ext
+}
+
+func stagingKey(event, photo, ext, guest string) string {
+	name := "incoming"
+	if guest != "" {
+		name += "-" + guest
+	}
+	return event + "/" + photo + "/" + name + "." + ext
+}
+
+func guestUploadBinding(r *web.Request) string {
+	a := From(r)
+	cookie := r.CookieValue(a.CookiePrefix + "gallery_" + r.PathValue("slug"))
+	// Store a one-way, domain-separated binding to the authorized gallery session.
+	signature, _ := base64.StdEncoding.DecodeString(a.mac("pixshar-upload:"+cookie, base64.StdEncoding))
+	return hex.EncodeToString(signature)
+}
+
 func InitUpload(actor string) func(*web.Request, string) *web.Response {
 	return func(r *web.Request, id string) *web.Response {
 		var input struct {
@@ -81,56 +157,113 @@ func InitUpload(actor string) func(*web.Request, string) *web.Response {
 		if r.JSONInto(&input) != nil || len(input.Files) < 1 || len(input.Files) > 200 || textLength(input.Photographer) > 100 {
 			return problem(400, "Invalid upload metadata")
 		}
-		for _, file := range input.Files {
+		order := make([]int, len(input.Files))
+		for i, file := range input.Files {
 			if !file.valid() {
 				return problem(400, "Invalid upload metadata")
 			}
+			order[i] = i
 		}
+		// Concurrent batches take the deduplication locks in the same order.
+		sort.SliceStable(order, func(i, j int) bool { return input.Files[order[i]].Hash < input.Files[order[j]].Hash })
 		a := From(r)
 		budget := 100
+		guest := ""
 		if actor == "GUEST" {
 			budget = 50
+			guest = guestUploadBinding(r)
 		}
 		if a.take("upload:"+actor+":"+id, budget, time.Minute, false) > 0 {
 			return problem(429, "Too many uploads. Please try again later.")
 		}
-		photos := make([]Object, 0, len(input.Files))
-		for _, file := range input.Files {
-			photo := ID()
-			ext := imageTypes[file.ContentType]
-			original := id + "/" + photo + "/original." + ext
-			incoming := id + "/" + photo + "/incoming." + ext
-			var status string
-			var previous *int64
-			err := a.DB.QueryRow(r, `INSERT INTO photo(id,"eventId","photographerName","originalKey","displayKey","thumbKey",
-                "uploadedBy","fileHash",native_expected_size,native_upload_key,native_probe_at,"createdAt","updatedAt")
-                VALUES ($1,$2,NULLIF($3,''),$4,'','',$5,$6,$7,$8,now()+interval '30 seconds',now(),now())
-                ON CONFLICT ("eventId","fileHash") DO UPDATE SET
-                status=CASE WHEN photo.status='FAILED' AND photo.native_expected_size=EXCLUDED.native_expected_size AND photo.native_upload_key IS NOT NULL THEN 'PENDING' ELSE photo.status END,
-                native_ready_at=CASE WHEN photo.status='FAILED' THEN NULL ELSE photo.native_ready_at END,
-                native_probe_at=CASE WHEN photo.status='FAILED' THEN now()+interval '30 seconds' ELSE photo.native_probe_at END,
-                attempts=CASE WHEN photo.status='FAILED' THEN 0 ELSE photo.attempts END,
-                "lastError"=CASE WHEN photo.status='FAILED' THEN NULL ELSE photo."lastError" END
-                RETURNING id,status,COALESCE(native_upload_key,''),native_expected_size`,
-				photo, id, strings.TrimSpace(input.Photographer), original, actor, file.Hash, file.Size, incoming).Scan(&photo, &status, &incoming, &previous)
-			if err != nil {
-				return failure(err)
+		photos := make([]Object, len(input.Files))
+		err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+			for _, i := range order {
+				result, err := a.initUpload(r, tx, id, actor, guest, strings.TrimSpace(input.Photographer), input.Files[i])
+				if err != nil {
+					return err
+				}
+				photos[i] = result
 			}
-			if status == "PROCESSED" || status == "PROCESSING" {
-				photos = append(photos, Object{"fileHash": file.Hash, "duplicate": true, "status": "DUPLICATE", "id": nil})
-				continue
-			}
-			if previous == nil || *previous != file.Size || incoming != id+"/"+photo+"/incoming."+ext {
-				return problem(409, "Existing upload has different metadata")
-			}
-			link, err := a.putURL(r, incoming, file.ContentType, file.Size)
-			if err != nil {
-				return failure(err)
-			}
-			photos = append(photos, Object{"fileHash": file.Hash, "duplicate": false, "status": "PENDING", "id": photo, "uploadUrl": link, "contentType": file.ContentType})
+			return nil
+		})
+		if err != nil {
+			return uploadFailure(err)
 		}
 		return jsonResponse(Object{"photos": photos})
 	}
+}
+
+func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, photographer string, file uploadFile) (Object, error) {
+	photoID, ext := ID(), imageTypes[file.ContentType]
+	canonical := stagingKey(event, photoID, ext, "")
+	_, err := tx.Exec(ctx, `INSERT INTO photo(id,"eventId","photographerName","originalKey","displayKey","thumbKey",
+		"uploadedBy","fileHash",native_expected_size,native_upload_key,native_probe_at,"createdAt","updatedAt")
+		VALUES ($1,$2,NULLIF($3,''),$4,'','',$5,$6,$7,$8,now()+interval '30 seconds',now(),now())
+		ON CONFLICT ("eventId","fileHash") DO NOTHING`,
+		photoID, event, photographer, originalKey(event, photoID, ext), actor, file.Hash, file.Size, canonical)
+	if err != nil {
+		return nil, err
+	}
+	p, err := scanUploadPhoto(tx.QueryRow(ctx, `SELECT `+uploadPhotoFields+` FROM photo
+		WHERE "eventId"=$1 AND "fileHash"=$2 FOR UPDATE`, event, file.Hash))
+	if err != nil {
+		return nil, err
+	}
+	if !validPhotoObjectKey(event, p.ID, p.Original) || filepath.Ext(p.Original) != "."+ext ||
+		(p.Expected != nil && *p.Expected != file.Size) {
+		return nil, uploadMetadata
+	}
+	if p.Status == "PROCESSED" || p.Status == "PROCESSING" || (p.Status == "PENDING" && p.Ready) {
+		return Object{"fileHash": file.Hash, "duplicate": true, "status": "DUPLICATE", "id": nil}, nil
+	}
+	canonical = stagingKey(event, p.ID, ext, "")
+	if p.Original != originalKey(event, p.ID, ext) ||
+		(p.Staging != nil && !validStagingKey(event, p.ID, ext, *p.Staging)) ||
+		(p.Status != "FAILED" && (p.Staging == nil || p.Expected == nil)) {
+		return nil, uploadMetadata
+	}
+	// A compatible failed legacy row is adopted only after all stored metadata agrees.
+	_, err = tx.Exec(ctx, `UPDATE photo SET native_expected_size=$2,native_upload_key=$3,
+		native_probe_at=now()+interval '30 seconds',"updatedAt"=now(),
+		attempts=CASE WHEN status='FAILED' THEN 0 ELSE attempts END,
+		"lastError"=CASE WHEN status='FAILED' THEN NULL ELSE "lastError" END,
+		native_ready_at=NULL,native_claim=NULL,native_lease_until=NULL,status='PENDING'
+		WHERE id=$1`, p.ID, file.Size, canonical)
+	if err != nil {
+		return nil, err
+	}
+	key := canonical
+	if guest != "" {
+		key = stagingKey(event, p.ID, ext, guest)
+		if _, err := tx.Exec(ctx, `INSERT INTO pixshar_guest_upload(photo_id,guest,object_key,probe_at,expires_at)
+			VALUES ($1,$2,$3,now()+interval '30 seconds',now()+interval '15 minutes')
+			ON CONFLICT (photo_id,guest) DO UPDATE SET object_key=excluded.object_key,
+				probe_at=excluded.probe_at,expires_at=excluded.expires_at`, p.ID, guest, key); err != nil {
+			return nil, err
+		}
+		if err := enqueueCleanup(ctx, tx, key, false, 16*time.Minute); err != nil {
+			return nil, err
+		}
+	}
+	link, err := a.putURL(ctx, key, file.ContentType, file.Size)
+	if err != nil {
+		return nil, err
+	}
+	return Object{"fileHash": file.Hash, "duplicate": false, "status": "PENDING", "id": p.ID, "uploadUrl": link, "contentType": file.ContentType}, nil
+}
+
+func validStagingKey(event, photo, ext, key string) bool {
+	if key == stagingKey(event, photo, ext, "") {
+		return true
+	}
+	const bindingLength = sha256.Size * 2
+	binding, found := strings.CutPrefix(key, event+"/"+photo+"/incoming-")
+	if !found || len(binding) != bindingLength+1+len(ext) || binding[bindingLength:] != "."+ext {
+		return false
+	}
+	_, err := hex.DecodeString(binding[:bindingLength])
+	return err == nil
 }
 
 type photoSelection struct {
@@ -149,45 +282,186 @@ func (s photoSelection) valid(limit int) bool {
 	return true
 }
 
+type uploadCompletion struct {
+	uploadPhoto
+	Key string
+}
+
 func CompleteUpload(actor string) func(*web.Request, string) *web.Response {
-	return func(r *web.Request, id string) *web.Response {
+	return func(r *web.Request, event string) *web.Response {
 		var selection photoSelection
 		if r.JSONInto(&selection) != nil || !selection.valid(200) {
 			return problem(400, "Invalid photo IDs")
 		}
-		a := From(r)
-		for _, photo := range selection.IDs {
-			var key, status string
-			var expected *int64
-			err := a.DB.QueryRow(r, `SELECT COALESCE(native_upload_key,"originalKey"),status,native_expected_size
-                FROM photo WHERE id=$1 AND "eventId"=$2 AND ($3='ADMIN' OR "uploadedBy"=$3)`, photo, id, actor).Scan(&key, &status, &expected)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return problem(404, "Photo not found")
-			}
-			if err != nil {
-				return failure(err)
-			}
-			if status != "PENDING" {
-				continue
-			}
-			if !validObjectKey(id, key) {
-				return problem(409, "Original has invalid object scope")
-			}
-			size, err := a.objectSize(r, key)
-			if err != nil {
-				return failure(err)
-			}
-			if size == 0 || size > maxPhotoBytes || (expected != nil && *expected != size) {
-				return problem(409, "Original was not uploaded with the expected size")
-			}
+		guest := ""
+		if actor == "GUEST" {
+			guest = guestUploadBinding(r)
 		}
-		_, err := a.DB.Exec(r, `UPDATE photo SET native_ready_at=now() WHERE "eventId"=$1 AND id=ANY($2)
-          AND ($3='ADMIN' OR "uploadedBy"=$3) AND status='PENDING' AND native_ready_at IS NULL`, id, selection.IDs, actor)
+		a := From(r)
+		slices.Sort(selection.IDs)
+		items := make([]uploadCompletion, 0, len(selection.IDs))
+		for _, id := range slices.Compact(selection.IDs) {
+			p, err := a.completion(r, a.DB, event, id, guest, false)
+			if err != nil {
+				return uploadFailure(err)
+			}
+			selected := p.Staging != nil && p.Key == *p.Staging
+			settled := p.Status == "PROCESSED" || p.Status == "PROCESSING" || p.Ready
+			if (!settled || (guest != "" && !selected)) && p.Status != "FAILED" {
+				if err := a.verifyUpload(r, p, guest != ""); err != nil {
+					return uploadFailure(err)
+				}
+			} else if guest != "" && p.Status == "FAILED" {
+				return uploadFailure(uploadMetadata)
+			}
+			items = append(items, p)
+		}
+		// Match Init's lock order when the same files are in concurrent batches.
+		slices.SortFunc(items, func(left, right uploadCompletion) int {
+			if order := strings.Compare(left.Hash, right.Hash); order != 0 {
+				return order
+			}
+			return strings.Compare(left.ID, right.ID)
+		})
+		err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+			for _, item := range items {
+				current, err := a.completion(r, tx, event, item.ID, guest, true)
+				if err != nil {
+					return err
+				}
+				if !current.sameMetadata(item) {
+					return uploadMetadata
+				}
+				if current.Status != "PENDING" || current.Ready {
+					continue
+				}
+				if current.Key != item.Key || item.Status != "PENDING" || item.Ready {
+					return uploadMetadata
+				}
+				if err := queueUpload(r, tx, current, guest != ""); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 		if err != nil {
-			return failure(err)
+			return uploadFailure(err)
 		}
 		return jsonResponse(Object{"ok": true}).WithStatus(202)
 	}
+}
+
+type rowQueryer interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func (a *App) completion(ctx context.Context, db rowQueryer, event, id, guest string, lock bool) (uploadCompletion, error) {
+	suffix := ""
+	if lock {
+		suffix = " FOR UPDATE"
+	}
+	p, err := scanUploadPhoto(db.QueryRow(ctx, `SELECT `+uploadPhotoFields+` FROM photo WHERE "eventId"=$1 AND id=$2`+suffix, event, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uploadCompletion{}, uploadMissing
+	}
+	if err != nil {
+		return uploadCompletion{}, err
+	}
+	key := p.Original
+	if p.Staging != nil {
+		key = *p.Staging
+	}
+	ext := strings.TrimPrefix(filepath.Ext(p.Original), ".")
+	if guest != "" {
+		err := db.QueryRow(ctx, `SELECT object_key FROM pixshar_guest_upload
+			WHERE photo_id=$1 AND guest=$2 AND expires_at>clock_timestamp()`, id, guest).Scan(&key)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return uploadCompletion{}, uploadMissing
+		}
+		if err != nil {
+			return uploadCompletion{}, err
+		}
+		if key != stagingKey(event, id, ext, guest) {
+			return uploadCompletion{}, uploadScope
+		}
+	}
+	if !validPhotoObjectKey(event, id, p.Original) || !validPhotoObjectKey(event, id, key) ||
+		(p.Staging != nil && (p.Original != originalKey(event, id, ext) || !validStagingKey(event, id, ext, *p.Staging))) {
+		return uploadCompletion{}, uploadScope
+	}
+	return uploadCompletion{uploadPhoto: p, Key: key}, nil
+}
+
+func (p uploadCompletion) sameMetadata(other uploadCompletion) bool {
+	return p.Original == other.Original && p.Hash == other.Hash && equalNullable(p.Expected, other.Expected)
+}
+
+func (p uploadCompletion) matches(other uploadCompletion) bool {
+	return p.Key == other.Key && p.sameMetadata(other)
+}
+
+func equalNullable[T comparable](left, right *T) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return *left == *right
+}
+
+func queueUpload(ctx context.Context, tx pgx.Tx, p uploadCompletion, guest bool) error {
+	if guest {
+		if _, err := tx.Exec(ctx, `UPDATE photo SET native_upload_key=$2,native_ready_at=now() WHERE id=$1`, p.ID, p.Key); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM pixshar_object_cleanup WHERE key=$1 AND NOT prefix`, p.Key)
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE photo SET native_ready_at=now() WHERE id=$1`, p.ID)
+	return err
+}
+
+func (a *App) verifyUpload(ctx context.Context, p uploadCompletion, guest bool) error {
+	if p.Staging == nil && !guest {
+		// Already-written originals from before native staging carry no reservation.
+		size, err := a.objectSize(ctx, p.Key)
+		if err != nil {
+			return err
+		}
+		if size <= 0 || size > maxPhotoBytes || (p.Expected != nil && size != *p.Expected) {
+			return uploadSize
+		}
+		return nil
+	}
+	if p.Hash == "" || p.Expected == nil {
+		return uploadMetadata
+	}
+	obj, err := a.S3.GetObject(ctx, &s3.GetObjectInput{Bucket: &a.Bucket, Key: &p.Key})
+	if isMissingObject(err) {
+		return uploadSize
+	}
+	if err != nil {
+		return err
+	}
+	defer obj.Body.Close()
+	size := aws.ToInt64(obj.ContentLength)
+	if size <= 0 || size > maxPhotoBytes || size != *p.Expected {
+		return uploadSize
+	}
+
+	if imageTypes[aws.ToString(obj.ContentType)] != strings.TrimPrefix(filepath.Ext(p.Original), ".") {
+		return uploadMetadata
+	}
+	digest := sha256.New()
+	n, err := io.Copy(digest, io.LimitReader(obj.Body, size+1))
+	if err != nil {
+		return err
+	}
+	if n != *p.Expected {
+		return uploadSize
+	}
+	if hex.EncodeToString(digest.Sum(nil)) != p.Hash {
+		return uploadHash
+	}
+	return nil
 }
 
 func counts(r *web.Request, id string) (Object, error) {
@@ -233,7 +507,7 @@ func PhotoDownload(r *web.Request, id string) *web.Response {
 	if err != nil {
 		return failure(err)
 	}
-	if !validObjectKey(id, key) {
+	if !validPhotoObjectKey(id, photo, key) {
 		return problem(404, "Photo not found")
 	}
 	url, err := a.getURL(r, key, safeFilename(name)+"-"+safeFilename(photo)+".jpg")

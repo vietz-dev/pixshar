@@ -221,11 +221,22 @@ func Admin(next func(*web.Request, adminSession) *web.Response) web.Handler {
 }
 
 func Owner(next func(*web.Request, string) *web.Response) web.Handler {
+	return requireOwner(next, false)
+}
+
+func OwnerHidden(next func(*web.Request, string) *web.Response) web.Handler {
+	return requireOwner(next, true)
+}
+
+func requireOwner(next func(*web.Request, string) *web.Response, hideMissing bool) web.Handler {
 	return Admin(func(r *web.Request, s adminSession) *web.Response {
 		id := r.PathValue("id")
 		var owner string
 		err := From(r).DB.QueryRow(r, `SELECT "createdById" FROM event WHERE id=$1`, id).Scan(&owner)
 		if errors.Is(err, pgx.ErrNoRows) {
+			if hideMissing {
+				return problem(403, "Forbidden")
+			}
 			return problem(404, "Event not found")
 		}
 		if err != nil {
@@ -408,12 +419,13 @@ func SignUpDisabled(*web.Request) *web.Response {
 type galleryClaims struct {
 	EventID string `json:"eventId"`
 	Expires int64  `json:"exp"`
+	ID      string `json:"jti,omitempty"`
 }
 
 const jwtHeader = "eyJhbGciOiJIUzI1NiJ9"
 
 func (a *App) galleryToken(id string) string {
-	claims, _ := json.Marshal(galleryClaims{id, time.Now().Unix() + week})
+	claims, _ := json.Marshal(galleryClaims{EventID: id, Expires: time.Now().Unix() + week, ID: ID()})
 	signed := jwtHeader + "." + base64.RawURLEncoding.EncodeToString(claims)
 	return signed + "." + a.mac(signed, base64.RawURLEncoding)
 }

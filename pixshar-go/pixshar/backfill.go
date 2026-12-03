@@ -94,7 +94,7 @@ func Backfill(r *web.Request, _ adminSession) *web.Response {
 }
 
 func (a *App) backfillPhoto(r *web.Request, id, event, key string) error {
-	if !validObjectKey(event, key) {
+	if !validPhotoObjectKey(event, id, key) {
 		return errInvalidThumb
 	}
 	input, err := os.CreateTemp("", "pixshar-backfill-")
