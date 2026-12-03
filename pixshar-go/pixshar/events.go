@@ -14,7 +14,7 @@ import (
 const eventJSON = `to_jsonb(event)-'passwordHash'||jsonb_build_object(
     'createdAt',to_char("createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'updatedAt',to_char("updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
-const photoJSON = `to_jsonb(photo)-ARRAY['native_ready_at','native_claim','native_lease_until','native_expected_size','native_upload_key','native_probe_at']||
+const photoJSON = `to_jsonb(photo)-ARRAY['native_ready_at','native_claim','native_lease_until','native_expected_size','native_put_expires_at','native_upload_key','native_probe_at']||
     jsonb_build_object('createdAt',to_char("createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'updatedAt',to_char("updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
 

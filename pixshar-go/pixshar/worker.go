@@ -311,37 +311,53 @@ func (a *App) putFile(ctx context.Context, key, path, mediaType string) error {
 }
 
 func (a *App) probeUploads(ctx context.Context) error {
-	var id, event string
-	var updated time.Time
+	var event string
+	var photo uploadPhoto
+	var updated, observedAt, lease time.Time
+	var putExpiry *time.Time
 	err := a.DB.QueryRow(ctx, `WITH next AS (
         SELECT id FROM photo WHERE status='PENDING' AND native_ready_at IS NULL AND native_probe_at<=now()
         ORDER BY native_probe_at,id FOR UPDATE SKIP LOCKED LIMIT 1
-        ) UPDATE photo p SET native_probe_at=now()+interval '30 seconds' FROM next WHERE p.id=next.id
-        RETURNING p.id,p."eventId",p."updatedAt"`).Scan(&id, &event, &updated)
+        ) UPDATE photo p SET native_probe_at=clock_timestamp()+interval '2 minutes' FROM next WHERE p.id=next.id
+        RETURNING p.id,p."eventId",p."updatedAt",statement_timestamp()::timestamp,p.native_probe_at,p.native_put_expires_at,
+            p."originalKey",p.native_upload_key,COALESCE(p."fileHash",''),p.native_expected_size`).
+		Scan(&photo.ID, &event, &updated, &observedAt, &lease, &putExpiry,
+			&photo.Original, &photo.Staging, &photo.Hash, &photo.Expected)
 	if err != nil {
 		return err
 	}
-	p, err := a.completion(ctx, a.DB, event, id, "", false)
+	key := photo.Original
+	if photo.Staging != nil {
+		key = *photo.Staging
+	}
+	p, err := completionForKey(event, "", photo, key)
 	if err == nil {
-		if p.Status != "PENDING" || p.Ready {
-			return nil
-		}
 		err = a.verifyUpload(ctx, p, false)
 	}
+	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	const claimFilter = `WHERE id=$1 AND status='PENDING' AND native_ready_at IS NULL AND "updatedAt"=$2
+        AND native_probe_at=$3 AND native_probe_at>clock_timestamp() AND native_put_expires_at IS NOT DISTINCT FROM $4
+        AND "originalKey"=$5 AND native_upload_key IS NOT DISTINCT FROM $6
+        AND COALESCE("fileHash",'')=$7 AND native_expected_size IS NOT DISTINCT FROM $8`
+	args := []any{photo.ID, updated, lease, putExpiry, photo.Original, photo.Staging, photo.Hash, photo.Expected}
 	if err == nil {
-		_, err = a.DB.Exec(ctx, `UPDATE photo SET native_ready_at=now() WHERE id=$1 AND status='PENDING'
-            AND native_ready_at IS NULL AND "updatedAt"=$2 AND COALESCE(native_upload_key,"originalKey")=$3`, id, updated, p.Key)
+		_, err = a.DB.Exec(finish, `UPDATE photo SET native_ready_at=now() `+claimFilter, args...)
 		return err
 	}
 	var rejected uploadProblem
-	if !errors.As(err, &rejected) {
-		return err
+	if errors.As(err, &rejected) {
+		tag, err := a.DB.Exec(finish, `UPDATE photo SET status='FAILED',"lastError"='Upload did not complete',"updatedAt"=now() `+
+			claimFilter+` AND COALESCE(native_put_expires_at,"updatedAt"+interval '15 minutes 30 seconds')+interval '1 minute'<=$9
+            AND NOT EXISTS (SELECT 1 FROM pixshar_guest_upload g WHERE g.photo_id=photo.id)`, append(args, observedAt)...)
+		if err != nil || tag.RowsAffected() != 0 {
+			return err
+		}
+		err = nil
 	}
-	_, err = a.DB.Exec(ctx, `UPDATE photo SET status='FAILED',"lastError"='Upload did not complete',"updatedAt"=now()
-        WHERE id=$1 AND status='PENDING' AND native_ready_at IS NULL AND "updatedAt"=$2
-        AND "updatedAt"<now()-interval '16 minutes'
-        AND NOT EXISTS (SELECT 1 FROM pixshar_guest_upload g WHERE g.photo_id=photo.id)`, id, updated)
-	return err
+	_, retryErr := a.DB.Exec(finish, `UPDATE photo SET native_probe_at=clock_timestamp()+interval '30 seconds' `+
+		claimFilter, args...)
+	return errors.Join(err, retryErr)
 }
 
 func (a *App) cleanObjects(ctx context.Context) error {

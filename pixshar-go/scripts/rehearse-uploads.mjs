@@ -133,6 +133,7 @@ const foreignOwner = `upload-regression-owner-${Date.now()}`;
 const workerBinary = process.argv[3] && resolve(process.argv[3]);
 const workers = new Map();
 const blockedGets = new Set();
+const delayedGets = new Map();
 const failedGets = new Map();
 const seenGets = new Set();
 let proxy;
@@ -150,9 +151,21 @@ async function startWorkers(count) {
           return;
         }
       }
+      const delay = incoming.method === "GET" && delayedGets.get(key);
+      if (delay) delayedGets.delete(key);
       const upstream = httpRequest(new URL(incoming.url, endpoint), {
         method: incoming.method, headers: incoming.headers,
-      }, (result) => {
+      }, async (result) => {
+        if (delay) {
+          // Buffer the real MinIO response before replacing the stage.
+          const chunks = [];
+          for await (const chunk of result) chunks.push(chunk);
+          delay.observed.resolve({ status: result.statusCode, body: Buffer.concat(chunks) });
+          await delay.release.promise;
+          response.writeHead(result.statusCode, result.headers);
+          response.end(Buffer.concat(chunks));
+          return;
+        }
         response.writeHead(result.statusCode, result.headers);
         result.pipe(response);
       });
@@ -210,12 +223,93 @@ const sqlKey = (key) => {
 
 function expireReservation(upload) {
   const id = quote(upload.id);
-  sql(`UPDATE pixshar_guest_upload SET expires_at=now()-interval '2 minutes',probe_at=now()-interval '1 minute'
+  sql(`UPDATE pixshar_guest_upload SET expires_at=now()-interval '2 minutes',put_expires_at=now()-interval '2 minutes',probe_at=now()-interval '1 minute'
         WHERE photo_id=${id};
        UPDATE photo SET "updatedAt"=now()-interval '17 minutes',native_probe_at=now()-interval '1 minute'
         WHERE id=${id};
        UPDATE pixshar_object_cleanup SET scheduled_at=now()-interval '1 minute'
         WHERE NOT prefix AND key LIKE '%/' || ${id} || '/%'`);
+}
+
+async function rehearseDelayedProbe(useGuest) {
+  const album = await event(useGuest ? "late-404" : "late-hash");
+  const actor = useGuest ? await unlock(album) : admin;
+  const route = useGuest ? album.guest : album.admin;
+  const upload = await initialize(route, actor, file(bytes));
+  const id = quote(upload.id);
+  const key = objectPath(upload);
+  const signedAt = new URL(upload.uploadUrl).searchParams.get("X-Amz-Date");
+  assert.match(signedAt, /^\d{8}T\d{6}Z$/);
+  const expires = Date.UTC(+signedAt.slice(0, 4), +signedAt.slice(4, 6) - 1, +signedAt.slice(6, 8),
+    +signedAt.slice(9, 11), +signedAt.slice(11, 13), +signedAt.slice(13, 15)) / 1000 + 900;
+  const grant = `FROM pixshar_guest_upload WHERE photo_id=${id}`;
+  const photo = `FROM photo WHERE id=${id}`;
+  const expiryColumn = useGuest ? "put_expires_at" : "native_put_expires_at";
+  const reservation = useGuest ? grant : photo;
+  assert.equal(sql(`SELECT (extract(epoch from ${expiryColumn})>=${expires})::text ${reservation}`), "true");
+
+  // The canonical case replaces real but incorrect bytes rather than filling an empty key.
+  if (!useGuest) await put(upload, otherBytes);
+  const barrier = { observed: Promise.withResolvers(), release: Promise.withResolvers() };
+  delayedGets.set(key, barrier);
+  const inFlight = httpRequest(upload.uploadUrl, {
+    method: "PUT", headers: { "Content-Type": "image/png", "Content-Length": bytes.length },
+    signal: AbortSignal.timeout(15000),
+  });
+  const response = once(inFlight, "response");
+  response.catch(() => {});
+  inFlight.flushHeaders();
+  try {
+    if (useGuest) {
+      // Model separate clocks: HTTP permission has already ended but the latest issued PUT still has recovery grace.
+      sql(`UPDATE pixshar_guest_upload SET expires_at=now()-interval '2 minutes',
+           put_expires_at=now()-interval '54 seconds',probe_at=now() WHERE photo_id=${id};
+           UPDATE photo SET "updatedAt"=now()-interval '17 minutes',native_probe_at=now() WHERE id=${id};
+           UPDATE pixshar_object_cleanup SET scheduled_at=now()-interval '1 minute'
+           WHERE key=${sqlKey(key)} AND NOT prefix`);
+    } else {
+      sql(`UPDATE photo SET "updatedAt"=now()-interval '15 minutes 54 seconds',
+           native_put_expires_at=now()-interval '54 seconds',native_probe_at=now() WHERE id=${id}`);
+    }
+    const observed = await Promise.race([barrier.observed.promise, sleep(10000).then(() => null)]);
+    assert.equal(observed.status, useGuest ? 404 : 200);
+    if (!useGuest) assert.equal(sha(observed.body), sha(otherBytes));
+    inFlight.end(bytes);
+    const [putResult] = await response;
+    putResult.resume();
+    assert.equal(putResult.statusCode, 200);
+    assert(await stagingExists(key));
+    const closed = () => sql(`SELECT (${expiryColumn}+interval '1 minute'<=now())::text ${reservation}`);
+    assert.equal(closed(), "false", "the legitimate body landed before the recovery window closed");
+    if (useGuest) await complete(route, actor, [upload.id], 404, missing);
+    await eventually("PUT grace period did not end", () => closed() === "true");
+    barrier.release.resolve();
+
+    const probeColumn = useGuest ? "probe_at" : "native_probe_at";
+    await eventually("worker did not reschedule the stale negative observation", () => {
+      const retry = sql(`SELECT (${probeColumn} BETWEEN now() AND now()+interval '30 seconds')::text
+                        ${reservation}${useGuest ? "" : " AND status='PENDING'"}`);
+      assert(retry, "the delayed negative result invalidated a reservation for bytes that had already landed");
+      return retry === "true";
+    });
+    assert(await stagingExists(key));
+    if (useGuest) {
+      assert.equal(sql(`SELECT count(*) FROM pixshar_object_cleanup WHERE key=${sqlKey(key)} AND scheduled_at<=now()`), "1");
+      sql(`UPDATE pixshar_guest_upload SET probe_at=now() WHERE photo_id=${id}`);
+    } else {
+      sql(`UPDATE photo SET native_probe_at=now() WHERE id=${id}`);
+    }
+    await published(album, upload.id);
+    if (useGuest) await complete(route, actor, [upload.id], 404, missing);
+    assert.equal(sql(`SELECT attempts FROM photo WHERE id=${id}`), "1");
+    assert.equal(sql(`SELECT "processedPhotoCount" FROM event WHERE id=${quote(album.id)}`), "1");
+    console.log(`Delayed MinIO ${useGuest ? "404" : "hash mismatch"} crossed the PUT grace deadline; the already-landed upload published once with identical bytes.`);
+  } finally {
+    barrier.release.resolve();
+    delayedGets.delete(key);
+    inFlight.destroy();
+    await response.catch(() => {});
+  }
 }
 
 async function rehearseExpiredGuestUploads() {
@@ -428,7 +522,11 @@ try {
   await request(wrongEvent.admin + "/status", { cookie: admin, status: 403, expected: { error: "Forbidden" } });
   sql(`UPDATE event SET "createdById"=${quote(account.user.id)} WHERE id=${quote(wrongEvent.id)}`);
   console.log("Owned, missing and foreign admin upload status contracts passed.");
-  if (workerBinary) await rehearseExpiredGuestUploads();
+  if (workerBinary) {
+    await rehearseDelayedProbe(true);
+    await rehearseDelayedProbe(false);
+    await rehearseExpiredGuestUploads();
+  }
 } finally {
   try {
     for (const id of events) {

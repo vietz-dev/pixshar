@@ -79,14 +79,23 @@ node pixshar-go/scripts/rehearse-uploads.mjs pixshar-upload-fix-go-postgres-1
 
 The rehearsal covers guest resumption of an admin upload, isolation between two sessions and events, staged size and byte checks, abandoned guest PUT recovery, atomic failed-row adoption, rollback of conflicting batches, rejection of imported sibling-photo object keys and the owned/missing/foreign status contract. It downloads the completed originals from MinIO to verify the bytes.
 
-For the expiry and worker-outage case, leave the fixture web running and keep its workers stopped. Pass the built binary as the second argument. The rehearsal owns its workers and its temporary loopback S3 proxy. It stops a worker, lets real signed PUTs land in MinIO, ages the grant and cleanup timestamps, and starts two workers. The proxy injects a temporary 503 for one staged object. The rehearsal verifies that an expired HTTP Complete remains rejected, valid bytes publish once, and missing, invalid, revoked and deleted uploads do not publish.
+For the expiry and worker-outage cases, leave the fixture web running and keep its workers stopped. Pass the built binary as the second argument. The rehearsal owns its workers and its temporary loopback S3 proxy. The proxy holds a genuine MinIO 404 for guest staging and a wrong-hash response for canonical staging across the end of the grace period. A valid signed PUT lands in MinIO before each deadline. The rehearsal checks that recovery retries and publishes each original once with matching bytes. It also stops a worker, ages the grant and cleanup timestamps for real signed PUTs, and starts two workers. The proxy injects a temporary 503 for one staged object. An expired HTTP Complete stays rejected. Fresh missing or invalid results allow cleanup, and revoked and deleted uploads stay unpublished.
 
 ```sh
+unset DB_CONNECTION
+export SESSION_DRIVER=memory CACHE_STORE=memory
 node pixshar-go/scripts/rehearse-uploads.mjs \
   pixshar-upload-fix-recovery-postgres-1 "$PWD/tmp/go-guest-recovery-fixture/pixshar-go"
 ```
 
-The 15-minute HTTP expiry limits new guest actions. The worker keeps an internal recovery record for a waiting photo until it verifies the object or confirms that it is absent or invalid after the PUT window and its one-minute grace period. A storage error keeps the record for retry. Go streams the object once to verify Complete or recovery and reads it again for image processing. Rust's first check uses HEAD. Include the difference in S3 request and byte counts when comparing end-to-end performance.
+The 15-minute HTTP expiry limits new guest actions. The worker records PostgreSQL time before its S3 check. The worker can release a reservation for missing or invalid bytes when that check started after the latest signed PUT deadline and its one-minute grace period, and its claim and the reservation still match. An earlier check or a storage error keeps the recovery record and stage for retry. Go streams the object once to verify Complete or recovery and reads it again for image processing. Rust's first check uses HEAD. Include the difference in S3 request and byte counts when comparing end-to-end performance.
+
+After the rehearsal exits, start a worker with the same fixture environment to run the focused shared API checks. Use 300 ms between status polls to stay within the Go endpoint's 60 requests per minute during the 15-second media test.
+
+```sh
+bunx vitest run --expect.poll.interval=300 tests/api/upload.test.ts \
+  tests/api/native-contract.test.ts tests/api/photo-lifecycle.test.ts tests/api/media-formats.test.ts
+```
 
 ## Rehearse restore and worker takeover
 
@@ -122,7 +131,7 @@ For a real handover, use the PostgreSQL/S3 snapshot, writer drain, original secr
 
 The existing Tailnet mappings still point HTTPS 18454 to Go web at `127.0.0.1:18111` and HTTPS 18455 to its MinIO at `127.0.0.1:19012`. The current recovery work does not change those mappings. The local Go listener on 18110 and the Tailnet Go listener share the comparison database and worker.
 
-Once the recovery commit is accepted, check that the source tree is clean at the accepted revision and build a separate binary from it. The recovery changes use the existing frontend assets. Keep the existing binary path for rollback. A clean Go build records the source revision in its metadata.
+Once the recovery fix is accepted, check that the source tree is clean at the accepted revision and build a separate binary from it. The recovery changes use the existing frontend assets. Keep the existing binary path for rollback. A clean Go build records the source revision in its metadata.
 
 ```sh
 git status --short --branch

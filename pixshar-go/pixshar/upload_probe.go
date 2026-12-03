@@ -12,12 +12,14 @@ func (a *App) probeGuestUploads(ctx context.Context) error {
 	// Expired grants still protect staging for photos awaiting recovery.
 	if _, err := a.DB.Exec(ctx, `DELETE FROM pixshar_guest_upload WHERE (photo_id,guest) IN (
 		SELECT g.photo_id,g.guest FROM pixshar_guest_upload g JOIN photo p ON p.id=g.photo_id
-		WHERE g.expires_at<=now() AND (p.status<>'PENDING' OR p.native_ready_at IS NOT NULL)
+		WHERE COALESCE(g.put_expires_at,g.expires_at+interval '30 seconds')+interval '1 minute'<=now()
+		AND (p.status<>'PENDING' OR p.native_ready_at IS NOT NULL)
 		ORDER BY g.expires_at LIMIT 100 FOR UPDATE OF g SKIP LOCKED)`); err != nil {
 		return err
 	}
 	var event, photo, guest, key string
-	var lease time.Time
+	var lease, observedAt, expiresAt time.Time
+	var putExpiry *time.Time
 	err := a.DB.QueryRow(ctx, `WITH next AS (
 		SELECT g.photo_id,g.guest,p."eventId"
 		FROM pixshar_guest_upload g JOIN photo p ON p.id=g.photo_id
@@ -25,7 +27,9 @@ func (a *App) probeGuestUploads(ctx context.Context) error {
 		ORDER BY g.probe_at,g.photo_id,g.guest LIMIT 1 FOR UPDATE OF g SKIP LOCKED
 		) UPDATE pixshar_guest_upload g SET probe_at=clock_timestamp()+interval '2 minutes'
 		FROM next WHERE g.photo_id=next.photo_id AND g.guest=next.guest
-		RETURNING next."eventId",next.photo_id,next.guest,g.object_key,g.probe_at`).Scan(&event, &photo, &guest, &key, &lease)
+		RETURNING next."eventId",next.photo_id,next.guest,g.object_key,g.probe_at,
+			statement_timestamp()::timestamp,g.expires_at,g.put_expires_at`).
+		Scan(&event, &photo, &guest, &key, &lease, &observedAt, &expiresAt, &putExpiry)
 	if err != nil {
 		return err
 	}
@@ -48,10 +52,15 @@ func (a *App) probeGuestUploads(ctx context.Context) error {
 		if err != nil || current.Status != "PENDING" || current.Ready {
 			return err
 		}
-		var pastPUTWindow bool
-		err = tx.QueryRow(finish, `SELECT expires_at+interval '1 minute'<=clock_timestamp()
+		// A negative result describes the observation that started under this
+		// lease, even if S3's response arrived after the PUT deadline.
+		var freshNegative bool
+		err = tx.QueryRow(finish, `
+			SELECT COALESCE(put_expires_at,expires_at+interval '30 seconds')+interval '1 minute'<=$5
 			FROM pixshar_guest_upload WHERE photo_id=$1 AND guest=$2 AND object_key=$3
-			AND probe_at=$4 AND probe_at>clock_timestamp() FOR UPDATE`, photo, guest, key, lease).Scan(&pastPUTWindow)
+			AND probe_at=$4 AND probe_at>clock_timestamp()
+			AND expires_at=$6 AND put_expires_at IS NOT DISTINCT FROM $7 FOR UPDATE`,
+			photo, guest, key, lease, observedAt, expiresAt, putExpiry).Scan(&freshNegative)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -64,7 +73,7 @@ func (a *App) probeGuestUploads(ctx context.Context) error {
 				return queueUpload(finish, tx, target, true)
 			}
 		}
-		if terminal && pastPUTWindow && current.Original == p.Original && current.Hash == p.Hash &&
+		if terminal && freshNegative && current.Original == p.Original && current.Hash == p.Hash &&
 			equalNullable(current.Expected, p.Expected) && equalNullable(current.Staging, p.Staging) {
 			_, err = tx.Exec(finish, `DELETE FROM pixshar_guest_upload WHERE photo_id=$1 AND guest=$2`, photo, guest)
 			return err

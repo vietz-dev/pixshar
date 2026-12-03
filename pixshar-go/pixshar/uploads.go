@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"path"
 	"path/filepath"
 	"slices"
@@ -24,6 +25,7 @@ import (
 )
 
 const maxPhotoBytes = 50 << 20
+const putLifetime = 15 * time.Minute
 
 var imageTypes = map[string]string{"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic", "image/heif": "heif"}
 
@@ -55,14 +57,22 @@ func (a *App) getURL(ctx context.Context, key, name string) (string, error) {
 	return request.URL, nil
 }
 
-func (a *App) putURL(ctx context.Context, key, contentType string, size int64) (string, error) {
+func (a *App) putURL(ctx context.Context, key, contentType string, size int64) (string, time.Time, error) {
 	request, err := a.Browser.PresignPutObject(ctx, &s3.PutObjectInput{
 		Bucket: &a.Bucket, Key: &key, ContentType: &contentType, ContentLength: &size,
-	}, s3.WithPresignExpires(15*time.Minute))
+	}, s3.WithPresignExpires(putLifetime))
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
-	return request.URL, nil
+	link, err := url.Parse(request.URL)
+	if err != nil {
+		return "", time.Time{}, errors.New("invalid signed PUT URL")
+	}
+	signedAt, err := time.Parse("20060102T150405Z", link.Query().Get("X-Amz-Date"))
+	if err != nil {
+		return "", time.Time{}, errors.New("invalid signed PUT timestamp")
+	}
+	return request.URL, signedAt.Add(putLifetime), nil
 }
 
 func (a *App) objectSize(ctx context.Context, key string) (int64, error) {
@@ -236,19 +246,31 @@ func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, ph
 	key := canonical
 	if guest != "" {
 		key = stagingKey(event, p.ID, ext, guest)
-		if _, err := tx.Exec(ctx, `INSERT INTO pixshar_guest_upload(photo_id,guest,object_key,probe_at,expires_at)
-			VALUES ($1,$2,$3,now()+interval '30 seconds',now()+interval '15 minutes')
+	}
+	link, signedExpiry, err := a.putURL(ctx, key, file.ContentType, file.Size)
+	if err != nil {
+		return nil, err
+	}
+	if guest != "" {
+		if _, err := tx.Exec(ctx, `INSERT INTO pixshar_guest_upload(photo_id,guest,object_key,probe_at,expires_at,put_expires_at)
+			VALUES ($1,$2,$3,statement_timestamp()+interval '30 seconds',statement_timestamp()+interval '15 minutes',
+				GREATEST(statement_timestamp()+interval '15 minutes',$4::timestamptz))
 			ON CONFLICT (photo_id,guest) DO UPDATE SET object_key=excluded.object_key,
-				probe_at=excluded.probe_at,expires_at=excluded.expires_at`, p.ID, guest, key); err != nil {
+				probe_at=excluded.probe_at,expires_at=excluded.expires_at,
+				put_expires_at=GREATEST(excluded.put_expires_at,
+					COALESCE(pixshar_guest_upload.put_expires_at,pixshar_guest_upload.expires_at+interval '30 seconds'))`,
+			p.ID, guest, key, signedExpiry); err != nil {
 			return nil, err
 		}
 		if err := enqueueCleanup(ctx, tx, key, false, 16*time.Minute); err != nil {
 			return nil, err
 		}
-	}
-	link, err := a.putURL(ctx, key, file.ContentType, file.Size)
-	if err != nil {
-		return nil, err
+	} else {
+		if _, err := tx.Exec(ctx, `UPDATE photo SET native_put_expires_at=GREATEST(native_put_expires_at,
+			statement_timestamp()+interval '15 minutes',$2::timestamptz)
+			WHERE id=$1`, p.ID, signedExpiry); err != nil {
+			return nil, err
+		}
 	}
 	return Object{"fileHash": file.Hash, "duplicate": false, "status": "PENDING", "id": p.ID, "uploadUrl": link, "contentType": file.ContentType}, nil
 }
