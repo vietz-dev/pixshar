@@ -14,7 +14,7 @@ The synthetic admin is `admin@example.com` with password `changeme`. The shared 
 
 The existing Rust preview remains on its original addresses. A separate disposable Rust fixture provided the shared-seed comparison and restore source. Go web runs at loopback ports 18110 and 18111. Its PostgreSQL and MinIO run in Compose project `pixshar-go-fixture` at 15442 and 19012. The Rust comparison uses its own Compose project and ports 15444 and 19014. The Go Tailnet app and MinIO use separate Serve ports 18454 and 18455, with Funnel disabled. Go's local cookie is isolated by its IP host and its Tailnet identity and gallery names use `go_`. PostgreSQL, consoles, and scrape endpoints bind to loopback. Scoped S3 browser CORS allows the two Go preview origins.
 
-Chromium PNGs are local artifacts in [Go loopback](../tmp/go/screenshots), [Go Tailnet](../tmp/go/screenshots-tailnet) and [Rust loopback](../tmp/go/screenshots-rust). Each directory includes admin detail, guest gallery and password gate at 1440 × 940 English desktop and 390 × 844 German mobile. The same Inertia React pages, Chakra styling and UI SDK components serve both variants.
+Chromium PNGs are local artifacts in [Go loopback](../tmp/go/screenshots), [Go Tailnet](../tmp/go/screenshots-tailnet) and [Rust loopback](../tmp/go/screenshots-rust). Each directory includes admin detail, guest gallery, password gate and archive downloads at 1440 × 940 English desktop and 390 × 844 German mobile. The same Inertia React pages, Chakra styling and UI SDK components serve both variants.
 
 ## Status matrix
 
@@ -28,6 +28,13 @@ Chromium PNGs are local artifacts in [Go loopback](../tmp/go/screenshots), [Go T
 | Original and compact ZIPs | Uncompressed ZIP entries and stable indices, versioned archive keys, a membership digest per sealed part, lazy compact jobs, cancellation, rebuild and deletion reconciliation. The shared browser suite checked incremental append, retained markers and second-generation ZIPs. The restore check verified both variants' downloaded bytes and part membership. |
 | Worker restart and adoption | Custom PostgreSQL row queue preserves photo and archive state and imports active/retry/created pg-boss deliveries before launch. The shared rehearsal tested duplicate-safe adoption, landed uploads missing complete, terminal invalid input, explicit retry, simulated expired leases after a forced stop, two Go worker processes, cancellation and backfill. Go uses `FOR UPDATE SKIP LOCKED`, fenced publication and private temporary disk. |
 | Operations | Public health, blocked unused Laravel endpoints and private metrics tested over separate listeners. Two photo processors and one archive processor per worker. Uploads cap at 50 MiB, 16,000 pixels per axis and 45 megapixels. Archive target is 2 GiB and per-part raw spool cap 4 GiB. SSE caps at 128 concurrent streams for five minutes. |
+
+## Executed checks
+
+- Both loopback runtimes passed 79 shared API checks and 23 shared Chromium checks each. Go Tailnet passed the two focused Chromium checks for uploads, bulk confirmation, orientation, real downloads and archive generations.
+- Go passed `test -race ./...`, `vet ./...` and `mod verify`. A 17 MiB synthetic ZIP passed the real multipart S3 round trip and its entry checksum. Go also accepted a 200-file metadata batch and included both Content-Type and Content-Length in the signed PUT headers. A guest stream emitted three heartbeats over 30 seconds.
+- Rust's frontend passed its typecheck, Vite Plus check and production build. Go and Rust asset manifests matched byte for byte.
+- The matched restore compared five photos, 28 copied objects, both ZIP qualities, and the original admin and guest identifiers. The worker rehearsal passed adoption, retry, fencing and backfill against the isolated Go fixture.
 
 ## Comparison profile and boundaries
 
