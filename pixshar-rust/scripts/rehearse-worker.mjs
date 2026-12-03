@@ -9,18 +9,22 @@ import { fileURLToPath } from 'node:url';
 
 const container = process.argv[2];
 const origin = new URL(process.env.PIXSHAR_TEST_API ?? '');
+const database = new URL(process.env.DATABASE_URL);
+const databaseName = database.pathname.slice(1);
+assert.match(databaseName, /^pixshar(?:_go_worker_[a-z0-9_]+)?$/);
 const workerPort = Number(process.env.PIXSHAR_FIXTURE_WORKER_METRICS_PORT);
 assert.ok(process.env.PIXSHAR_FIXTURE_PATH, 'Source the disposable fixture environment');
 assert.ok(/^pixshar-[a-z0-9-]+-postgres-1$/.test(container));
-assert.equal(origin.hostname, 'localhost');
+assert.ok(['localhost', '127.0.0.1'].includes(origin.hostname));
 assert.ok(workerPort > 1024);
-const native = fileURLToPath(new URL('../target/debug/pixshar-rust', import.meta.url));
-const root = fileURLToPath(new URL('../', import.meta.url));
+const native =
+    process.env.PIXSHAR_REHEARSAL_BINARY ?? fileURLToPath(new URL('../target/debug/pixshar-rust', import.meta.url));
+const root = process.env.PIXSHAR_REHEARSAL_ROOT ?? fileURLToPath(new URL('../', import.meta.url));
 
 function sql(statement) {
     return execFileSync(
         'docker',
-        ['exec', container, 'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'pixshar', '-d', 'pixshar', '-Atc', statement],
+        ['exec', container, 'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'pixshar', '-d', databaseName, '-Atc', statement],
         { encoding: 'utf8' },
     ).trim();
 }
@@ -28,7 +32,6 @@ function sql(statement) {
 const publishedPort = execFileSync('docker', ['port', container, '5432/tcp'], {
     encoding: 'utf8',
 }).trim();
-const database = new URL(process.env.DATABASE_URL);
 assert.equal(
     publishedPort,
     `127.0.0.1:${database.port}`,

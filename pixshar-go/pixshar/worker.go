@@ -1,0 +1,384 @@
+package pixshar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go"
+	"github.com/jackc/pgx/v5"
+)
+
+var invalidImage = errors.New("invalid or oversized original")
+
+type photoClaim struct {
+	ID, Event, Source, Original, Token, Hash string
+	Staged                                   bool
+	Expected                                 int64
+}
+
+func (a *App) Work(ctx context.Context) error {
+	if err := a.DB.Ping(ctx); err != nil {
+		return err
+	}
+	if _, err := exec.LookPath(a.Tool); err != nil {
+		return fmt.Errorf("locate ImageMagick: %w", err)
+	}
+	var workers sync.WaitGroup
+	run := func(timeout time.Duration, operation func(context.Context) error) {
+		workers.Go(func() {
+			for ctx.Err() == nil {
+				jobCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+				err := operation(jobCtx)
+				cancel()
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					log.Printf("Pixshar worker: %v", err)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(time.Second):
+				}
+			}
+		})
+	}
+	run(100*time.Second, a.workPhoto)
+	run(100*time.Second, a.workPhoto)
+	run(100*time.Second, a.probeUploads)
+	run(100*time.Second, a.cleanObjects)
+	run(10*time.Minute, a.workArchive)
+	workers.Wait()
+	return nil
+}
+
+func (a *App) claimPhoto(ctx context.Context) (photoClaim, error) {
+	claim := photoClaim{Token: ID()}
+	if _, err := a.DB.Exec(ctx, `UPDATE photo SET status='FAILED',"lastError"='Processing lease expired',native_claim=NULL
+        WHERE status='PROCESSING' AND native_lease_until<=now() AND attempts>=$1`, a.ProcessAttempts); err != nil {
+		return claim, err
+	}
+	err := a.DB.QueryRow(ctx, `WITH next AS (
+        SELECT id FROM photo
+        WHERE attempts<$2 AND native_ready_at<=now() AND (
+            status='PENDING' OR (status='PROCESSING' AND native_lease_until<=now()))
+        ORDER BY native_ready_at,id FOR UPDATE SKIP LOCKED LIMIT 1
+        )
+        UPDATE photo p SET status='PROCESSING',native_claim=$1,native_lease_until=now()+interval '2 minutes',
+            attempts=p.attempts+1,"updatedAt"=now()
+        FROM next WHERE p.id=next.id
+        RETURNING p.id,p."eventId",COALESCE(p.native_upload_key,p."originalKey"),p."originalKey",
+            COALESCE(p."fileHash",''),p.native_upload_key IS NOT NULL,COALESCE(p.native_expected_size,0)`, claim.Token, a.ProcessAttempts).
+		Scan(&claim.ID, &claim.Event, &claim.Source, &claim.Original, &claim.Hash, &claim.Staged, &claim.Expected)
+	return claim, err
+}
+
+func (a *App) workPhoto(ctx context.Context) error {
+	claim, err := a.claimPhoto(ctx)
+	if err != nil {
+		return err
+	}
+	if err := a.processPhoto(ctx, claim); err != nil {
+		failCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		a.count(`pixshar_worker_jobs_total{job="photo",result="failure"}`)
+		_, updateErr := a.DB.Exec(failCtx, `UPDATE photo SET status=CASE WHEN $4 OR attempts >= $5 THEN 'FAILED' ELSE 'PENDING' END,
+            native_claim=NULL,native_lease_until=NULL,native_ready_at=now()+attempts*interval '2 seconds',"lastError"=$3,"updatedAt"=now()
+            WHERE id=$1 AND native_claim=$2 AND native_lease_until>now()`, claim.ID, claim.Token, err.Error(), errors.Is(err, invalidImage), a.ProcessAttempts)
+		return errors.Join(err, updateErr)
+	}
+	a.count(`pixshar_worker_jobs_total{job="photo",result="success"}`)
+	return nil
+}
+
+func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
+	if !validObjectKey(claim.Event, claim.Source) || !validObjectKey(claim.Event, claim.Original) {
+		return errors.New("invalid object scope")
+	}
+	dir, err := os.MkdirTemp("", "pixshar-photo-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	input := filepath.Join(dir, "input")
+	original, err := a.S3.GetObject(ctx, &s3.GetObjectInput{Bucket: &a.Bucket, Key: &claim.Source})
+	if err != nil {
+		return err
+	}
+	file, err := os.Create(input)
+	if err != nil {
+		original.Body.Close()
+		return err
+	}
+	digest := sha256.New()
+	size, err := io.Copy(io.MultiWriter(file, digest), io.LimitReader(original.Body, maxPhotoBytes+1))
+	err = errors.Join(err, original.Body.Close(), file.Close())
+	if err != nil {
+		return err
+	}
+	if size <= 0 || size > maxPhotoBytes || (claim.Expected != 0 && size != claim.Expected) {
+		return invalidImage
+	}
+	if claim.Staged && hex.EncodeToString(digest.Sum(nil)) != claim.Hash {
+		return fmt.Errorf("%w: SHA-256 does not match", invalidImage)
+	}
+	kind, err := a.inspectPhoto(ctx, input)
+	if err != nil {
+		return fmt.Errorf("%w: %w", invalidImage, err)
+	}
+	if claim.Staged {
+		ext := strings.TrimPrefix(filepath.Ext(claim.Original), ".")
+		if kind != ext && !((ext == "heic" || ext == "heif") && kind == "heic") {
+			return fmt.Errorf("%w: MIME type does not match", invalidImage)
+		}
+	}
+	output, err := a.renderVariants(ctx, kind+":"+input, dir)
+	if err != nil {
+		return fmt.Errorf("%w: %w", invalidImage, err)
+	}
+	prefix := claim.Event + "/" + claim.ID + "/go-" + claim.Token
+	originalKey := claim.Original
+	displayKey, thumbKey := prefix+"-display.jpg", prefix+"-thumb.jpg"
+	keys := []string{displayKey, thumbKey}
+	if err := pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
+		for _, key := range keys {
+			if err := enqueueCleanup(ctx, tx, key, false, 10*time.Minute); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if claim.Staged {
+		mediaType := "image/" + kind
+		if kind == "jpg" {
+			mediaType = "image/jpeg"
+		}
+		if filepath.Ext(claim.Original) == ".heif" {
+			mediaType = "image/heif"
+		}
+		if err := a.publishOriginal(ctx, originalKey, input, mediaType, claim.Hash); err != nil {
+			return err
+		}
+	}
+	if err := a.putFile(ctx, displayKey, output.Display, "image/jpeg"); err != nil {
+		return err
+	}
+	if err := a.putFile(ctx, thumbKey, output.Thumb, "image/jpeg"); err != nil {
+		return err
+	}
+	for _, path := range []string{output.Display, output.Thumb} {
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		size += info.Size()
+	}
+	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
+		var event string
+		if err := tx.QueryRow(ctx, "SELECT id FROM event WHERE id=$1 FOR UPDATE", claim.Event).Scan(&event); err != nil {
+			return err
+		}
+		err := tx.QueryRow(ctx, `UPDATE photo SET status='PROCESSED',native_claim=NULL,native_lease_until=NULL,native_ready_at=NULL,
+          "originalKey"=$3,"displayKey"=$4,"thumbKey"=$5,"sizeBytes"=$6,"placeholderDataUrl"=$7,"lastError"=NULL,"updatedAt"=now()
+          WHERE id=$1 AND native_claim=$2 AND native_lease_until>clock_timestamp() RETURNING "eventId"`,
+			claim.ID, claim.Token, originalKey, displayKey, thumbKey, size, output.Placeholder).Scan(&event)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE event SET "processedPhotoCount"="processedPhotoCount"+1 WHERE id=$1`, event); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM pixshar_object_cleanup WHERE NOT prefix AND key=ANY($1)", keys); err != nil {
+			return err
+		}
+		if claim.Staged {
+			if err := enqueueCleanup(ctx, tx, claim.Source, false, 16*time.Minute); err != nil {
+				return err
+			}
+		}
+		return a.scheduleArchives(ctx, tx, event)
+	})
+}
+
+type photoVariants struct{ Display, Thumb, Placeholder string }
+
+func (a *App) imageCommand(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, a.Tool, append([]string{"-limit", "memory", "384MiB", "-limit", "map", "384MiB", "-limit", "disk", "1GiB", "-limit", "thread", "2"}, args...)...)
+	cmd.Env = append(os.Environ(), "MAGICK_TEMPORARY_PATH="+os.TempDir())
+	output, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("image conversion failed: %w", err)
+	}
+	return output, nil
+}
+
+func (a *App) inspectPhoto(ctx context.Context, input string) (string, error) {
+	// Prefix the decoder from magic bytes to keep ImageMagick away from document and delegate formats.
+	f, err := os.Open(input)
+	if err != nil {
+		return "", err
+	}
+	var head [32]byte
+	n, err := io.ReadFull(f, head[:])
+	f.Close()
+	if err != nil && n < 16 {
+		return "", errors.New("image header is truncated")
+	}
+	kind := ""
+	switch {
+	case bytes.HasPrefix(head[:], []byte{0xff, 0xd8, 0xff}):
+		kind = "jpg"
+	case bytes.HasPrefix(head[:], []byte{0x89, 'P', 'N', 'G', 13, 10, 26, 10}):
+		kind = "png"
+	case string(head[:4]) == "RIFF" && string(head[8:12]) == "WEBP":
+		kind = "webp"
+	case string(head[4:8]) == "ftyp" && strings.Contains("heic heix hevc hevx heim heis mif1 msf1", string(head[8:12])):
+		kind = "heic"
+	default:
+		return "", errors.New("unsupported image format")
+	}
+	dimensions, err := a.imageCommand(ctx, "-ping", kind+":"+input+"[0]", "-format", "%w %h", "info:")
+	if err != nil {
+		return "", err
+	}
+	fields := strings.Fields(string(dimensions))
+	if len(fields) != 2 {
+		return "", errors.New("invalid image dimensions")
+	}
+	width, _ := strconv.ParseInt(fields[0], 10, 64)
+	height, _ := strconv.ParseInt(fields[1], 10, 64)
+	if width <= 0 || height <= 0 || width > 16000 || height > 16000 || width*height > 45000000 {
+		return "", errors.New("image exceeds dimensions limit")
+	}
+	return kind, nil
+}
+
+func (a *App) renderVariants(ctx context.Context, input, dir string) (photoVariants, error) {
+	v := photoVariants{Display: filepath.Join(dir, "display.jpg"), Thumb: filepath.Join(dir, "thumb.jpg")}
+	placeholder, err := a.imageCommand(ctx, input+"[0]", "-auto-orient", "-colorspace", "sRGB", "-background", "white", "-alpha", "remove",
+		"-strip", "-resize", "1920x1920", "-quality", "85", "-write", v.Display,
+		"-resize", "400x400", "-quality", "80", "-write", v.Thumb, "-resize", "20x20>", "-quality", "45", "jpeg:-")
+	if err != nil {
+		return v, err
+	}
+	v.Placeholder = "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(placeholder)
+	return v, nil
+}
+
+func (a *App) putFile(ctx context.Context, key, path, mediaType string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	stat, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	_, err = a.S3.PutObject(ctx, &s3.PutObjectInput{Bucket: &a.Bucket, Key: &key, Body: file, ContentLength: aws.Int64(stat.Size()), ContentType: &mediaType})
+	return err
+}
+
+func (a *App) probeUploads(ctx context.Context) error {
+	var id, event, key string
+	var expected int64
+	err := a.DB.QueryRow(ctx, `WITH next AS (
+        SELECT id FROM photo WHERE status='PENDING' AND native_ready_at IS NULL AND native_probe_at<=now()
+        ORDER BY native_probe_at,id FOR UPDATE SKIP LOCKED LIMIT 1
+        ) UPDATE photo p SET native_probe_at=now()+interval '30 seconds' FROM next WHERE p.id=next.id
+        RETURNING p.id,p."eventId",COALESCE(p.native_upload_key,p."originalKey"),COALESCE(p.native_expected_size,0)`).
+		Scan(&id, &event, &key, &expected)
+	if err != nil {
+		return err
+	}
+	if !validObjectKey(event, key) {
+		return errors.New("invalid staged object scope")
+	}
+	size, err := a.objectSize(ctx, key)
+	if err != nil {
+		return err
+	}
+	if size > 0 && size <= maxPhotoBytes && (expected == 0 || size == expected) {
+		_, err = a.DB.Exec(ctx, `UPDATE photo SET native_ready_at=now() WHERE id=$1 AND status='PENDING' AND native_ready_at IS NULL`, id)
+	} else {
+		_, err = a.DB.Exec(ctx, `UPDATE photo SET status='FAILED',"lastError"='Upload did not complete',"updatedAt"=now()
+            WHERE id=$1 AND status='PENDING' AND native_ready_at IS NULL AND "createdAt"<now()-interval '16 minutes'`, id)
+	}
+	return err
+}
+
+func (a *App) cleanObjects(ctx context.Context) error {
+	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
+		var key string
+		var prefix bool
+		err := tx.QueryRow(ctx, `SELECT key,prefix FROM pixshar_object_cleanup WHERE scheduled_at<=now()
+            ORDER BY scheduled_at FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&key, &prefix)
+		if err != nil {
+			return err
+		}
+		if prefix {
+			err = a.deletePrefix(ctx, key)
+		} else {
+			_, err = a.S3.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &a.Bucket, Key: &key})
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM pixshar_object_cleanup WHERE key=$1 AND prefix=$2", key, prefix)
+		return err
+	})
+}
+
+func (a *App) publishOriginal(ctx context.Context, key, path, mediaType, digest string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	_, err = a.S3.PutObject(ctx, &s3.PutObjectInput{Bucket: &a.Bucket, Key: &key, Body: file, ContentLength: aws.Int64(info.Size()),
+		ContentType: &mediaType, IfNoneMatch: aws.String("*")})
+	if err == nil {
+		return nil
+	}
+	var api smithy.APIError
+	if !errors.As(err, &api) || api.ErrorCode() != "PreconditionFailed" {
+		return err
+	}
+	existing, err := a.S3.GetObject(ctx, &s3.GetObjectInput{Bucket: &a.Bucket, Key: &key})
+	if err != nil {
+		return err
+	}
+	defer existing.Body.Close()
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(existing.Body, maxPhotoBytes+1))
+	if err != nil {
+		return err
+	}
+	if n != info.Size() || hex.EncodeToString(hash.Sum(nil)) != digest {
+		return errors.New("existing original does not match expected bytes")
+	}
+	return nil
+}

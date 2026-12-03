@@ -1,0 +1,122 @@
+package pixshar
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/jackc/pgx/v5"
+)
+
+var baseline = []string{
+	"20260626134925_init",
+	"20260627000000_add_photo_size_bytes",
+	"20260627000001_remove_photo_queue_cols",
+	"20260702214417_add_placeholder_data_url",
+	"20260703000000_add_event_password",
+	"20260703072134_multi_part_archive",
+	"20260705000000_incremental_archive_parts",
+	"20260710000000_download_job_quality",
+}
+
+func (a *App) Migrate(ctx context.Context, dir string) error {
+	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(651839401)"); err != nil {
+			return err
+		}
+		var exists bool
+		if err := tx.QueryRow(ctx, "SELECT to_regclass('public.event') IS NOT NULL").Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			for _, name := range baseline {
+				body, err := os.ReadFile(filepath.Join(dir, name, "migration.sql"))
+				if err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, string(body), pgx.QueryExecModeSimpleProtocol); err != nil {
+					return fmt.Errorf("%s: %w", name, err)
+				}
+			}
+		}
+		_, err := tx.Exec(ctx, `
+            ALTER TABLE photo ADD COLUMN IF NOT EXISTS native_ready_at timestamp,
+                ADD COLUMN IF NOT EXISTS native_claim text,
+                ADD COLUMN IF NOT EXISTS native_lease_until timestamp,
+                ADD COLUMN IF NOT EXISTS native_expected_size integer,
+                ADD COLUMN IF NOT EXISTS native_upload_key text,
+                ADD COLUMN IF NOT EXISTS native_probe_at timestamp;
+            ALTER TABLE download_job ADD COLUMN IF NOT EXISTS native_claim text,
+                ADD COLUMN IF NOT EXISTS native_lease_until timestamp,
+                ADD COLUMN IF NOT EXISTS native_revision bigint NOT NULL DEFAULT 0,
+                ADD COLUMN IF NOT EXISTS native_last_index integer NOT NULL DEFAULT 0;
+            UPDATE download_job j SET native_last_index=greatest(j.native_last_index,
+                (SELECT max("partIndex") FROM download_archive_part WHERE "jobId"=j.id));
+            CREATE INDEX IF NOT EXISTS pixshar_media_schedule ON photo(native_ready_at,native_lease_until)
+                WHERE status IN ('PENDING','PROCESSING');
+            CREATE INDEX IF NOT EXISTS pixshar_upload_probe ON photo(native_probe_at)
+                WHERE status='PENDING' AND native_ready_at IS NULL;
+            CREATE TABLE IF NOT EXISTS pixshar_object_cleanup (
+                key text NOT NULL,prefix boolean NOT NULL DEFAULT false,
+                scheduled_at timestamp NOT NULL DEFAULT now(), PRIMARY KEY(key,prefix));
+        `, pgx.QueryExecModeSimpleProtocol)
+		return err
+	})
+}
+
+func (a *App) Seed(ctx context.Context) error {
+	if a.AdminEmail == "" || a.AdminPassword == "" {
+		return errors.New("ADMIN_EMAIL and ADMIN_PASSWORD required")
+	}
+	hash, err := a.hash(ctx, a.AdminPassword)
+	if err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
+		var id string
+		err := tx.QueryRow(ctx, `INSERT INTO "user"(id,email,"emailVerified",name,"createdAt","updatedAt")
+            VALUES ($1,lower($2),true,'Admin',now(),now()) ON CONFLICT(email) DO NOTHING RETURNING id`, ID(), a.AdminEmail).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO account(id,"userId","accountId","providerId",password,"createdAt","updatedAt")
+            VALUES ($1,$2,$2,'credential',$3,now(),now())`, ID(), id, hash)
+		return err
+	})
+}
+
+func (a *App) AdoptLegacy(ctx context.Context) (int64, int64, error) {
+	var photos, archives int64
+	err := pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
+		var exists bool
+		if err := tx.QueryRow(ctx, "SELECT to_regclass('pgboss.job') IS NOT NULL").Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			tag, err := tx.Exec(ctx, `WITH scheduled AS (
+                SELECT data->>'photoId' AS id,min(start_after) AS wake,max(retry_count) AS retries
+                FROM pgboss.job WHERE name='photo-resize' AND state::text IN ('created','retry','active') GROUP BY 1)
+                UPDATE photo p SET native_ready_at=greatest(now(),scheduled.wake),attempts=greatest(p.attempts,scheduled.retries),
+                status='PENDING',native_lease_until=NULL FROM scheduled WHERE p.id=scheduled.id AND p.status IN ('PENDING','PROCESSING')
+                AND p.native_claim IS NULL AND p.native_ready_at IS NULL`)
+			if err != nil {
+				return err
+			}
+			photos = tag.RowsAffected()
+		}
+		if _, err := tx.Exec(ctx, `UPDATE photo SET status='PENDING',native_probe_at=now()
+          WHERE status IN ('PROCESSING','PENDING') AND native_ready_at IS NULL AND native_claim IS NULL`); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE download_job SET status='QUEUED',"queuedAt"=now(),"heartbeatAt"=NULL
+            WHERE status='BUILDING' AND native_claim IS NULL`)
+		archives = tag.RowsAffected()
+		return err
+	})
+	return photos, archives, err
+}

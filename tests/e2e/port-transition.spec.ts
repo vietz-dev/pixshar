@@ -150,7 +150,7 @@ test("native gallery uploads, archive generations, real downloads and bulk confi
     });
     expect(adminUnlock.ok()).toBeTruthy();
     const cookie = (await page.request.storageState()).cookies.find(
-      ({ name }) => name === `gallery_${slug}`,
+      ({ name }) => name === `${process.env.PIXSHAR_TEST_COOKIE_PREFIX ?? ""}gallery_${slug}`,
     );
     expect(cookie).toBeDefined();
     const transferred = await guest.request.get(`${WEB}/api/gallery/${slug}`, {
@@ -161,7 +161,9 @@ test("native gallery uploads, archive generations, real downloads and bulk confi
     expect(
       (
         await guest.request.get(`${WEB}/api/gallery/${emptySlug}`, {
-          headers: { Cookie: `gallery_${emptySlug}=${cookie?.value}` },
+          headers: {
+            Cookie: `${process.env.PIXSHAR_TEST_COOKIE_PREFIX ?? ""}gallery_${emptySlug}=${cookie?.value}`,
+          },
         })
       ).status(),
     ).toBe(401);

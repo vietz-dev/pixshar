@@ -1,0 +1,4 @@
+services:
+    minio:
+        environment:
+            MINIO_API_CORS_ALLOW_ORIGIN: "${PIXSHAR_FIXTURE_S3_ORIGINS:-http://127.0.0.1:18110}"
