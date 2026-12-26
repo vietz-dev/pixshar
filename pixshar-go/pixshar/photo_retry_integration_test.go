@@ -223,3 +223,28 @@ func TestApprovedPhotoAxisLimitFailsFinally(t *testing.T) {
 	}
 	f.expectStatus(t, photo, "FAILED")
 }
+
+func TestApprovedMidPayloadPngFailsFinally(t *testing.T) {
+	f := newPhotoRetryFixture(t)
+	file := filepath.Join(t.TempDir(), "photo.png")
+	if _, err := f.app.imageCommand(f.ctx, "jpg:testdata/bell-48mp.jpg", "-resize", "800x800", "-strip", file); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = data[:len(data)*3/4]
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.inspectPhoto(f.ctx, file); err != nil {
+		t.Fatalf("corrupted payload should pass header inspection: %v", err)
+	}
+	photo, key := f.addPhoto(t)
+	f.put(t, key, data)
+	if err := f.app.workPhoto(f.ctx); err == nil {
+		t.Fatal("expected the corrupt payload to fail")
+	}
+	f.expectStatus(t, photo, "FAILED")
+}

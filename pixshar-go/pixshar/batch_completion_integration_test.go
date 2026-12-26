@@ -182,4 +182,32 @@ func TestApprovedTwoHundredPhotoCompletionDoesNotReadOriginals(t *testing.T) {
 	if err := f.app.DB.QueryRow(f.ctx, `SELECT count(*) FROM photo WHERE "eventId"=$1 AND status='PROCESSED'`, f.event).Scan(&processed); err != nil || processed != 1 {
 		t.Fatalf("processed %d queued photos, want 1: %v", processed, err)
 	}
+	workerCtx, stop := context.WithCancel(f.ctx)
+	workerDone := make(chan error, 1)
+	go func() { workerDone <- f.app.Work(workerCtx) }()
+	defer func() {
+		stop()
+		if err := <-workerDone; err != nil {
+			t.Errorf("stop worker: %v", err)
+		}
+	}()
+	deadline := time.NewTimer(20 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var verified int
+		if err := f.app.DB.QueryRow(f.ctx, `SELECT count(*) FROM photo WHERE "eventId"=$1
+			AND (native_ready_at IS NOT NULL OR status IN ('PROCESSING','PROCESSED'))`, f.event).Scan(&verified); err != nil {
+			t.Fatal(err)
+		}
+		if verified == len(ids) {
+			break
+		}
+		select {
+		case <-deadline.C:
+			t.Fatalf("worker verified %d of %d uploads within 20 seconds", verified, len(ids))
+		case <-ticker.C:
+		}
+	}
 }

@@ -52,7 +52,10 @@ func (a *App) Work(ctx context.Context) error {
 				}
 				err := operation(jobCtx)
 				cancel()
-				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				if err == nil {
+					continue
+				}
+				if !errors.Is(err, pgx.ErrNoRows) {
 					log.Printf("Pixshar worker: %v", err)
 				}
 				select {
@@ -268,21 +271,20 @@ func (a *App) imageCommand(ctx context.Context, args ...string) ([]byte, error) 
 	completed := err == nil || (errors.As(err, &exit) && exit.ExitCode() >= 0)
 	diagnosticText := strings.ToLower(string(diagnostic.data))
 	if ctx.Err() == nil && completed {
-		if strings.Contains(diagnosticText, "premature end of jpeg file") ||
-			strings.Contains(diagnosticText, "corrupt jpeg data: premature end of data segment") {
-			return nil, fmt.Errorf("%w: truncated JPEG data", invalidImage)
+		for _, marker := range []string{"cache resources exhausted", "memory allocation failed", "resource limit", "disk limit", "no space left", "permission denied", "unable to open image", "input/output error"} {
+			if strings.Contains(diagnosticText, marker) {
+				return nil, fmt.Errorf("image conversion resource or I/O failure: %s", strings.TrimSpace(string(diagnostic.data)))
+			}
 		}
-		if err != nil {
-			for _, marker := range []string{"insufficient image data", "improper image header", "corrupt image", "unexpected end-of-file", "invalid jpeg file structure", "bogus marker length"} {
-				if strings.Contains(diagnosticText, marker) {
-					return nil, fmt.Errorf("%w: decoder rejected image", invalidImage)
-				}
+		for _, marker := range []string{"premature end of jpeg file", "corrupt jpeg data", "insufficient image data", "improper image header", "corrupt image", "unexpected end-of-file", "invalid jpeg file structure", "bogus marker length", "unsupported marker", "crc error", "unable to decode image file", "invalid input"} {
+			if strings.Contains(diagnosticText, marker) {
+				return nil, fmt.Errorf("%w: decoder rejected image", invalidImage)
 			}
-			// Some decoders report only this error for a truncated input at ping time.
-			if len(args) > 0 && args[0] == "-ping" && strings.Contains(diagnosticText, "no images defined") &&
-				strings.Count(strings.TrimSpace(diagnosticText), "\n") == 0 {
-				return nil, fmt.Errorf("%w: decoder found no image", invalidImage)
-			}
+		}
+		// Some decoders report only this error when an input is truncated.
+		if err != nil && strings.Contains(diagnosticText, "no images defined") &&
+			strings.Count(strings.TrimSpace(diagnosticText), "\n") == 0 {
+			return nil, fmt.Errorf("%w: decoder found no image", invalidImage)
 		}
 	}
 	if err != nil {
