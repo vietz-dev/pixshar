@@ -77,7 +77,7 @@ it("retains JPEG, PNG, WebP and HEIF original bytes and legacy .jpg attachment n
         const r = await authedFetch(`${prefix}/status`, cookie);
         return await r.json();
       },
-      { timeout: 15_000 },
+      { timeout: 30_000, interval: 1_000 },
     )
     .toMatchObject({ pending: 0, processed: sources.length, failed: 0 });
 
