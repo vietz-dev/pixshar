@@ -1,23 +1,23 @@
+import { rm } from "node:fs/promises";
 /**
  * Playwright global setup: logs in once and saves browser storage state.
  * All tests that need an authenticated admin context load this state
  * instead of signing in each time, avoiding BetterAuth rate limits.
  */
 import { chromium } from "@playwright/test";
-import path from "node:path";
-
-export const ADMIN_STATE_PATH = path.resolve("tests/e2e/.auth/admin.json");
+import config from "../../playwright.config.js";
+import { adminStatePath, loginViaForm } from "./helpers.js";
 
 export default async function globalSetup() {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(config.use?.launchOptions);
   const page = await browser.newPage();
 
-  await page.goto("http://localhost:3000/auth/login");
-  await page.locator("input[type='email']").fill("admin@example.com");
-  await page.locator("input[type='password']").fill("changeme");
-  await page.getByRole("button", { name: /sign in/i }).click();
+  await loginViaForm(page);
   await page.waitForURL(/\/admin/, { timeout: 15_000 });
 
-  await page.context().storageState({ path: ADMIN_STATE_PATH });
+  await page.context().storageState({ path: adminStatePath() });
   await browser.close();
+  return async () => {
+    await rm(adminStatePath(), { force: true });
+  };
 }

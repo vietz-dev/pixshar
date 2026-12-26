@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import {
+  API,
   signInAdmin,
   authedFetch,
   createEvent,
@@ -140,7 +141,7 @@ describe("Event Management", () => {
   describe("Given no session cookie", () => {
     describe("When calling any event endpoint", () => {
       it("Then it returns 401 Unauthorized", async () => {
-        const res = await fetch("http://localhost:3001/api/events");
+        const res = await fetch(`${API}/api/events`);
         expect(res.status).toBe(401);
       });
     });

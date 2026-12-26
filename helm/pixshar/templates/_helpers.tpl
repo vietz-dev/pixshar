@@ -26,11 +26,6 @@ Create a default fully qualified app name.
 {{- printf "%s-api" (include "pixshar.fullname" .) | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
-{{/* Web component name */}}
-{{- define "pixshar.web.fullname" -}}
-{{- printf "%s-web" (include "pixshar.fullname" .) | trunc 63 | trimSuffix "-" }}
-{{- end }}
-
 {{/* Secret name */}}
 {{- define "pixshar.secretName" -}}
 {{- if .Values.secrets.existingSecret }}
@@ -127,12 +122,6 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "pixshar.api.selectorLabels" -}}
 {{ include "pixshar.selectorLabels" . }}
 app.kubernetes.io/component: api
-{{- end }}
-
-{{/* Web selector labels */}}
-{{- define "pixshar.web.selectorLabels" -}}
-{{ include "pixshar.selectorLabels" . }}
-app.kubernetes.io/component: web
 {{- end }}
 
 {{/* Image processor component name */}}

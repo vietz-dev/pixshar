@@ -1,0 +1,201 @@
+package pixshar
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"go.laravel.com/web"
+)
+
+var archiveMessages = map[string]string{
+	"DEBOUNCING": "Waiting for uploads to settle.", "QUEUED": "Queued for building.", "BUILDING": "Building archive…",
+	"READY": "Archive ready for download.", "FAILED": "Archive build failed.", "CANCELLED": "Archive build was cancelled.",
+	"NONE": "No archive created yet.",
+}
+
+func quality(r *web.Request) string {
+	if r.URL.Query().Get("quality") == "DISPLAY" {
+		return "DISPLAY"
+	}
+	return "ORIGINAL"
+}
+
+func archiveStatus(r *web.Request, id, quality string) (Object, error) {
+	value, err := object(r, `SELECT jsonb_build_object('quality',quality,'status',status,'photoCount',"photoCount",
+        'processedPhotos',"processedPhotos",'uploadProgress',"uploadProgress",'totalSizeBytes',"totalSizeBytes",
+        'partCount',"partCount",'debounceUntil',to_char("debounceUntil",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+        'failureReason',"failureReason",'updatedAt',to_char("updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+        FROM download_job WHERE "eventId"=$1 AND quality=$2::text::"ArchiveQuality"`, id, quality)
+	if errors.Is(err, pgx.ErrNoRows) {
+		value = Object{"quality": quality, "status": "NONE", "photoCount": 0, "processedPhotos": 0, "uploadProgress": 0,
+			"totalSizeBytes": nil, "partCount": 0, "debounceUntil": nil, "failureReason": nil, "updatedAt": nil}
+	} else if err != nil {
+		return nil, err
+	}
+	var total int
+	err = From(r).DB.QueryRow(r, `SELECT count(*) FROM photo WHERE "eventId"=$1 AND status='PROCESSED'`, id).Scan(&total)
+	value["totalPhotos"] = total
+	value["message"] = archiveMessages[value["status"].(string)]
+	return value, err
+}
+
+func ArchiveStatus(r *web.Request, id string) *web.Response {
+	if response := throttle(r, "admin-download-status:"+id, 60); response != nil {
+		return response
+	}
+	value, err := archiveStatus(r, id, quality(r))
+	if err != nil {
+		return failure(err)
+	}
+	return jsonResponse(value)
+}
+
+func ensureDisplay(r *web.Request, id string) error {
+	a := From(r)
+	_, err := a.DB.Exec(r, `INSERT INTO download_job(id,"eventId",quality,status,"debounceUntil","debounceStartedAt","createdAt","updatedAt")
+        VALUES ($1,$2,'DISPLAY','DEBOUNCING',now()+make_interval(secs=>$3),now(),now(),now())
+        ON CONFLICT("eventId",quality) DO NOTHING`, ID(), id, a.Debounce.Seconds())
+	return err
+}
+
+func guestArchives(r *web.Request, id string) (Object, error) {
+	display, err := archiveVariant(r, id, "DISPLAY")
+	if err != nil {
+		return nil, err
+	}
+	original, err := archiveVariant(r, id, "ORIGINAL")
+	if err != nil {
+		return nil, err
+	}
+	value := Object{"defaultQuality": "DISPLAY", "variants": Object{"DISPLAY": display, "ORIGINAL": original}}
+	for key, item := range display {
+		value[key] = item
+	}
+	return value, nil
+}
+
+func archiveVariant(r *web.Request, id, quality string) (Object, error) {
+	a := From(r)
+	var job string
+	err := a.DB.QueryRow(r, `SELECT id FROM download_job WHERE "eventId"=$1 AND quality=$2::text::"ArchiveQuality"`, id, quality).Scan(&job)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Object{"status": "NONE", "parts": []Object{}, "partCount": 0, "photoCount": 0, "totalSizeBytes": 0,
+			"building": false, "message": archiveMessages["NONE"]}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	state, err := archiveStatus(r, id, quality)
+	if err != nil {
+		return nil, err
+	}
+	parts, err := a.archiveParts(r, job)
+	if err != nil {
+		return nil, err
+	}
+	count := 0
+	for _, part := range parts {
+		if part.Key != "" {
+			count++
+		}
+	}
+	base := safeFilename(r.PathValue("slug"))
+	if quality == "DISPLAY" {
+		base += "-kompakt"
+	}
+	payload := make([]Object, 0, count)
+	var size int64
+	photoCount := 0
+	jobStatus := state["status"].(string)
+	building := jobStatus == "DEBOUNCING" || jobStatus == "QUEUED" || jobStatus == "BUILDING"
+	for _, part := range parts {
+		if part.Key == "" {
+			continue
+		}
+		if !validObjectKey(id, part.Key) {
+			return nil, errors.New("archive key outside event scope")
+		}
+		name := base + ".zip"
+		if count > 1 {
+			name = fmt.Sprintf("%s-part-%d-of-%d.zip", base, part.Index, count)
+		}
+		url, err := a.getURL(r, part.Key, name)
+		if err != nil {
+			return nil, err
+		}
+		stale := part.Status == "STALE"
+		building = building || stale
+		size += part.Size
+		photoCount += part.PhotoCount
+		payload = append(payload, Object{"index": part.Index, "url": url, "sizeBytes": part.Size, "photoCount": part.PhotoCount,
+			"membershipSig": part.Signature, "rebuilding": stale})
+	}
+	status := "NONE"
+	switch jobStatus {
+	case "FAILED", "CANCELLED":
+		status = "FAILED"
+	case "DEBOUNCING":
+		status = "DEBOUNCING"
+	case "BUILDING", "QUEUED":
+		status = "BUILDING"
+	}
+	if count > 0 {
+		status = "READY"
+	}
+	message := archiveMessages[status]
+	if status == "READY" && building {
+		message = "Some parts are still being prepared."
+	}
+	return Object{"status": status, "parts": payload, "partCount": count, "photoCount": photoCount, "totalSizeBytes": size,
+		"building": building, "message": message, "debounceUntil": state["debounceUntil"], "processedPhotos": state["processedPhotos"],
+		"uploadProgress": state["uploadProgress"]}, nil
+}
+
+func GuestArchives(r *web.Request, id string) *web.Response {
+	if response := throttle(r, "guest-download:"+id, 30); response != nil {
+		return response
+	}
+	if err := ensureDisplay(r, id); err != nil {
+		return failure(err)
+	}
+	value, err := guestArchives(r, id)
+	if err != nil {
+		return failure(err)
+	}
+	return jsonResponse(value)
+}
+
+func QueueArchives(rebuild bool) func(*web.Request, string) *web.Response {
+	return func(r *web.Request, id string) *web.Response {
+		err := pgx.BeginFunc(r, From(r).DB, func(tx pgx.Tx) error {
+			var job string
+			err := tx.QueryRow(r, `UPDATE download_job SET status='QUEUED',"queuedAt"=now(),native_claim=NULL,native_lease_until=NULL,
+                native_revision=native_revision+1,"updatedAt"=now(),"failureReason"=NULL
+                WHERE "eventId"=$1 AND quality=$2::text::"ArchiveQuality" AND ($3 OR status IN ('DEBOUNCING','QUEUED','FAILED','CANCELLED'))
+                RETURNING id`, id, quality(r), rebuild).Scan(&job)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil || !rebuild {
+				return err
+			}
+			_, err = tx.Exec(r, `UPDATE download_archive_part SET status='STALE' WHERE "jobId"=$1`, job)
+			return err
+		})
+		if err != nil {
+			return failure(err)
+		}
+		return jsonResponse(Object{"success": true})
+	}
+}
+
+func CancelArchives(r *web.Request, id string) *web.Response {
+	_, err := From(r).DB.Exec(r, `UPDATE download_job SET status='CANCELLED',native_revision=native_revision+1,
+        native_claim=NULL,native_lease_until=NULL,"updatedAt"=now() WHERE "eventId"=$1 AND quality=$2::text::"ArchiveQuality"
+        AND status IN ('DEBOUNCING','QUEUED','BUILDING')`, id, quality(r))
+	if err != nil {
+		return failure(err)
+	}
+	return jsonResponse(Object{"success": true})
+}

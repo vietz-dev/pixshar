@@ -1,0 +1,5 @@
+/.env
+/storage/
+/pixshar-go
+
+/resources/public/build/

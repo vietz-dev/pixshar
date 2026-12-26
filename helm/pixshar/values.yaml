@@ -49,15 +49,15 @@ externalDatabase:
   sslmode: require
 
 # --- API ---
-# The Pixshar API (Hono + Bun + Prisma + Postgres).
+# The Go application serves both pages and the API.
 api:
   enabled: true
   image:
-    repository: ghcr.io/pixshar/pixshar-api
+    repository: ghcr.io/vietz-dev/pixshar
     tag: ""
     pullPolicy: IfNotPresent
   replicaCount: 1
-  port: 3001
+  port: 8080
 
   resources:
     requests:
@@ -87,7 +87,7 @@ api:
 
   livenessProbe:
     httpGet:
-      path: /health
+      path: /up
       port: api
     initialDelaySeconds: 10
     periodSeconds: 10
@@ -96,7 +96,7 @@ api:
 
   readinessProbe:
     httpGet:
-      path: /health
+      path: /up
       port: api
     initialDelaySeconds: 5
     periodSeconds: 5
@@ -130,14 +130,12 @@ api:
 
 # --- Image Processor ---
 # Separate worker pool for image resizing and ZIP archive building.
-# Uses the same Docker image as the API but starts worker.ts as entry point.
-# Scale replicas or WORKER_CONCURRENCY to increase throughput without affecting API.
+# Uses the same image as the application and runs pixshar:work.
+# Scale worker replicas to increase throughput without affecting web requests.
 imageProcessor:
   enabled: true
   replicaCount: 1
 
-  # Parallel jobs per pod. Total throughput = replicaCount × concurrency.
-  concurrency: 2
   metricsPort: 4000
 
   podSecurityContext:
@@ -171,78 +169,13 @@ imageProcessor:
   tolerations: []
   affinity: {}
 
-# --- Web ---
-# The Pixshar frontend (Next.js 15).
-# Proxies /api/* to the API service internally.
-web:
-  enabled: true
-  image:
-    repository: ghcr.io/pixshar/pixshar-web
-    tag: ""
-    pullPolicy: IfNotPresent
-  replicaCount: 1
-  port: 3000
-
-  resources:
-    requests:
-      cpu: 100m
-      memory: 128Mi
-    limits:
-      cpu: 500m
-      memory: 256Mi
-
-  nodeSelector: {}
-  tolerations: []
-  affinity: {}
-  podAnnotations: {}
-  podLabels: {}
-
-  podSecurityContext:
-    fsGroup: 1001
-
-  securityContext:
-    runAsNonRoot: true
-    runAsUser: 1001
-    readOnlyRootFilesystem: true
-    allowPrivilegeEscalation: false
-    capabilities:
-      drop:
-        - ALL
-
-  livenessProbe:
-    httpGet:
-      path: /
-      port: web
-    initialDelaySeconds: 10
-    periodSeconds: 10
-    timeoutSeconds: 5
-    failureThreshold: 3
-
-  readinessProbe:
-    httpGet:
-      path: /
-      port: web
-    initialDelaySeconds: 5
-    periodSeconds: 5
-    timeoutSeconds: 3
-    failureThreshold: 3
-
-  extraVolumes: []
-  extraVolumeMounts: []
-
-  autoscaling:
-    enabled: false
-    minReplicas: 1
-    maxReplicas: 3
-    targetCPUUtilizationPercentage: 80
-    targetMemoryUtilizationPercentage: 80
-
 # --- Secrets ---
 # All sensitive values are stored in a Kubernetes Secret.
 # For production, create the secret manually and set existingSecret.
 # For quick testing, the chart can create the secret from values.
 secrets:
   existingSecret: ""
+  appKey: ""
   betterAuthSecret: ""
   adminEmail: "admin@example.com"
   adminPassword: ""
@@ -255,15 +188,13 @@ secrets:
 # --- Config ---
 # Non-sensitive configuration values are stored in a ConfigMap.
 # The webUrl must be the public URL guests use to reach the app.
-# The apiUrl is the public URL for BetterAuth callbacks.
 config:
   webUrl: "https://pixshar.local"
-  apiUrl: "https://pixshar.local/api"
-  betterAuthUrl: "https://pixshar.local/api"
+  secureCookies: true
   s3Endpoint: "https://s3.amazonaws.com"
   s3Bucket: "pixshar"
   s3Region: "us-east-1"
-  s3PublicUrl: ""
+  s3ForcePathStyle: true
   # Host the browser uses for presigned URLs (direct-to-S3 upload + display).
   # Leave empty when s3Endpoint is already reachable from the browser. Set this
   # if the API talks to S3 over an in-cluster/internal host the browser can't.
@@ -271,15 +202,13 @@ config:
   # browser uploads to succeed.
   s3PublicEndpoint: ""
   downloadDebounceSeconds: 600
+  downloadMaxWaitSeconds: 1200
   # Max size of a single gallery-archive part; larger galleries are split into
   # multiple ZIPs so guests never have to restart a >2GB download. 2 GiB.
   downloadMaxPartBytes: "2147483648"
 
 # --- Ingress ---
-# The ingress routes all traffic to the web service.
-# The web app proxies /api/* to the API service internally.
-# If apiDirectRouting is true, /api/* is routed directly to the API
-# service (bypassing the web proxy).
+# The ingress routes pages and API requests to the Go application.
 ingress:
   enabled: true
   className: nginx
@@ -296,23 +225,6 @@ ingress:
     # - secretName: pixshar-tls
     #   hosts:
     #     - pixshar.local
-  apiDirectRouting: true
-
-# --- Prometheus ServiceMonitor ---
-# Requires prometheus-operator (e.g. kube-prometheus-stack) to be installed.
-# The `prometheusRelease` label must match the Prometheus Operator's serviceMonitorSelector.
-serviceMonitor:
-  enabled: false
-  prometheusRelease: kube-prometheus-stack
-  interval: 30s
-  scrapeTimeout: 10s
-
-# --- Grafana Dashboard ConfigMap ---
-# Creates a ConfigMap labeled `grafana_dashboard: "1"` that the kube-prometheus-stack
-# Grafana sidecar picks up automatically. Set to false to import the dashboard manually
-# from helm/pixshar/dashboards/pixshar-overview.json via Grafana UI instead.
-grafanaDashboard:
-  enabled: false
 
 # --- Gateway API HTTPRoute ---
 httpRoute:

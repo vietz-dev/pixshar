@@ -34,6 +34,6 @@ Pixshar is a self-hostable web application that lets a photographer (the admin) 
 # Design Principles
 
 - **Privacy first.** Every piece of content is behind a password; presigned S3 URLs are the only public-facing artifact, and they expire.
-- **Self-hosting first.** The application ships with Helm charts and Docker Compose, with bundled Postgres (CNPG) and Minio for installs that have no external dependencies.
+- **Self-hosting first.** Docker Compose includes PostgreSQL and Silo. The Helm chart supports external PostgreSQL and S3, with an optional bundled PostgreSQL instance.
 - **Minimal friction for guests.** Guests need no account. A cookie scoped to a single event is all the session state they carry.
 - **Durable processing.** Photo resizing and archive generation happen in a background worker process. The API remains available while heavy work runs.

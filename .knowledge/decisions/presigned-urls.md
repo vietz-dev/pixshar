@@ -18,7 +18,7 @@ Photos (thumbnails, display images) and archive downloads are served directly fr
 
 **Upload symmetry:** The same mechanism is used for uploads (presigned `PUT`). This means the API never touches image bytes in either direction — consistent architecture with a single "I/O belongs in S3" principle.
 
-**Self-hosting simplicity:** Minio, which is bundled for self-hosting, handles presigned URLs identically to AWS S3. No additional proxy tier is needed.
+**Self-hosting simplicity:** Silo, bundled for Compose self-hosting, supports S3-compatible presigned URLs. No additional proxy tier is needed.
 
 # Trade-offs Accepted
 

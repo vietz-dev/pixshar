@@ -1,0 +1,204 @@
+package pixshar
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"log"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	laravel "go.laravel.com"
+	"go.laravel.com/config"
+	"go.laravel.com/web"
+)
+
+type Object = map[string]any
+
+type App struct {
+	ops                                                 metrics
+	MetricsPort                                         int
+	DB                                                  *pgxpool.Pool
+	S3                                                  *s3.Client
+	Browser                                             *s3.PresignClient
+	Bucket, Secret, EncryptionKey, Origin, CookiePrefix string
+	Secure                                              bool
+	HashSlots                                           chan struct{}
+	StreamSlots                                         chan struct{}
+	limitsMu                                            sync.Mutex
+	limits                                              map[string]quota
+	sweptAt                                             time.Time
+	initErr                                             error
+	Tool, AdminEmail, AdminPassword                     string
+	PartBytes                                           int64
+	DebounceMax                                         time.Duration
+	Debounce                                            time.Duration
+}
+
+func New(env *config.Env) *App {
+	endpoint := env.String("S3_ENDPOINT", "")
+	public := env.String("S3_PUBLIC_ENDPOINT", endpoint)
+	client := func(server string) *s3.Client {
+		return s3.New(s3.Options{
+			BaseEndpoint:               aws.String(server),
+			Region:                     env.String("S3_REGION", "us-east-1"),
+			UsePathStyle:               env.Bool("S3_FORCE_PATH_STYLE", true),
+			Credentials:                credentials.NewStaticCredentialsProvider(env.String("S3_ACCESS_KEY", ""), env.String("S3_SECRET_KEY", ""), ""),
+			RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
+			ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
+		})
+	}
+	app := &App{
+		MetricsPort: env.Int("PIXSHAR_METRICS_PORT", 0),
+		ops:         metrics{counts: map[string]uint64{}, seconds: map[string]float64{}},
+
+		S3: client(endpoint), Browser: s3.NewPresignClient(client(public)), Bucket: env.String("S3_BUCKET", ""),
+		Secret: env.String("BETTER_AUTH_SECRET", ""), EncryptionKey: env.String("GALLERY_ENCRYPTION_KEY", ""),
+		Origin: strings.TrimRight(env.String("APP_URL", ""), "/"), CookiePrefix: env.String("PIXSHAR_COOKIE_PREFIX", ""),
+		Secure: env.Bool("PIXSHAR_SECURE_COOKIES", true), HashSlots: make(chan struct{}, 4), StreamSlots: make(chan struct{}, 128),
+		limits: make(map[string]quota), Tool: env.String("PIXSHAR_MAGICK", "magick"), AdminEmail: env.String("ADMIN_EMAIL", ""),
+		AdminPassword: env.String("ADMIN_PASSWORD", ""), PartBytes: int64(env.Int("DOWNLOAD_MAX_PART_BYTES", 2147483648)),
+		Debounce:    time.Duration(env.Int("DOWNLOAD_DEBOUNCE_SECONDS", 60)) * time.Second,
+		DebounceMax: time.Duration(env.Int("DOWNLOAD_MAX_WAIT_SECONDS", 120)) * time.Second,
+	}
+	url := env.String("DATABASE_URL", "")
+	if url == "" {
+		app.initErr = errors.New("DATABASE_URL is required")
+		return app
+	}
+	pool, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		app.initErr = errors.New("invalid DATABASE_URL")
+		return app
+	}
+	if schema, present := pool.ConnConfig.RuntimeParams["schema"]; present {
+		if schema != "public" {
+			app.initErr = errors.New("DATABASE_URL schema must be public")
+			return app
+		}
+		delete(pool.ConnConfig.RuntimeParams, "schema")
+	}
+	pool.MaxConns = 16
+	pool.ConnConfig.RuntimeParams["timezone"] = "UTC"
+	app.DB, app.initErr = pgxpool.NewWithConfig(context.Background(), pool)
+	return app
+}
+
+func (a *App) Check() error {
+	if a.initErr != nil {
+		return a.initErr
+	}
+	if len(a.Secret) < 32 {
+		return errors.New("BETTER_AUTH_SECRET must have at least 32 bytes")
+	}
+	if a.Bucket == "" {
+		return errors.New("S3_BUCKET is required")
+	}
+	return nil
+}
+
+func From(ctx context.Context) *App { return laravel.ServicesOf[*App](ctx) }
+
+func ID() string {
+	var raw [16]byte
+	rand.Read(raw[:])
+	return hex.EncodeToString(raw[:])
+}
+
+func Health(*web.Request) *web.Response { return web.JSON(Object{"status": "ok"}) }
+
+func jsonResponse(body any) *web.Response {
+	return web.JSON(body).WithHeader("Cache-Control", "private, no-store")
+}
+
+func problem(status int, message string) *web.Response {
+	return jsonResponse(Object{"error": message}).WithStatus(status)
+}
+
+func failure(err error) *web.Response {
+	log.Printf("Pixshar request failed: %v", err)
+	return problem(http.StatusInternalServerError, "Internal server error")
+}
+
+func object(r *web.Request, sql string, args ...any) (Object, error) {
+	var value Object
+	err := From(r).DB.QueryRow(r, sql, args...).Scan(&value)
+	return value, err
+}
+
+func objects(r *web.Request, sql string, args ...any) ([]Object, error) {
+	rows, err := From(r).DB.Query(r, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	values, err := pgx.CollectRows(rows, pgx.RowTo[Object])
+	if values == nil {
+		values = []Object{}
+	}
+	return values, err
+}
+
+type quota struct {
+	until time.Time
+	used  int
+}
+
+func (a *App) take(key string, max int, window time.Duration, slide bool) time.Duration {
+	a.limitsMu.Lock()
+	defer a.limitsMu.Unlock()
+	now := time.Now()
+	if now.Sub(a.sweptAt) > time.Minute {
+		for key, bucket := range a.limits {
+			if !now.Before(bucket.until) {
+				delete(a.limits, key)
+			}
+		}
+		a.sweptAt = now
+	}
+	bucket, exists := a.limits[key]
+	if !exists && len(a.limits) >= 100000 {
+		return window
+	}
+	if !now.Before(bucket.until) {
+		bucket = quota{until: now.Add(window)}
+	}
+	if bucket.used >= max {
+		return bucket.until.Sub(now)
+	}
+	bucket.used++
+	if slide {
+		bucket.until = now.Add(window)
+	}
+	a.limits[key] = bucket
+	return 0
+}
+
+func validOrigin(r *web.Request) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		return origin == From(r).Origin
+	}
+	return r.Header.Get("Sec-Fetch-Site") != "cross-site"
+}
+
+func (a *App) cookie(name, value string, maxAge int) *http.Cookie {
+	return &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, Secure: a.Secure, SameSite: http.SameSiteLaxMode, MaxAge: maxAge}
+}
+
+func throttle(r *web.Request, scope string, budget int) *web.Response {
+	if From(r).take(scope+":"+r.IP(), budget, time.Minute, false) > 0 {
+		return problem(429, "Too many requests. Please try again later.")
+	}
+	return nil
+}

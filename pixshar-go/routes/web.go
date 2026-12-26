@@ -1,0 +1,37 @@
+package routes
+
+import (
+	"go.laravel.com/config"
+	"go.laravel.com/inertia"
+	"go.laravel.com/routing"
+	"go.laravel.com/web"
+	"pixshar-go/pixshar"
+	"pixshar-go/resources"
+)
+
+func Web(r *routing.Router, _ *config.Config) {
+	r.Get("/", func(*web.Request) *web.Response { return web.Redirect("/admin") })
+	r.Get("/auth/login", page("Login", ""))
+	r.Get("/admin", page("Events", ""))
+	r.Get("/admin/tools", page("Tools", ""))
+	r.Get("/admin/events/new", page("NewEvent", ""))
+	r.Get("/admin/events/{id}", page("Event", "id"))
+	r.Get("/gallery/{slug}", page("GalleryGate", "slug"))
+	r.Get("/gallery/{slug}/view", page("Gallery", "slug"))
+	r.Get("/gallery/{slug}/download", page("Downloads", "slug"))
+}
+
+func page(name, param string) web.Handler {
+	return func(r *web.Request) *web.Response {
+		if param == "" {
+			return inertia.Render(name)
+		}
+		return inertia.Render(name, inertia.Props{"routeParams": pixshar.Object{param: r.PathValue(param)}})
+	}
+}
+
+func Bare(r *routing.Router, _ *config.Config) {
+	r.Get("/health", pixshar.Health)
+	r.Get("/build/{path...}", resources.Asset)
+	r.Get("/favicon.ico", resources.Favicon)
+}

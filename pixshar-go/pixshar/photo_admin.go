@@ -1,0 +1,109 @@
+package pixshar
+
+import (
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"go.laravel.com/web"
+)
+
+func PhotoCredit(r *web.Request, id string) *web.Response {
+	var input struct {
+		photoSelection
+		Name string `json:"photographerName"`
+	}
+	if r.JSONInto(&input) != nil || !input.valid(1000) || textLength(input.Name) > 100 {
+		return problem(400, "Invalid photographer or photo selection")
+	}
+	tag, err := From(r).DB.Exec(r, `UPDATE photo SET "photographerName"=NULLIF($3,''),"updatedAt"=now()
+        WHERE "eventId"=$1 AND id=ANY($2)`, id, input.IDs, strings.TrimSpace(input.Name))
+	if err != nil {
+		return failure(err)
+	}
+	return jsonResponse(Object{"success": true, "updated": tag.RowsAffected()})
+}
+
+func DeletePhotos(r *web.Request, id string) *web.Response {
+	photo := r.PathValue("photo")
+	var input photoSelection
+	if photo != "" {
+		input.IDs = []string{photo}
+	} else if r.JSONInto(&input) != nil || !input.valid(1000) {
+		return problem(400, "Invalid photo IDs")
+	}
+	a := From(r)
+	var count int
+	var keys []string
+	err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+		var event string
+		if err := tx.QueryRow(r, "SELECT id FROM event WHERE id=$1 FOR UPDATE", id).Scan(&event); err != nil {
+			return err
+		}
+		rows, err := tx.Query(r, `DELETE FROM photo WHERE "eventId"=$1 AND id=ANY($2)
+            RETURNING id,status,"originalKey","displayKey","thumbKey"`, id, input.IDs)
+		if err != nil {
+			return err
+		}
+		type deleted struct{ ID, Status, Original, Display, Thumb string }
+		removed, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (deleted, error) {
+			var p deleted
+			err := row.Scan(&p.ID, &p.Status, &p.Original, &p.Display, &p.Thumb)
+			return p, err
+		})
+		if err != nil {
+			return err
+		}
+		count = len(removed)
+		var published []string
+		for _, p := range removed {
+			if err := enqueueCleanup(r, tx, id+"/"+p.ID+"/", true, 16*time.Minute); err != nil {
+				return err
+			}
+			for _, key := range []string{p.Original, p.Display, p.Thumb} {
+				if validPhotoObjectKey(id, p.ID, key) {
+					if err := enqueueCleanup(r, tx, key, false, 0); err != nil {
+						return err
+					}
+					keys = append(keys, key)
+				}
+			}
+			if p.Status == "PROCESSED" {
+				published = append(published, p.ID)
+			}
+		}
+		if len(published) == 0 {
+			return nil
+		}
+		if _, err := tx.Exec(r, `UPDATE event SET "processedPhotoCount"=(SELECT count(*) FROM photo WHERE "eventId"=$1 AND status='PROCESSED') WHERE id=$1`, id); err != nil {
+			return err
+		}
+		if err := a.scheduleArchives(r, tx, id, true); err != nil {
+			return err
+		}
+		_, err = tx.Exec(r, `UPDATE download_archive_part p SET status='STALE' FROM download_job j
+            WHERE p."jobId"=j.id AND j."eventId"=$1 AND EXISTS(
+            SELECT 1 FROM download_archive_part_entry e WHERE e."partId"=p.id AND e."photoId"=ANY($2))`, id, published)
+		return err
+	})
+	if err != nil {
+		return failure(err)
+	}
+	if photo != "" && count == 0 {
+		return problem(404, "Photo not found")
+	}
+	a.removePublished(r, keys)
+	if photo != "" {
+		return jsonResponse(Object{"success": true})
+	}
+	return jsonResponse(Object{"success": true, "deleted": count})
+}
+
+func RetryPhotos(r *web.Request, id string) *web.Response {
+	tag, err := From(r).DB.Exec(r, `UPDATE photo SET status='PENDING',native_ready_at=now(),native_claim=NULL,
+        native_lease_until=NULL,attempts=0,"lastError"=NULL WHERE "eventId"=$1 AND status='FAILED'`, id)
+	if err != nil {
+		return failure(err)
+	}
+	return jsonResponse(Object{"success": true, "requeued": tag.RowsAffected()})
+}

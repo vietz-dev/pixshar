@@ -10,6 +10,7 @@
  *  - Checkbox state persists in localStorage after clicking a part link
  */
 import { test, expect } from "@playwright/test";
+import { uploadAndProcessPhoto } from "../api/helpers.js";
 import { WEB, API, apiSignIn, apiCreateEvent, apiDeleteEvent, uniqueSlug } from "./helpers.js";
 
 test.describe("Gallery download page", () => {
@@ -88,150 +89,57 @@ test.describe("Gallery download page", () => {
     });
   });
 
-  // ── Download page with READY archive ──────────────────────────────────────
-
-  test.describe("Given a READY archive (0 photos, forced build)", () => {
-    test("Then the download page shows part rows and checkboxes", async ({ page }) => {
-      // Force-build via admin API (0 photos → should complete fast)
-      const buildRes = await fetch(`${API}/api/events/${eventId}/download/build-now`, {
-        method: "POST",
-        headers: { Cookie: adminCookie },
-      });
-      expect(buildRes.status).toBe(200);
-
-      // Poll for READY (up to 20 s)
-      let status = "QUEUED";
-      for (let i = 0; i < 40; i++) {
-        await new Promise((r) => setTimeout(r, 500));
-        const s = await fetch(`${API}/api/events/${eventId}/download/status`, {
-          headers: { Cookie: adminCookie },
-        });
-        const b = (await s.json()) as { status: string };
-        status = b.status;
-        if (status === "READY" || status === "FAILED" || status === "CANCELLED") break;
-      }
-
-      // 0-photo build may result in READY with 0 parts or be skipped entirely — skip test
-      if (status !== "READY") {
-        test.skip(); // eslint-disable-line playwright/no-skipped-test
-        return;
-      }
-
-      // Unlock gallery in browser
-      await page.context().clearCookies();
-      await page.goto(`${WEB}/gallery/${eventSlug}`);
-      await page.locator("input[type='password']").fill("dl-e2e-pass");
-      await page.getByRole("button", { name: /unlock/i }).click();
-      await expect(page).toHaveURL(/\/view/, { timeout: 12_000 });
-
-      // Navigate to download page
-      await page.goto(`${WEB}/gallery/${eventSlug}/download`);
-      await expect(page).toHaveURL(/\/download/, { timeout: 8_000 });
-
-      // Heading visible
-      await expect(page.getByRole("heading", { name: /download/i })).toBeVisible({
-        timeout: 6_000,
-      });
+  test("a populated archive exposes a part and persists its marker after reload", async ({
+    page,
+  }) => {
+    await uploadAndProcessPhoto(adminCookie, {
+      id: eventId,
+      slug: eventSlug,
+      name: "Download Page E2E Event",
     });
-  });
-
-  // ── Checkbox state persists ───────────────────────────────────────────────
-
-  test.describe("Given a READY archive with at least one part", () => {
-    test("When a part link is clicked, Then the checkbox turns green and persists on reload", async ({
-      page,
-    }) => {
-      // Force-build to ensure READY
-      await fetch(`${API}/api/events/${eventId}/download/build-now`, {
-        method: "POST",
-        headers: { Cookie: adminCookie },
-      });
-
-      let status = "QUEUED";
-      for (let i = 0; i < 40; i++) {
-        await new Promise((r) => setTimeout(r, 500));
-        const s = await fetch(`${API}/api/events/${eventId}/download/status`, {
-          headers: { Cookie: adminCookie },
-        });
-        const b = (await s.json()) as { status: string };
-        status = b.status;
-        if (status === "READY" || status === "FAILED") break;
-      }
-
-      if (status !== "READY") {
-        test.skip(); // eslint-disable-line playwright/no-skipped-test
-        return;
-      }
-
-      // Fetch the download payload to see if there are any parts
-      const galleryCookieRes = await fetch(`${API}/api/gallery/${eventSlug}/unlock`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password: "dl-e2e-pass" }),
-      });
-      const galleryCookieStr = galleryCookieRes.headers
-        .getSetCookie()
-        .map((c) => c.split(";")[0])
-        .join("; ");
-
-      const dlRes = await fetch(`${API}/api/gallery/${eventSlug}/download`, {
-        headers: { Cookie: galleryCookieStr },
-      });
-      const dlBody = (await dlRes.json()) as { parts?: unknown[] };
-      if (!dlBody.parts || dlBody.parts.length === 0) {
-        test.skip(); // eslint-disable-line playwright/no-skipped-test
-        return;
-      }
-
-      // Open download page in browser
-      await page.context().clearCookies();
-      await page.goto(`${WEB}/gallery/${eventSlug}`);
-      await page.locator("input[type='password']").fill("dl-e2e-pass");
-      await page.getByRole("button", { name: /unlock/i }).click();
-      await expect(page).toHaveURL(/\/view/, { timeout: 12_000 });
-
-      await page.goto(`${WEB}/gallery/${eventSlug}/download`);
-      await expect(page).toHaveURL(/\/download/, { timeout: 8_000 });
-
-      // Find the first part link
-      const partLink = page.locator("a[download]").first();
-      await expect(partLink).toBeVisible({ timeout: 8_000 });
-
-      // Before click: no green check circle
-      const checkCircle = page.locator("span").filter({
-        has: page.locator("svg polyline[points='20 6 9 17 4 12']"),
-      });
-      await expect(checkCircle).not.toBeVisible();
-
-      // Click the download link (intercept navigation so we don't leave the page)
-      await page.evaluate(() => {
-        document.querySelectorAll("a[download]").forEach((a) => {
-          a.addEventListener("click", (e) => e.preventDefault());
-        });
-      });
-      await partLink.click();
-
-      // Green check circle should now be visible
-      await expect(checkCircle).toBeVisible({ timeout: 4_000 });
-
-      // Verify localStorage was set. The key now includes a quality segment
-      // (DISPLAY = Kompakt, the default tab) and a membership-signature suffix,
-      // so match by prefix rather than an exact key.
-      const lsValue = await page.evaluate((slug) => {
-        const prefix = `pixshar_dl_${slug}_DISPLAY_part_1_`;
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (k && k.startsWith(prefix)) return localStorage.getItem(k);
-        }
-        return null;
-      }, eventSlug);
-      expect(lsValue).toBe("1");
-
-      // Reload — checkbox should still be green (persisted)
-      await page.reload();
-      await expect(page).toHaveURL(/\/download/, { timeout: 8_000 });
-      await expect(checkCircle).toBeVisible({ timeout: 6_000 });
+    const statusURL = `${API}/api/events/${eventId}/download/status?quality=DISPLAY`;
+    const build = await fetch(`${API}/api/events/${eventId}/download/build-now?quality=DISPLAY`, {
+      method: "POST",
+      headers: { Cookie: adminCookie },
     });
+    expect(build.ok).toBeTruthy();
+    await expect
+      .poll(
+        async () => {
+          const response = await fetch(statusURL, { headers: { Cookie: adminCookie } });
+          return (await response.json()).status;
+        },
+        { timeout: 15_000 },
+      )
+      .toBe("READY");
+
+    await page.context().clearCookies();
+    await page.goto(`${WEB}/gallery/${eventSlug}`);
+    await page.locator("input[type='password']").fill("dl-e2e-pass");
+    await page.getByRole("button", { name: /unlock/i }).click();
+    await expect(page).toHaveURL(/\/view/);
+    await page.goto(`${WEB}/gallery/${eventSlug}/download`);
+    await expect(page.getByRole("heading", { name: /download/i })).toBeVisible();
+
+    const part = page.locator("a[download]").first();
+    await expect(part).toBeVisible();
+    const download = page.waitForEvent("download");
+    await part.click();
+    expect((await download).suggestedFilename()).toMatch(/\.zip$/);
+    const marked = async () =>
+      page.evaluate(
+        (slug) =>
+          Object.keys(localStorage).some(
+            (key) =>
+              key.startsWith(`pixshar_dl_${slug}_DISPLAY_part_1_`) &&
+              localStorage.getItem(key) === "1",
+          ),
+        eventSlug,
+      );
+    await expect.poll(marked).toBe(true);
+    await page.reload();
+    await expect(part).toBeVisible();
+    await expect.poll(marked).toBe(true);
   });
 
   // ── Variant toggle (Kompakt / Original) ───────────────────────────────────
@@ -282,9 +190,7 @@ test.describe("Gallery download page", () => {
         await expect(original).toHaveAttribute("aria-selected", "true");
         await expect(kompakt).toHaveAttribute("aria-selected", "false");
 
-        // The variant's own content is shown: either a summary line or parts.
-        const content = page.getByText(/no download|prepared|part|total|byte|KB|MB|GB/i);
-        await expect(content.first()).toBeVisible({ timeout: 8_000 });
+        await expect(page.getByRole("link", { name: /download gallery/i })).toBeVisible();
       });
     });
 

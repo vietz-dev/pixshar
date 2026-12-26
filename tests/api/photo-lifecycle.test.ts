@@ -13,7 +13,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { createHash } from "node:crypto";
-import { S3Client, PutObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
+import { HeadObjectCommand } from "@aws-sdk/client-s3";
 import {
   API,
   signInAdmin,
@@ -21,18 +21,14 @@ import {
   createEvent,
   deleteEvent,
   unlockGallery,
+  bluePng,
+  testS3,
+  S3_BUCKET,
+  uploadSigned,
   type TestEvent,
 } from "./helpers.js";
 
 // ─── S3 test client (Minio, path-style, host-accessible) ─────────────────────
-
-const testS3 = new S3Client({
-  endpoint: "http://localhost:9000",
-  region: "us-east-1",
-  credentials: { accessKeyId: "minioadmin", secretAccessKey: "minioadmin" },
-  forcePathStyle: true,
-});
-const S3_BUCKET = "pixshar";
 
 async function s3ObjectExists(key: string): Promise<boolean> {
   try {
@@ -43,30 +39,16 @@ async function s3ObjectExists(key: string): Promise<boolean> {
   }
 }
 
-async function putToS3(key: string, body: Buffer, contentType = "image/jpeg"): Promise<void> {
-  await testS3.send(
-    new PutObjectCommand({ Bucket: S3_BUCKET, Key: key, Body: body, ContentType: contentType }),
-  );
-}
-
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function sha256(buf: Buffer): string {
   return createHash("sha256").update(buf).digest("hex");
 }
 
-/** Valid 1×1 blue-pixel PNG — confirmed decodable by Bun.Image. */
-function bluePng(): Buffer {
-  return Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADklEQVQI12P4z8BQDwADhQGAWjR9awAAAABJRU5ErkJggg==",
-    "base64",
-  );
-}
-
 /** Valid 1×1 white-pixel PNG — different bytes from bluePng() for distinct hash. */
 function whitePng(): Buffer {
   return Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==",
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC",
     "base64",
   );
 }
@@ -146,14 +128,12 @@ describe("Photo lifecycle", () => {
       });
       expect(initRes.status).toBe(200);
       const { photos } = (await initRes.json()) as {
-        photos: Array<{ id: string; duplicate: boolean }>;
+        photos: Array<{ id: string; duplicate: boolean; uploadUrl: string }>;
       };
       adminPhotoId = photos[0].id;
       adminOriginalKey = `${event.id}/${adminPhotoId}/original.png`;
 
-      // Step 2: PUT bytes directly to Minio (presigned URL uses minio:9000 hostname,
-      // only reachable inside the Docker network; the test host uses localhost:9000).
-      await putToS3(adminOriginalKey, jpeg, "image/png");
+      await uploadSigned(photos[0].uploadUrl, jpeg);
 
       // Step 3: complete — wakes the image-processor worker
       const completeRes = await authedFetch(
@@ -168,9 +148,10 @@ describe("Photo lifecycle", () => {
     }, 30_000);
 
     describe("When the admin calls upload init, PUTs the file, and calls complete", () => {
-      it("Then the photo row is created and the original is in S3", async () => {
+      it("Then the photo row is created and its upload was accepted", async () => {
         expect(adminPhotoId).toBeTruthy();
-        expect(await s3ObjectExists(adminOriginalKey)).toBe(true);
+        const res = await authedFetch(`/api/upload/events/${event.id}/photos/status`, adminCookie);
+        expect(((await res.json()) as { total: number }).total).toBe(1);
       });
     });
   });
@@ -268,11 +249,13 @@ describe("Photo lifecycle", () => {
         }),
       });
       expect(initRes.status).toBe(200);
-      const { photos } = (await initRes.json()) as { photos: Array<{ id: string }> };
+      const { photos } = (await initRes.json()) as {
+        photos: Array<{ id: string; uploadUrl: string }>;
+      };
       guestPhotoId = photos[0].id;
       guestOriginalKey = `${event.id}/${guestPhotoId}/original.png`;
 
-      await putToS3(guestOriginalKey, guestBytes, "image/png");
+      await uploadSigned(photos[0].uploadUrl, guestBytes);
 
       const completeRes = await fetch(`${API}/api/gallery/${event.slug}/upload/complete`, {
         method: "POST",
@@ -336,7 +319,7 @@ describe("Photo lifecycle", () => {
     describe("When DELETE /api/events/:id/photos/:photoId is called", () => {
       it("Then the photo no longer appears in the admin event detail", async () => {
         const res = await authedFetch(`/api/events/${event.id}`, adminCookie);
-        const body = (await res.json()) as { photos: Array<{ id: string }> };
+        const body = (await res.json()) as { photos: Array<{ id: string; uploadUrl: string }> };
         expect(body.photos.find((p) => p.id === adminPhotoId)).toBeUndefined();
       });
 
@@ -345,7 +328,7 @@ describe("Photo lifecycle", () => {
         const res = await fetch(`${API}/api/gallery/${event.slug}`, {
           headers: { Cookie: galleryCookie },
         });
-        const body = (await res.json()) as { photos: Array<{ id: string }> };
+        const body = (await res.json()) as { photos: Array<{ id: string; uploadUrl: string }> };
         expect(body.photos.find((p) => p.id === adminPhotoId)).toBeUndefined();
         // Guest photo is still there
         expect(body.photos).toHaveLength(1);

@@ -5,21 +5,19 @@ metadata:
   labels:
     {{- include "pixshar.labels" . | nindent 4 }}
 data:
-  NODE_ENV: "production"
-  API_PORT: {{ .Values.api.port | quote }}
-  API_URL: {{ .Values.config.apiUrl | quote }}
-  WEB_URL: {{ .Values.config.webUrl | quote }}
-  BETTER_AUTH_URL: {{ .Values.config.betterAuthUrl | quote }}
+  APP_URL: {{ .Values.config.webUrl | quote }}
+  SERVER_HOST: "0.0.0.0"
+  SERVER_PORT: {{ .Values.api.port | quote }}
+  SESSION_DRIVER: "memory"
+  CACHE_STORE: "memory"
+  PIXSHAR_SECURE_COOKIES: {{ .Values.config.secureCookies | quote }}
   S3_ENDPOINT: {{ .Values.config.s3Endpoint | quote }}
   S3_BUCKET: {{ .Values.config.s3Bucket | quote }}
   S3_REGION: {{ .Values.config.s3Region | quote }}
-  {{- if .Values.config.s3PublicUrl }}
-  S3_PUBLIC_URL: {{ .Values.config.s3PublicUrl | quote }}
-  {{- end }}
+  S3_FORCE_PATH_STYLE: {{ .Values.config.s3ForcePathStyle | quote }}
   {{- if .Values.config.s3PublicEndpoint }}
   S3_PUBLIC_ENDPOINT: {{ .Values.config.s3PublicEndpoint | quote }}
   {{- end }}
   DOWNLOAD_DEBOUNCE_SECONDS: {{ .Values.config.downloadDebounceSeconds | quote }}
-  DOWNLOAD_MAX_PART_BYTES: {{ .Values.config.downloadMaxPartBytes | default "2147483648" | quote }}
-  WORKER_CONCURRENCY: {{ .Values.imageProcessor.concurrency | default 2 | quote }}
-  WORKER_METRICS_PORT: {{ .Values.imageProcessor.metricsPort | default 4000 | quote }}
+  DOWNLOAD_MAX_WAIT_SECONDS: {{ .Values.config.downloadMaxWaitSeconds | quote }}
+  DOWNLOAD_MAX_PART_BYTES: {{ .Values.config.downloadMaxPartBytes | quote }}

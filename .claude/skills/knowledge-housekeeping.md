@@ -5,17 +5,9 @@ You are performing a scheduled housekeeping pass over the Pixshar OKF knowledge 
 ## Your task
 
 1. **Assess what has changed** since the `timestamp` on each concept file.
-   - Run `git log --since="<oldest-timestamp-in-bundle>" --name-only --pretty=format: apps/ packages/ prisma/ helm/ docker-compose.yml` to list changed files.
-   - Map changed files to affected concepts using this guide:
-     - `apps/api/src/routes/` → `api/` concepts
-     - `apps/api/prisma/schema.prisma` or `apps/api/prisma/migrations/` → `data-model/` concepts
-     - `apps/api/src/services/imageProcessor*` or `resizeWorker*` → `architecture/image-processing.md`
-     - `apps/api/src/services/downloadJob*` or `archivePlanner*` → `architecture/archive-generation.md`, `data-model/download-jobs.md`, `decisions/multi-part-archive.md`
-     - `apps/api/src/lib/s3*` → `architecture/storage.md`
-     - `apps/api/src/lib/auth*` or `apps/api/src/middleware/` → `architecture/auth.md`
-     - `apps/web/` → `architecture/frontend.md`
-     - `apps/api/src/index.ts` or `apps/api/src/lib/env.ts` → `architecture/backend.md`
-     - `helm/` or `docker-compose.yml` → no dedicated concept; note in log only
+   - Run `git log --since="<oldest-timestamp-in-bundle>" --name-only --pretty=format: pixshar-go/ helm/ docker-compose.yml` to list changed files.
+   - Map Go routes and domain handlers to `api/` concepts, embedded SQL migrations to `data-model/`, photo workers to `architecture/image-processing.md`, archive workers to archive concepts, storage and authentication code to their architecture concepts, and frontend sources to `architecture/frontend.md`.
+   - Note Helm and Compose changes in the log when they affect deployment behavior.
 
 2. **For each affected concept**, read the current concept file and the changed source files, then:
    - Update the concept body to reflect the current reality.

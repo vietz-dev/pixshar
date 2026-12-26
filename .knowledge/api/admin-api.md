@@ -13,14 +13,14 @@ All admin endpoints require a valid BetterAuth session cookie obtained via `POST
 # Event Management
 
 ## GET /api/events
-Returns an array of all events with summary info (id, slug, name, status, photo counts, download job status).
+Returns an array of all events with summary info (id, slug, name, status and photo counts).
 
 ## POST /api/events
 **Body:** `{ name, slug, password, description? }`  
 Creates a new event. Slug must be unique and lowercase. Returns `409` on slug conflict.
 
 ## GET /api/events/:id
-Returns full event details including all photos (with presigned URLs for admin view) and the current download job state.
+Returns full event details including all photos with presigned URLs for admin view. Archive status is a separate endpoint.
 
 ## DELETE /api/events/:id
 Deletes the event, all its photos, all S3 objects under `{eventId}/`, and all associated DB rows (cascade). This is irreversible.
@@ -28,10 +28,10 @@ Deletes the event, all its photos, all S3 objects under `{eventId}/`, and all as
 # Processing Status & SSE
 
 ## GET /api/upload/events/:id/photos/status
-Returns current counts: `{ total, pending, processing, processed, failed }`. Used for the admin progress bar.
+Returns current counts: `{ total, pending, processed, failed }`. Used for the admin progress bar.
 
-## GET /api/events/:id/status/stream
-SSE stream that pushes photo processing progress and archive build status updates as they occur. Powered by the `pg_notify` bridge — the image-processor sends notifications; the API relays them over SSE.
+## GET /api/upload/events/:id/photos/status/stream
+The SSE stream reports photo processing status; a separate archive stream reports archive build status. The Go application currently polls PostgreSQL for changes per viewer.
 
 # Archive Control
 
@@ -54,7 +54,7 @@ SSE stream for real-time build progress of the selected variant (server-filtered
 
 # Auth Routes
 
-`POST /api/auth/*` — BetterAuth's standard endpoint family: `sign-in/email`, `sign-out`, `get-session`. These are handled by BetterAuth's Hono integration and are not custom routes.
+The Go application exposes BetterAuth-compatible authentication endpoints, including `sign-in/email`, `sign-out` and `get-session`, while retaining the existing credential and session formats.
 
 # Citations
 

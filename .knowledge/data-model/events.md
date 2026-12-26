@@ -18,8 +18,8 @@ An **Event** is the central entity in Pixshar. It represents one occasion (a wed
 | `slug` | String (unique) | URL-safe identifier used in all public URLs (`/gallery/{slug}`) |
 | `name` | String | Human-readable display name shown to guests |
 | `description` | String? | Optional note displayed on the gallery cover page |
-| `passwordHash` | String | bcrypt hash of the gallery password |
-| `status` | Enum | `PROCESSING` or `READY` — reflects whether all uploaded photos have been processed |
+| `passwordHash` | String | scrypt hash of the gallery password |
+| `status` | Enum | Legacy event status; new events are created `READY` and photo processing does not update it |
 | `createdById` | String | FK to the admin User who created the event |
 | `createdAt` | DateTime | Creation timestamp |
 
@@ -29,11 +29,7 @@ Slugs must be lowercase, URL-safe, and globally unique across the installation. 
 
 # Event Status vs Photo Status
 
-The event's `status` field is a coarse-grained flag:
-- `PROCESSING` — at least one photo has status `PENDING` or `PROCESSING`
-- `READY` — all photos are `PROCESSED` or `FAILED`
-
-This is used to show the admin a simple "still processing" banner. Individual photo status is tracked separately on each [Photo](/data-model/photos.md) row.
+The event status is retained for compatibility and does not track processing. Individual processing status is tracked on each [Photo](/data-model/photos.md) row and reported through the photo-status endpoint.
 
 # Lifecycle
 

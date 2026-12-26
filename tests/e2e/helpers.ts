@@ -1,9 +1,13 @@
-import { type Page, expect } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { type Page, type Response, expect } from "@playwright/test";
 
-export const WEB = "http://localhost:3000";
-export const API = "http://localhost:3001";
-export const ADMIN_EMAIL = "admin@example.com";
-export const ADMIN_PASSWORD = "changeme";
+export const WEB = process.env.PIXSHAR_TEST_WEB ?? "http://pixshar.localhost:8080";
+export const API = process.env.PIXSHAR_TEST_API ?? "http://pixshar.localhost:8080";
+export const ADMIN_EMAIL = process.env.PIXSHAR_TEST_ADMIN_EMAIL ?? "admin@example.com";
+export const ADMIN_PASSWORD = process.env.PIXSHAR_TEST_ADMIN_PASSWORD ?? "changeme";
+export function adminStatePath(): string {
+  return process.env.PIXSHAR_TEST_BROWSER_STATE!;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Unique slug helper
@@ -37,11 +41,32 @@ export async function loginViaForm(
   page: Page,
   email = ADMIN_EMAIL,
   password = ADMIN_PASSWORD,
-): Promise<void> {
+): Promise<Response> {
   await page.goto(`${WEB}/auth/login`);
   await page.locator("input[type='email']").fill(email);
   await page.locator("input[type='password']").fill(password);
-  await page.getByRole("button", { name: /sign in/i }).click();
+  const submit = async () => {
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (result) =>
+          result.url().endsWith("/api/auth/sign-in/email") && result.request().method() === "POST",
+      ),
+      page.getByRole("button", { name: /sign in/i }).click(),
+    ]);
+    return response;
+  };
+  const response = await submit();
+  if (response.status() === 429) {
+    const seconds = Number(response.headers()["x-retry-after"]);
+    expect(seconds).toBeGreaterThan(0);
+    expect(seconds).toBeLessThanOrEqual(10);
+    await response.finished();
+    await new Promise((resolve) => setTimeout(resolve, seconds * 1000 + 100));
+    const retried = await submit();
+    expect(retried.status()).not.toBe(429);
+    return retried;
+  }
+  return response;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -49,30 +74,15 @@ export async function loginViaForm(
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function apiSignIn(): Promise<string> {
-  // Retry once after a short delay to recover from BetterAuth rate limiting.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt > 0) await new Promise((r) => setTimeout(r, 3000 * attempt));
-
-    const res = await fetch(`${API}/api/auth/sign-in/email`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Origin: WEB },
-      body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
-    });
-
-    if (res.ok) {
-      const cookies = res.headers
-        .getSetCookie()
-        .map((c) => c.split(";")[0])
-        .join("; ");
-      if (cookies) return cookies;
-    }
-
-    if (res.status !== 429) {
-      throw new Error(`apiSignIn failed: ${res.status} ${await res.text()}`);
-    }
-    // 429 → retry after delay
-  }
-  throw new Error("apiSignIn: exhausted retries due to rate limiting");
+  const state = JSON.parse(await readFile(adminStatePath(), "utf8")) as {
+    cookies: { name: string; value: string }[];
+  };
+  const cookie = state.cookies
+    .filter(({ name }) => name.includes("better-auth.session"))
+    .map(({ name, value }) => `${name}=${value}`)
+    .join("; ");
+  if (!cookie) throw new Error("Playwright setup did not save the admin session");
+  return cookie;
 }
 
 export async function apiCreateEvent(

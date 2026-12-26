@@ -1,5 +1,7 @@
 # Pixshar — Backlog
 
+This is a historical backlog for the former Bun and Next.js implementation. Its tasks and deployment commands have not been revalidated for the Go application; see the current README for setup.
+
 Follow-ups from the Postgres migration + durable-pipeline + SSE work. Ordered roughly by priority within each section.
 
 ## Ship / immediate

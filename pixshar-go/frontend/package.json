@@ -1,0 +1,37 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vp build",
+    "types:check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@chakra-ui/react": "3.37.0",
+    "@emotion/cache": "^11.14.0",
+    "@emotion/react": "^11.14.0",
+    "@inertiajs/react": "^3.8.0",
+    "@inertiajs/vite": "^3.8.0",
+    "@tanstack/react-virtual": "^3.14.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@ui-sdk/core": "0.1.0-beta.23",
+    "@ui-sdk/react": "0.1.0-beta.23",
+    "@vitejs/plugin-react": "^6.1.1",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "typescript": "^5.9.3",
+    "use-intl": "4.13.1",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.5",
+    "laravel-vite-plugin": "^3.2.0",
+    "vite-plus": "1.8.0"
+  },
+  "overrides": {
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
+  },
+  "engines": {
+    "node": "^22.18.0 || ^24.11.0 || >=26.0.0"
+  }
+}

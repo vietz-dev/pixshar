@@ -19,7 +19,7 @@ Gallery passwords are encrypted at rest using **AES-256-GCM** before being store
 - IV is 12 bytes, randomly generated per encryption.
 - Auth tag is 16 bytes (GCM default), providing ciphertext integrity.
 
-**Implementation**: `apps/api/src/lib/crypto.ts` — `encryptPassword` / `decryptPassword`.
+**Implementation**: the Go application's event and authentication handlers preserve the existing encrypted password format.
 
 The API decrypts before returning in `GET /api/events/:id` and encrypts on `POST /api/events` and `PATCH /api/events/:id/password`.
 

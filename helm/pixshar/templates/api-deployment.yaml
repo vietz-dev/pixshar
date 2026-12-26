@@ -46,9 +46,6 @@ spec:
       terminationGracePeriodSeconds: {{ .Values.api.highAvailability.terminationGracePeriodSeconds }}
       {{- end }}
       initContainers:
-        # Runs prisma migrate deploy + seed against Postgres before the API starts.
-        # Safe to run on every rollout; with multiple replicas each pod runs it but
-        # migrate deploy is idempotent and the seed is upsert-based.
         - name: db-migrate
           image: "{{ .Values.api.image.repository }}:{{ .Values.api.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.api.image.pullPolicy }}
@@ -56,7 +53,7 @@ spec:
             - /bin/sh
             - -c
             - |
-              cd /app/apps/api && bunx prisma migrate deploy && bun prisma/seed.ts
+              /usr/local/bin/pixshar pixshar:migrate && exec /usr/local/bin/pixshar pixshar:seed
           envFrom:
             - configMapRef:
                 name: {{ include "pixshar.configMapName" . }}

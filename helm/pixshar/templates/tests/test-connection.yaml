@@ -11,5 +11,5 @@ spec:
     - name: wget
       image: busybox
       command: ['wget']
-      args: ['{{ include "pixshar.web.fullname" . }}:{{ .Values.web.port }}']
+      args: ['-q', '-O', '/dev/null', 'http://{{ include "pixshar.api.fullname" . }}:{{ .Values.api.port }}/up']
   restartPolicy: Never

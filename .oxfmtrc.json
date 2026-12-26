@@ -1,5 +1,12 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
   "printWidth": 100,
-  "ignorePatterns": ["helm/**", "**/dist/**", "**/.next/**", "bun.lock*", "**/*.md"]
+  "ignorePatterns": [
+    "helm/**",
+    "**/dist/**",
+    "**/.next/**",
+    "bun.lock*",
+    "**/*.md",
+    "pixshar-go/resources/views/*.html"
+  ]
 }
