@@ -130,14 +130,6 @@ jobs:
           done
           curl -fsS "$APP_URL/up" >/dev/null
           bun run test:e2e
-      - name: Keep worker log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: pixshar-worker-log
-          path: /tmp/pixshar-worker.log
-          if-no-files-found: ignore
-          retention-days: 7
       - name: Lint and render Helm
         run: |
           secrets=(--set secrets.appKey=test --set secrets.betterAuthSecret=test --set secrets.adminPassword=test --set secrets.s3AccessKey=test --set secrets.s3SecretKey=test --set secrets.galleryEncryptionKey=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef)
@@ -146,6 +138,15 @@ jobs:
           helm template pixshar helm/pixshar "${secrets[@]}" --set externalDatabase.existingSecret=mydb-app >/dev/null
           helm template pixshar helm/pixshar "${secrets[@]}" --set externalDatabase.existingSecret=mydb --set externalDatabase.existingSecretUrlKey= --set externalDatabase.host=db.example.com >/dev/null
           helm template pixshar helm/pixshar "${secrets[@]}" --set api.highAvailability.enabled=true --set httpRoute.enabled=true >/dev/null
+      - name: Keep worker log
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixshar-worker-log
+          path: /tmp/pixshar-worker.log
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Remove disposable services
         if: always()
         run: docker compose -p pixshar-ci -f tests/ci-compose.yml down -v --remove-orphans
