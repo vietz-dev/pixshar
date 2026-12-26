@@ -248,3 +248,23 @@ func TestApprovedMidPayloadPngFailsFinally(t *testing.T) {
 	}
 	f.expectStatus(t, photo, "FAILED")
 }
+
+func TestApprovedPaddedJpegRemainsProcessable(t *testing.T) {
+	f := newPhotoRetryFixture(t)
+	frame := bytes.Index(f.original, []byte{0xff, 0xc0})
+	if frame < 0 {
+		frame = bytes.Index(f.original, []byte{0xff, 0xc2})
+	}
+	if frame < 0 {
+		t.Fatal("real JPEG fixture has no frame header")
+	}
+	data := append([]byte(nil), f.original[:frame]...)
+	data = append(data, 0x78, 0x79)
+	data = append(data, f.original[frame:]...)
+	photo, key := f.addPhoto(t)
+	f.put(t, key, data)
+	if err := f.app.workPhoto(f.ctx); err != nil {
+		t.Fatalf("process a valid padded JPEG: %v", err)
+	}
+	f.expectStatus(t, photo, "PROCESSED")
+}
