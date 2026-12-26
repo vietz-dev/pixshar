@@ -26,6 +26,10 @@ afterAll(async () => {
 });
 
 it("retains JPEG, PNG, WebP and HEIF original bytes and legacy .jpg attachment names", async () => {
+  const started = performance.now();
+  const phase = (name: string) =>
+    console.log(`Media format phase: ${name} at ${Math.round(performance.now() - started)} ms`);
+  phase("upload started");
   const sources = await Promise.all(
     [
       ["jpg", "jpeg"],
@@ -71,6 +75,7 @@ it("retains JPEG, PNG, WebP and HEIF original bytes and legacy .jpg attachment n
     body: JSON.stringify({ photoIds: photos.map(({ id }) => id) }),
   });
   expect(confirm.status).toBe(202);
+  phase("processing started");
   await expect
     .poll(
       async () => {
@@ -81,6 +86,7 @@ it("retains JPEG, PNG, WebP and HEIF original bytes and legacy .jpg attachment n
     )
     .toMatchObject({ pending: 0, processed: sources.length, failed: 0 });
 
+  phase("download started");
   const galleryCookie = await unlockGallery(event.slug, "format-fixture");
   const sourceById = new Map(photos.map(({ id }, index) => [id, sources[index]]));
   await Promise.all(
@@ -99,6 +105,7 @@ it("retains JPEG, PNG, WebP and HEIF original bytes and legacy .jpg attachment n
     }),
   );
 
+  phase("archive started");
   const directory = await mkdtemp(join(tmpdir(), "pixshar-zip-"));
   try {
     async function archives() {
@@ -120,6 +127,7 @@ it("retains JPEG, PNG, WebP and HEIF original bytes and legacy .jpg attachment n
         { timeout: 15_000, interval: 600 },
       )
       .toEqual([5, 5]);
+    phase("archive download started");
     const variants = await archives();
     await Promise.all(
       Object.entries(variants).flatMap(([quality, variant]) =>
@@ -160,6 +168,7 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
         }),
       ),
     );
+    phase("archive download completed");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
