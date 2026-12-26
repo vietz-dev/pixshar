@@ -12,91 +12,132 @@ concurrency:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  APP_URL: http://pixshar-ci.localhost:38100
+  APP_KEY: base64:dGVzdC1vbmx5LWtleS1mb3ItcGl4c2hhci0wMDAwMDA=
+  BETTER_AUTH_SECRET: disposable-ci-secret-at-least-thirty-two-bytes
+  GALLERY_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  ADMIN_EMAIL: admin@example.com
+  ADMIN_PASSWORD: changeme
+  SERVER_HOST: 127.0.0.1
+  SERVER_PORT: 38100
+  SESSION_DRIVER: memory
+  CACHE_STORE: memory
+  PIXSHAR_SECURE_COOKIES: "false"
+  PIXSHAR_MAGICK: convert
+  PIXSHAR_TEST_MAGICK: convert
+  DOWNLOAD_DEBOUNCE_SECONDS: "1"
+  DOWNLOAD_MAX_WAIT_SECONDS: "2"
+  DATABASE_URL: postgresql://pixshar:pixshar-ci-password@pixshar-ci.localhost:35432/pixshar_app_check
+  S3_ENDPOINT: http://pixshar-ci.localhost:39000
+  S3_PUBLIC_ENDPOINT: http://pixshar-ci.localhost:39000
+  S3_ACCESS_KEY: pixshar-ci-access
+  S3_SECRET_KEY: pixshar-ci-secret
+  S3_BUCKET: pixshar-ci
+  S3_REGION: us-east-1
+  S3_FORCE_PATH_STYLE: "true"
+  PIXSHAR_TEST_API: http://pixshar-ci.localhost:38100
+  PIXSHAR_TEST_WEB: http://pixshar-ci.localhost:38100
+  PIXSHAR_TEST_S3_ENDPOINT: http://pixshar-ci.localhost:39000
+  PIXSHAR_TEST_S3_ACCESS_KEY: pixshar-ci-access
+  PIXSHAR_TEST_S3_SECRET_KEY: pixshar-ci-secret
+  PIXSHAR_TEST_S3_BUCKET: pixshar-ci
+  PIXSHAR_WORKER_DATABASE_URL: postgresql://pixshar:pixshar-ci-password@pixshar-ci.localhost:35432/pixshar_worker_check
+  PIXSHAR_WORKER_S3_ENDPOINT: http://pixshar-ci.localhost:39000
 
 jobs:
-  lint:
-    name: Lint & Format
+  verify:
+    name: Build, race tests and application journeys
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: pixshar-go/go.mod
+          cache-dependency-path: pixshar-go/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.8.1
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-      - name: oxlint
-        run: bun run lint
-      - name: oxfmt
-        run: bun run format:check
-
-  test-api:
-    name: Test API
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/api
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-      - name: Generate Prisma client
-        run: bunx prisma generate
-      - name: Type check
-        run: bunx tsc --noEmit
-      - name: Build
-        run: bun run build
-
-  test-web:
-    name: Test Web
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/web
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-      - name: Type check
-        run: bunx tsc --noEmit
-      - name: Build
-        run: bun run build
-
-  lint-helm:
-    name: Lint Helm Chart
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+          bun-version: 1.4.4
       - uses: azure/setup-helm@v4
         with:
-          version: v3.14.0
-      - name: Lint Helm chart
+          version: v3.22.1
+      - name: Install dependencies
         run: |
-          helm lint helm/pixshar \
-            --set secrets.betterAuthSecret=ci-test \
-            --set secrets.adminPassword=ci-test \
-            --set secrets.s3AccessKey=ci-test \
-            --set secrets.s3SecretKey=ci-test
-      - name: Template Helm chart
+          npm ci --prefix pixshar-go/frontend
+          bun install --frozen-lockfile
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends imagemagick
+          bunx playwright install --with-deps chromium
+      - name: Lint and check formatting
         run: |
-          SECRETS="--set secrets.betterAuthSecret=ci-test --set secrets.adminPassword=ci-test --set secrets.s3AccessKey=ci-test --set secrets.s3SecretKey=ci-test --set secrets.galleryEncryptionKey=ci-test"
-          echo "::group::defaults (no DB configured)"
-          helm template test-release helm/pixshar $SECRETS
-          echo "::endgroup::"
-          echo "::group::bundled postgres"
-          helm template test-release helm/pixshar $SECRETS --set postgres.enabled=true --set postgres.auth.password=ci-test
-          echo "::endgroup::"
-          echo "::group::external DB via DSN secret (CNPG uri)"
-          helm template test-release helm/pixshar $SECRETS --set externalDatabase.existingSecret=mydb-app
-          echo "::endgroup::"
-          echo "::group::external DB from parts"
-          helm template test-release helm/pixshar $SECRETS --set externalDatabase.existingSecret=mydb --set externalDatabase.existingSecretUrlKey= --set externalDatabase.host=db.example.com
-          echo "::endgroup::"
-          echo "::group::HA enabled"
-          helm template test-release helm/pixshar $SECRETS --set api.highAvailability.enabled=true
-          echo "::endgroup::"
+          bun run lint
+          bun run format:check
+      - name: Build frontend and application
+        run: |
+          sh pixshar-go/scripts/build-frontend.sh
+          go -C pixshar-go build -o /tmp/pixshar .
+          go -C pixshar-go vet ./...
+      - name: Start disposable services
+        run: |
+          echo '127.0.0.1 pixshar-ci.localhost' | sudo tee -a /etc/hosts >/dev/null
+          docker compose -p pixshar-ci -f tests/ci-compose.yml up -d --wait postgres s3
+          docker compose -p pixshar-ci -f tests/ci-compose.yml run --rm s3-init
+          docker compose -p pixshar-ci -f tests/ci-compose.yml exec -T postgres createdb -U pixshar pixshar_app_check
+      - name: Run Go race tests with the worker fixture
+        env:
+          PIXSHAR_WORKER_TEST: "1"
+          PIXSHAR_TEST_MULTIPART: "1"
+          S3_BUCKET: pixshar-go-worker-check
+          DATABASE_URL: postgresql://pixshar:pixshar-ci-password@pixshar-ci.localhost:35432/pixshar_worker_check
+        run: go -C pixshar-go test -race -count=1 ./...
+      - name: Build production image and test the worker memory budget
+        env:
+          PIXSHAR_WORKER_TEST: "1"
+          DATABASE_URL: postgresql://pixshar:pixshar-ci-password@pixshar-ci.localhost:35432/pixshar_worker_check
+        run: |
+          docker build -t pixshar-ci .
+          CGO_ENABLED=0 go -C pixshar-go test -c -o /tmp/pixshar-worker.test ./pixshar
+          docker run --rm --network host --add-host pixshar-ci.localhost:127.0.0.1 --memory=512m --cpus=1 \
+            -e PIXSHAR_WORKER_TEST -e PIXSHAR_TEST_MAGICK -e DATABASE_URL -e S3_ENDPOINT -e S3_ACCESS_KEY \
+            -e S3_SECRET_KEY -e S3_REGION -e S3_BUCKET -e S3_FORCE_PATH_STYLE -e BETTER_AUTH_SECRET \
+            -v /tmp/pixshar-worker.test:/test/worker.test:ro -v "$PWD/pixshar-go/pixshar/testdata:/test/testdata:ro" \
+            -w /test --entrypoint /test/worker.test pixshar-ci -test.v -test.run '^TestApprovedLargePhotosProduceDisplayAndThumbnail$'
+      - name: Run API and browser checks
+        run: |
+          set -eu
+          /tmp/pixshar pixshar:migrate
+          /tmp/pixshar pixshar:seed
+          /tmp/pixshar pixshar:work >/tmp/pixshar-worker.log 2>&1 & worker=$!
+          /tmp/pixshar serve >/tmp/pixshar-web.log 2>&1 & web=$!
+          trap 'kill "$web" "$worker" 2>/dev/null || true' EXIT
+          for ((i=0; i<30; i++)); do
+            if curl -fsS "$APP_URL/up" >/dev/null; then break; fi
+            kill -0 "$web"
+            sleep 1
+          done
+          curl -fsS "$APP_URL/up" >/dev/null
+          bun run test
+          kill "$web"
+          wait "$web" || true
+          /tmp/pixshar serve >/tmp/pixshar-web.log 2>&1 & web=$!
+          for ((i=0; i<30; i++)); do
+            if curl -fsS "$APP_URL/up" >/dev/null; then break; fi
+            kill -0 "$web"
+            sleep 1
+          done
+          curl -fsS "$APP_URL/up" >/dev/null
+          bun run test:e2e
+      - name: Lint and render Helm
+        run: |
+          secrets=(--set secrets.appKey=test --set secrets.betterAuthSecret=test --set secrets.adminPassword=test --set secrets.s3AccessKey=test --set secrets.s3SecretKey=test --set secrets.galleryEncryptionKey=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef)
+          helm lint helm/pixshar "${secrets[@]}"
+          helm template pixshar helm/pixshar "${secrets[@]}" --set postgres.enabled=true --set postgres.auth.password=test >/dev/null
+          helm template pixshar helm/pixshar "${secrets[@]}" --set externalDatabase.existingSecret=mydb-app >/dev/null
+          helm template pixshar helm/pixshar "${secrets[@]}" --set externalDatabase.existingSecret=mydb --set externalDatabase.existingSecretUrlKey= --set externalDatabase.host=db.example.com >/dev/null
+          helm template pixshar helm/pixshar "${secrets[@]}" --set api.highAvailability.enabled=true --set httpRoute.enabled=true >/dev/null
+      - name: Remove disposable services
+        if: always()
+        run: docker compose -p pixshar-ci -f tests/ci-compose.yml down -v --remove-orphans

@@ -27,13 +27,16 @@ async function request(path, { method = "GET", cookie, data } = {}) {
       ...(cookie && { Cookie: cookie }),
       ...(data && { "Content-Type": "application/json", Origin: origin }),
     },
-    body: data && JSON.stringify(data),
+    ...(data && { body: JSON.stringify(data) }),
   });
   const result = await response.text();
   assert(response.ok, `${method} ${path}: ${response.status} ${result}`);
   return {
     result: JSON.parse(result),
-    cookie: response.headers.getSetCookie().map((line) => line.split(";")[0]).join("; "),
+    cookie: response.headers
+      .getSetCookie()
+      .map((line) => line.split(";")[0])
+      .join("; "),
   };
 }
 
@@ -59,14 +62,24 @@ for (const [fileName, contentType, photographerName] of files) {
     cookie: admin,
     data: {
       photographerName,
-      files: [{ fileName, ext: fileName.split(".").at(-1), contentType, size: bytes.length, fileHash }],
+      files: [
+        { fileName, ext: fileName.split(".").at(-1), contentType, size: bytes.length, fileHash },
+      ],
     },
   });
   const [photo] = result.photos;
   if (photo.duplicate) continue;
-  const put = await fetch(photo.uploadUrl, { method: "PUT", headers: { "Content-Type": contentType }, body: bytes });
+  const put = await fetch(photo.uploadUrl, {
+    method: "PUT",
+    headers: { "Content-Type": contentType },
+    body: bytes,
+  });
   assert(put.ok, `S3 PUT ${fileName}: ${put.status} ${await put.text()}`);
-  await request(upload + "/complete", { method: "POST", cookie: admin, data: { photoIds: [photo.id] } });
+  await request(upload + "/complete", {
+    method: "POST",
+    cookie: admin,
+    data: { photoIds: [photo.id] },
+  });
 }
 for (let attempt = 0; attempt < 30; attempt++) {
   const { result } = await request(upload + "/status", { cookie: admin });
@@ -76,7 +89,10 @@ for (let attempt = 0; attempt < 30; attempt++) {
   await sleep(1000);
 }
 const gallery = `/api/gallery/${fixture.slug}`;
-const { cookie: guest } = await request(gallery + "/unlock", { method: "POST", data: { password: fixture.password } });
+const { cookie: guest } = await request(gallery + "/unlock", {
+  method: "POST",
+  data: { password: fixture.password },
+});
 const { result: view } = await request(gallery, { cookie: guest });
 assert.equal(view.photos.length, files.length);
 for (const photo of view.photos) {
@@ -84,7 +100,12 @@ for (const photo of view.photos) {
     const response = await fetch(url);
     assert(response.ok);
     const bytes = new Uint8Array(await response.arrayBuffer());
-    assert.deepEqual([...bytes.slice(0, 3)], [255, 216, 255]);
+    assert.deepEqual(Array.from(bytes.subarray(0, 3)), [255, 216, 255]);
   }
 }
-console.log(JSON.stringify({ admin: `${origin}/admin/events/${event.id}`, gallery: `${origin}/gallery/${fixture.slug}` }));
+console.log(
+  JSON.stringify({
+    admin: `${origin}/admin/events/${event.id}`,
+    gallery: `${origin}/gallery/${fixture.slug}`,
+  }),
+);

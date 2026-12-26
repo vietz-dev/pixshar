@@ -2,10 +2,9 @@ package pixshar
 
 import (
 	"context"
+	"embed"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -21,7 +20,10 @@ var baseline = []string{
 	"20260710000000_download_job_quality",
 }
 
-func (a *App) Migrate(ctx context.Context, dir string) error {
+//go:embed migrations/*/migration.sql
+var migrationFiles embed.FS
+
+func (a *App) Migrate(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(651839401)"); err != nil {
 			return err
@@ -32,7 +34,7 @@ func (a *App) Migrate(ctx context.Context, dir string) error {
 		}
 		if !exists {
 			for _, name := range baseline {
-				body, err := os.ReadFile(filepath.Join(dir, name, "migration.sql"))
+				body, err := migrationFiles.ReadFile("migrations/" + name + "/migration.sql")
 				if err != nil {
 					return err
 				}
@@ -52,6 +54,7 @@ func (a *App) Migrate(ctx context.Context, dir string) error {
             ALTER TABLE download_job ADD COLUMN IF NOT EXISTS native_claim text,
                 ADD COLUMN IF NOT EXISTS native_lease_until timestamp,
                 ADD COLUMN IF NOT EXISTS native_revision bigint NOT NULL DEFAULT 0,
+                ADD COLUMN IF NOT EXISTS native_dirty boolean NOT NULL DEFAULT false,
                 ADD COLUMN IF NOT EXISTS native_last_index integer NOT NULL DEFAULT 0;
             UPDATE download_job j SET native_last_index=greatest(j.native_last_index,
                 (SELECT max("partIndex") FROM download_archive_part WHERE "jobId"=j.id));

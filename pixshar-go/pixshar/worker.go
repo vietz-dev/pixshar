@@ -43,7 +43,13 @@ func (a *App) Work(ctx context.Context) error {
 	run := func(timeout time.Duration, operation func(context.Context) error) {
 		workers.Go(func() {
 			for ctx.Err() == nil {
-				jobCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+				var jobCtx context.Context
+				var cancel context.CancelFunc
+				if timeout > 0 {
+					jobCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), timeout)
+				} else {
+					jobCtx, cancel = context.WithCancel(context.WithoutCancel(ctx))
+				}
 				err := operation(jobCtx)
 				cancel()
 				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -62,28 +68,24 @@ func (a *App) Work(ctx context.Context) error {
 	run(100*time.Second, a.probeUploads)
 	run(100*time.Second, a.probeGuestUploads)
 	run(100*time.Second, a.cleanObjects)
-	run(10*time.Minute, a.workArchive)
+	run(0, a.workArchive)
 	workers.Wait()
 	return nil
 }
 
 func (a *App) claimPhoto(ctx context.Context) (photoClaim, error) {
 	claim := photoClaim{Token: ID()}
-	if _, err := a.DB.Exec(ctx, `UPDATE photo SET status='FAILED',"lastError"='Processing lease expired',native_claim=NULL
-        WHERE status='PROCESSING' AND native_lease_until<=now() AND attempts>=$1`, a.ProcessAttempts); err != nil {
-		return claim, err
-	}
 	err := a.DB.QueryRow(ctx, `WITH next AS (
         SELECT id FROM photo
-        WHERE attempts<$2 AND native_ready_at<=now() AND (
+        WHERE native_ready_at<=now() AND (
             status='PENDING' OR (status='PROCESSING' AND native_lease_until<=now()))
         ORDER BY native_ready_at,id FOR UPDATE SKIP LOCKED LIMIT 1
         )
         UPDATE photo p SET status='PROCESSING',native_claim=$1,native_lease_until=now()+interval '2 minutes',
-            attempts=p.attempts+1,"updatedAt"=now()
+            attempts=least(p.attempts+1,1000000),"updatedAt"=now()
         FROM next WHERE p.id=next.id
         RETURNING p.id,p."eventId",COALESCE(p.native_upload_key,p."originalKey"),p."originalKey",
-            COALESCE(p."fileHash",''),p.native_upload_key IS NOT NULL,COALESCE(p.native_expected_size,0)`, claim.Token, a.ProcessAttempts).
+            COALESCE(p."fileHash",''),p.native_upload_key IS NOT NULL,COALESCE(p.native_expected_size,0)`, claim.Token).
 		Scan(&claim.ID, &claim.Event, &claim.Source, &claim.Original, &claim.Hash, &claim.Staged, &claim.Expected)
 	return claim, err
 }
@@ -97,9 +99,11 @@ func (a *App) workPhoto(ctx context.Context) error {
 		failCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		a.count(`pixshar_worker_jobs_total{job="photo",result="failure"}`)
-		_, updateErr := a.DB.Exec(failCtx, `UPDATE photo SET status=CASE WHEN $4 OR attempts >= $5 THEN 'FAILED' ELSE 'PENDING' END,
-            native_claim=NULL,native_lease_until=NULL,native_ready_at=now()+attempts*interval '2 seconds',"lastError"=$3,"updatedAt"=now()
-            WHERE id=$1 AND native_claim=$2 AND native_lease_until>now()`, claim.ID, claim.Token, err.Error(), errors.Is(err, invalidImage), a.ProcessAttempts)
+		_, updateErr := a.DB.Exec(failCtx, `UPDATE photo SET status=CASE WHEN $4 THEN 'FAILED' ELSE 'PENDING' END,
+            native_claim=NULL,native_lease_until=NULL,
+            native_ready_at=CASE WHEN $4 THEN NULL ELSE now()+least(attempts,150)*interval '2 seconds' END,
+            "lastError"=$3,"updatedAt"=now()
+            WHERE id=$1 AND native_claim=$2 AND native_lease_until>now()`, claim.ID, claim.Token, err.Error(), errors.Is(err, invalidImage))
 		return errors.Join(err, updateErr)
 	}
 	a.count(`pixshar_worker_jobs_total{job="photo",result="success"}`)
@@ -108,12 +112,12 @@ func (a *App) workPhoto(ctx context.Context) error {
 
 func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
 	if !validPhotoObjectKey(claim.Event, claim.ID, claim.Source) || !validPhotoObjectKey(claim.Event, claim.ID, claim.Original) {
-		return fmt.Errorf("%w: invalid object scope", invalidImage)
+		return errors.New("invalid object scope")
 	}
 	extension := strings.TrimPrefix(filepath.Ext(claim.Original), ".")
 	if claim.Staged && (claim.Original != originalKey(claim.Event, claim.ID, extension) ||
 		!validStagingKey(claim.Event, claim.ID, extension, claim.Source) || claim.Expected <= 0) {
-		return fmt.Errorf("%w: invalid staging metadata", invalidImage)
+		return errors.New("invalid staging metadata")
 	}
 	dir, err := os.MkdirTemp("", "pixshar-photo-")
 	if err != nil {
@@ -124,6 +128,10 @@ func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
 	original, err := a.S3.GetObject(ctx, &s3.GetObjectInput{Bucket: &a.Bucket, Key: &claim.Source})
 	if err != nil {
 		return err
+	}
+	if claim.Staged && imageTypes[aws.ToString(original.ContentType)] != extension {
+		original.Body.Close()
+		return errors.New("original MIME type does not match")
 	}
 	file, err := os.Create(input)
 	if err != nil {
@@ -136,24 +144,33 @@ func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
 	if err != nil {
 		return err
 	}
-	if size <= 0 || size > maxPhotoBytes || (claim.Expected != 0 && size != claim.Expected) {
+	if original.ContentLength != nil && *original.ContentLength >= 0 && size != *original.ContentLength {
+		return errors.New("storage returned an incomplete original")
+	}
+	if claim.Expected != 0 && size != claim.Expected {
+		return errors.New("original size does not match")
+	}
+	if size <= 0 {
 		return invalidImage
 	}
+	if size > maxPhotoBytes {
+		return errors.New("original exceeds upload size limit")
+	}
 	if claim.Staged && hex.EncodeToString(digest.Sum(nil)) != claim.Hash {
-		return fmt.Errorf("%w: SHA-256 does not match", invalidImage)
+		return errors.New("original SHA-256 does not match")
 	}
 	kind, err := a.inspectPhoto(ctx, input)
 	if err != nil {
-		return fmt.Errorf("%w: %w", invalidImage, err)
+		return err
 	}
 	if claim.Staged {
 		if kind != extension && !((extension == "heic" || extension == "heif") && kind == "heic") {
-			return fmt.Errorf("%w: MIME type does not match", invalidImage)
+			return errors.New("original image type does not match")
 		}
 	}
 	output, err := a.renderVariants(ctx, kind+":"+input, dir)
 	if err != nil {
-		return fmt.Errorf("%w: %w", invalidImage, err)
+		return err
 	}
 	prefix := claim.Event + "/" + claim.ID + "/go-" + claim.Token
 	originalKey := claim.Original
@@ -227,16 +244,32 @@ func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
 				}
 			}
 		}
-		return a.scheduleArchives(ctx, tx, event)
+		return a.scheduleArchives(ctx, tx, event, false)
 	})
 }
 
 type photoVariants struct{ Display, Thumb, Placeholder string }
 
+type imageDiagnostic struct{ data []byte }
+
+func (d *imageDiagnostic) Write(data []byte) (int, error) {
+	remaining := max(0, 16384-len(d.data))
+	d.data = append(d.data, data[:min(remaining, len(data))]...)
+	return len(data), nil
+}
+
 func (a *App) imageCommand(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, a.Tool, append([]string{"-limit", "memory", "384MiB", "-limit", "map", "384MiB", "-limit", "disk", "1GiB", "-limit", "thread", "2"}, args...)...)
+	cmd := exec.CommandContext(ctx, a.Tool, append([]string{"-limit", "memory", "96MiB", "-limit", "map", "96MiB", "-limit", "disk", "1GiB", "-limit", "thread", "1"}, args...)...)
 	cmd.Env = append(os.Environ(), "MAGICK_TEMPORARY_PATH="+os.TempDir())
+	var diagnostic imageDiagnostic
+	cmd.Stderr = &diagnostic
 	output, err := cmd.Output()
+	var exit *exec.ExitError
+	completed := err == nil || (errors.As(err, &exit) && exit.ExitCode() >= 0)
+	if ctx.Err() == nil && completed && (bytes.Contains(diagnostic.data, []byte("Premature end of JPEG file")) ||
+		bytes.Contains(diagnostic.data, []byte("Corrupt JPEG data: premature end of data segment"))) {
+		return nil, fmt.Errorf("%w: corrupt JPEG data", invalidImage)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("image conversion failed: %w", err)
 	}
@@ -252,8 +285,13 @@ func (a *App) inspectPhoto(ctx context.Context, input string) (string, error) {
 	var head [32]byte
 	n, err := io.ReadFull(f, head[:])
 	f.Close()
-	if err != nil && n < 16 {
-		return "", errors.New("image header is truncated")
+	if err != nil {
+		if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+			return "", err
+		}
+		if n < 16 {
+			return "", fmt.Errorf("%w: image header is truncated", invalidImage)
+		}
 	}
 	kind := ""
 	switch {
@@ -266,7 +304,7 @@ func (a *App) inspectPhoto(ctx context.Context, input string) (string, error) {
 	case string(head[4:8]) == "ftyp" && strings.Contains("heic heix hevc hevx heim heis mif1 msf1", string(head[8:12])):
 		kind = "heic"
 	default:
-		return "", errors.New("unsupported image format")
+		return "", fmt.Errorf("%w: unsupported image format", invalidImage)
 	}
 	dimensions, err := a.imageCommand(ctx, "-ping", kind+":"+input+"[0]", "-format", "%w %h", "info:")
 	if err != nil {
@@ -276,10 +314,13 @@ func (a *App) inspectPhoto(ctx context.Context, input string) (string, error) {
 	if len(fields) != 2 {
 		return "", errors.New("invalid image dimensions")
 	}
-	width, _ := strconv.ParseInt(fields[0], 10, 64)
-	height, _ := strconv.ParseInt(fields[1], 10, 64)
-	if width <= 0 || height <= 0 || width > 16000 || height > 16000 || width*height > 45000000 {
-		return "", errors.New("image exceeds dimensions limit")
+	width, widthErr := strconv.ParseInt(fields[0], 10, 64)
+	height, heightErr := strconv.ParseInt(fields[1], 10, 64)
+	if widthErr != nil || heightErr != nil {
+		return "", errors.New("unreadable image dimensions")
+	}
+	if width <= 0 || height <= 0 {
+		return "", fmt.Errorf("%w: invalid image dimensions", invalidImage)
 	}
 	return kind, nil
 }

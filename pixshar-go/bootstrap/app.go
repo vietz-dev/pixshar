@@ -1,6 +1,9 @@
 package bootstrap
 
 import (
+	"context"
+	"html/template"
+
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/db"
@@ -22,6 +25,12 @@ func Options(env *config.Env, app *pixshar.App) laravel.Options {
 		Routes:   laravel.Routes{Web: routes.Web, API: routes.API, Bare: routes.Bare, Health: "/up"},
 		Drivers:  []db.Driver{postgres.Driver},
 		Views:    resources.Views,
+		ViewFuncs: func(context.Context) template.FuncMap {
+			return template.FuncMap{
+				"vite":             resources.ViteTags,
+				"viteReactRefresh": func() template.HTML { return "" },
+			}
+		},
 		Services: func(env *config.Env, _ *laravel.App) any {
 			return app
 		},
@@ -50,6 +59,7 @@ func Options(env *config.Env, app *pixshar.App) laravel.Options {
 			}))
 			m.Web.Append(inertia.Middleware{
 				ErrorPage: "Error",
+				Version:   resources.ViteVersion,
 				Share: func(r *web.Request) (inertia.Props, error) {
 					primary := strings.FieldsFunc(r.Header.Get("Accept-Language"), func(c rune) bool { return c == ',' || c == ';' || c == '-' })
 					locale := "en"

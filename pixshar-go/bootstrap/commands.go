@@ -52,7 +52,7 @@ func (c *adoptLegacy) Run(ctx context.Context, out *console.Console) error {
 func commands() []laravel.Command {
 	return []laravel.Command{
 		domainCommand{"pixshar:migrate", "Apply Pixshar's PostgreSQL schema", func(ctx context.Context, app *pixshar.App, _ *console.Console) error {
-			return app.Migrate(ctx, "../apps/api/prisma/migrations")
+			return app.Migrate(ctx)
 		}},
 		domainCommand{"pixshar:seed", "Create the initial credential account", func(ctx context.Context, app *pixshar.App, _ *console.Console) error {
 			return app.Seed(ctx)

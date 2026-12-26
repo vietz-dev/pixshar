@@ -1,104 +1,50 @@
 # Pixshar
 
-The [Laravel Rust transition](pixshar-rust/README.md) runs alongside the original app. Its [parity catalog](docs/laravel-rust-parity.md) records the verified routes, compatibility checks and remaining migration work.
+Pixshar is a self-hostable, private event photo-sharing application. An administrator creates password-protected galleries; guests can browse and upload photos without creating accounts.
 
-A self-hostable, private event photo sharing app.
-
-## Quick Start
-
-```bash
-# 1. Copy env template
-cp .env.example .env
-# Edit .env and set BETTER_AUTH_SECRET, ADMIN_EMAIL, ADMIN_PASSWORD
-
-# 2. Install dependencies
-bun install
-
-# 3. Start the dev stack
-bun run dev
-```
+The application is a standalone Laravel Go binary. Its React frontend and PostgreSQL migrations are embedded at build time. Browsers upload and download photos directly from an S3-compatible bucket using short-lived signed URLs.
 
 ## Docker Compose
 
-```bash
-# Start everything (Garage S3, API, Web, Garage UI)
-docker compose up --build
+1. Copy `.env.example` to `.env`. Set a unique `APP_KEY`, `BETTER_AUTH_SECRET`, `GALLERY_ENCRYPTION_KEY`, and administrator credentials. The example database and S3 passwords are for local use only.
+2. Start the stack with `docker compose up --build`.
+3. Open `http://pixshar.localhost:8080` and sign in. The Compose stack initializes PostgreSQL, the S3 bucket and the administrator account before starting the application and worker.
+
+For `APP_KEY`, prefix a randomly generated 32-byte base64 value with `base64:`. Keep it stable across restarts and replicas. Set `APP_URL` to the exact public application origin. Use HTTPS and set `PIXSHAR_SECURE_COOKIES=true` outside local development.
+
+Compose uses PostgreSQL and Silo, a MinIO-compatible S3 server, with persistent volumes. Back up an existing MinIO volume before upgrading. The browser must be able to reach `S3_PUBLIC_ENDPOINT`; it may differ from the internal `S3_ENDPOINT`. Configure the bucket's CORS policy to allow the application origin to use GET, HEAD and PUT. Do not make the bucket public: signed URLs provide access. Older Compose versions enabled anonymous bucket reads; this upgrade does not remove an existing bucket policy, so review it before relying on gallery privacy.
+
+## Build and run the binary
+
+Use Go 1.27.4, Node 26.8.1 and ImageMagick with JPEG, PNG, WebP and HEIF support. Set the environment values in `.env.example`, including `DATABASE_URL`, `S3_ENDPOINT`, and `PIXSHAR_MAGICK` when the executable is named `convert` rather than `magick`.
+
+```sh
+npm ci --prefix pixshar-go/frontend
+sh pixshar-go/scripts/build-frontend.sh
+go -C pixshar-go build -o ../pixshar ./
+./pixshar pixshar:migrate
+./pixshar pixshar:seed
+./pixshar serve
+# In a separate process, using the same environment:
+./pixshar pixshar:work
 ```
 
-### Services
+The build script generates `pixshar-go/resources/public/build` before Go compiles the embedded assets. The binary can then run without the frontend source or migration files. The worker needs writable temporary disk for image and archive processing.
 
-| Service | Port | Description |
-|---------|------|-------------|
-| Web | [http://localhost:3000](http://localhost:3000) | Next.js frontend |
-| API | [http://localhost:3001](http://localhost:3001) | Hono API + BetterAuth |
-| Garage S3 | [http://localhost:3900](http://localhost:3900) | S3-compatible object storage |
-| **Garage UI** | [http://localhost:8080](http://localhost:8080) | Web dashboard for managing Garage buckets |
+## Existing installations
 
-### Garage UI
+Before switching runtimes, back up PostgreSQL and the bucket and verify the backups. Stop all old writers. Keep the existing database, bucket, object keys, public domain, `BETTER_AUTH_SECRET`, `GALLERY_ENCRYPTION_KEY`, and cookie configuration. Supply a stable `APP_KEY` for the Go application. Run `pixshar:migrate`, then `pixshar:adopt-legacy-jobs --legacy-drained`, before starting Go web and worker processes against the same data. The adoption command requires the old writers to be drained; it is not a deployment command.
 
-[Garage UI](https://github.com/Noooste/garage-ui) is included for easy local development. It lets you browse buckets, manage access keys, and monitor your Garage cluster from the browser.
+An existing database must already have all eight legacy migrations. The Go migration initializes an empty database and adds native worker columns, but does not apply missing historical migrations to a partial legacy schema. It accepts the existing Prisma-style `?schema=public` database URL; other schema names are not supported. Review the [Helm chart](helm/pixshar/README.md) before upgrading: the application now uses one image and one web service, while the worker runs the same image with a different command.
 
-- **URL:** http://localhost:8080
-- **Login:** Use the Garage admin token from your `.env` file (default: `dev-admin-token-do-not-use-in-production`)
+## Checks
 
-### Dev Commands
+The CI workflow checks lint and formatting, builds the frontend and Go binary, runs Go vet and race tests, exercises the API and browser suites against disposable PostgreSQL and S3-compatible services, builds the image, and renders the Helm chart. The original 79 checks now comprise 73 API cases and six Go archive-planner checks, including the 2 GiB boundary with 2,000 real-photo objects. It also checks large-photo processing with a 512 MiB worker limit. See [the workflow](.github/workflows/ci.yml) and [fixture Compose file](tests/ci-compose.yml) for the complete commands and isolated test configuration.
 
-```bash
-cd apps/api && bunx prisma migrate dev --name init
-bun run dev          # API + Web
-```
+The Go metrics listener binds to loopback. The previous Compose Prometheus/Grafana services and Helm ServiceMonitor are not included in this version.
 
-## Kubernetes Deployment
+## Releases and Kubernetes
 
-### GitHub Actions Release
+Conventional commit subjects drive release-please: `fix:` produces a patch release, `feat:` a minor release, and `chore:`, `docs:` and `test:` do not trigger a release. When a release PR is merged, the release workflow builds `ghcr.io/<owner>/pixshar` and packages the Helm chart. It does not deploy the application.
 
-Merge a [Conventional Commit](https://www.conventionalcommits.org/) to `main` — that is
-the whole ritual. [release-please](https://github.com/googleapis/release-please) opens a
-`chore: release <version>` PR carrying the version bumps and the changelog; merging that PR
-cuts the release.
-
-```text
-fix:   → patch        feat:  → minor        chore:/docs: → no release
-feat!: → minor while below 1.0.0            Release-As: 1.0.0 footer → forces 1.0.0
-```
-
-Merging the release PR triggers the release workflow that:
-1. Tags `v<version>` and creates the GitHub Release with the changelog
-2. Builds and pushes Docker images to `ghcr.io/<owner>/pixshar-api` and `ghcr.io/<owner>/pixshar-web`
-3. Packages and pushes the Helm chart to `ghcr.io/<owner>/pixshar`
-
-### Install from ghcr.io
-
-```bash
-# Create your secret
-kubectl create secret generic pixshar-secrets \
-  --namespace pixshar \
-  --from-literal=BETTER_AUTH_SECRET="$(openssl rand -hex 32)" \
-  --from-literal=ADMIN_EMAIL="admin@example.com" \
-  --from-literal=ADMIN_PASSWORD="$(openssl rand -base64 24)" \
-  --from-literal=S3_ACCESS_KEY="..." \
-  --from-literal=S3_SECRET_KEY="..."
-
-# Install the chart
-helm install pixshar oci://ghcr.io/$(OWNER)/pixshar --version v1.0.0 \
-  --namespace pixshar \
-  --set secrets.existingSecret=pixshar-secrets \
-  --set config.webUrl="https://photos.example.com" \
-  --set config.apiUrl="https://photos.example.com/api" \
-  --set config.s3Endpoint="https://s3.wasabisys.com" \
-  --set config.s3Bucket="my-pixshar" \
-  --set config.s3Region="eu-central-1" \
-  --set ingress.enabled=true \
-  --set ingress.hosts[0].host=photos.example.com
-```
-
-See [helm/pixshar/README.md](helm/pixshar/README.md) for full configuration.
-
-## Stack
-
-- **Frontend:** Next.js 15 (App Router)
-- **Backend:** Hono + Bun + Effect
-- **Auth:** BetterAuth (single admin)
-- **ORM:** Prisma + SQLite
-- **Storage:** Garage S3-compatible
-- **Infra:** Docker Compose + Helm Chart (Kubernetes)
+See [helm/pixshar/README.md](helm/pixshar/README.md) for database, storage, ingress and secret configuration. Fly.io deployment preparation is separate from this distribution.

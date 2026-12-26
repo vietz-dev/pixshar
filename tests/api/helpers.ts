@@ -1,7 +1,3 @@
-/**
- * Shared helpers for API integration tests.
- * Tests run against the Docker Compose stack (localhost:3001).
- */
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { S3Client } from "@aws-sdk/client-s3";
@@ -10,7 +6,6 @@ export const API = process.env.PIXSHAR_TEST_API ?? "http://localhost:3001";
 export const ADMIN_EMAIL = process.env.PIXSHAR_TEST_ADMIN_EMAIL ?? "admin@example.com";
 export const ADMIN_PASSWORD = process.env.PIXSHAR_TEST_ADMIN_PASSWORD ?? "changeme";
 
-// BetterAuth validates Origin against trustedOrigins — include it in every auth request.
 export const ORIGIN_HEADERS = {
   "Content-Type": "application/json",
   Origin: process.env.PIXSHAR_TEST_WEB ?? "http://localhost:3000",

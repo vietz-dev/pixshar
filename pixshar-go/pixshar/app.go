@@ -24,7 +24,6 @@ import (
 type Object = map[string]any
 
 type App struct {
-	ProcessAttempts                                     int
 	ops                                                 metrics
 	MetricsPort                                         int
 	DB                                                  *pgxpool.Pool
@@ -58,9 +57,8 @@ func New(env *config.Env) *App {
 		})
 	}
 	app := &App{
-		ProcessAttempts: max(1, min(20, env.Int("PROCESS_MAX_ATTEMPTS", 4))),
-		MetricsPort:     env.Int("PIXSHAR_METRICS_PORT", 0),
-		ops:             metrics{counts: map[string]uint64{}, seconds: map[string]float64{}},
+		MetricsPort: env.Int("PIXSHAR_METRICS_PORT", 0),
+		ops:         metrics{counts: map[string]uint64{}, seconds: map[string]float64{}},
 
 		S3: client(endpoint), Browser: s3.NewPresignClient(client(public)), Bucket: env.String("S3_BUCKET", ""),
 		Secret: env.String("BETTER_AUTH_SECRET", ""), EncryptionKey: env.String("GALLERY_ENCRYPTION_KEY", ""),
@@ -80,6 +78,13 @@ func New(env *config.Env) *App {
 	if err != nil {
 		app.initErr = errors.New("invalid DATABASE_URL")
 		return app
+	}
+	if schema, present := pool.ConnConfig.RuntimeParams["schema"]; present {
+		if schema != "public" {
+			app.initErr = errors.New("DATABASE_URL schema must be public")
+			return app
+		}
+		delete(pool.ConnConfig.RuntimeParams, "schema")
 	}
 	pool.MaxConns = 16
 	pool.ConnConfig.RuntimeParams["timezone"] = "UTC"

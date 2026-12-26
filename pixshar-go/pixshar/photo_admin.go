@@ -78,7 +78,7 @@ func DeletePhotos(r *web.Request, id string) *web.Response {
 		if _, err := tx.Exec(r, `UPDATE event SET "processedPhotoCount"=(SELECT count(*) FROM photo WHERE "eventId"=$1 AND status='PROCESSED') WHERE id=$1`, id); err != nil {
 			return err
 		}
-		if err := a.scheduleArchives(r, tx, id); err != nil {
+		if err := a.scheduleArchives(r, tx, id, true); err != nil {
 			return err
 		}
 		_, err = tx.Exec(r, `UPDATE download_archive_part p SET status='STALE' FROM download_job j

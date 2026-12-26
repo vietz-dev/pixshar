@@ -14,7 +14,7 @@ export default defineConfig({
   outputDir: join(run, "results"),
   testDir: "./tests/e2e",
   timeout: 30_000,
-  retries: process.env.CI ? 2 : 0,
+  retries: 0,
   workers: 1, // serial — tests share a live DB and auth state
   reporter: [["list"], ["html", { open: "never", outputFolder: join(run, "report") }]],
   globalSetup: "./tests/e2e/global-setup.ts",

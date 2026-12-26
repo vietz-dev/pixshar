@@ -6,8 +6,8 @@ name: Release
 # Flow:
 #   dev:      merge a Conventional Commit to main (fix: → patch, feat: → minor)
 #   release:  release-please opens a "chore: release <version>" PR that bumps
-#             the root + three workspace package.json files, the Helm chart's
-#             version + appVersion, and writes CHANGELOG.md
+#             the root package version and Helm chart version + appVersion,
+#             and writes CHANGELOG.md
 #   merge:    merging that PR tags v<version> and creates the GitHub Release.
 #             release_created=true fans out to build images + package Helm.
 #
@@ -46,17 +46,10 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
   images:
-    name: Build & Push ${{ matrix.name }} image
+    name: Build and push the Go image
     needs: release
     if: needs.release.outputs.release_created == 'true'
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          - name: api
-            dockerfile: apps/api/Dockerfile
-          - name: web
-            dockerfile: apps/web/Dockerfile
     steps:
       - uses: actions/checkout@v4
 
@@ -72,7 +65,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/pixshar-${{ matrix.name }}
+          images: ghcr.io/${{ github.repository_owner }}/pixshar
           tags: |
             type=raw,value=${{ needs.release.outputs.version }}
             type=raw,value=latest
@@ -83,7 +76,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: ${{ matrix.dockerfile }}
+          file: Dockerfile
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

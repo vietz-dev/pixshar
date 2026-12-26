@@ -272,10 +272,6 @@ describe("Gallery archive download", () => {
     }
   });
 
-  // ── Multi-part boundary: planArchiveParts enforces limit ──────────────────
-  // (The pure unit tests in archivePlanner.test.ts cover this in detail;
-  //  this integration test is a smoke-check that the env var is wired in.)
-
   describe("DOWNLOAD_MAX_PART_BYTES env var", () => {
     it("Then GET /api/events/:id/download/status exposes partCount field", async () => {
       const res = await authedFetch(`/api/events/${event.id}/download/status`, adminCookie);

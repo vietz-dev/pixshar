@@ -321,8 +321,15 @@ func CompleteUpload(actor string) func(*web.Request, string) *web.Response {
 		}
 		a := From(r)
 		slices.Sort(selection.IDs)
-		items := make([]uploadCompletion, 0, len(selection.IDs))
-		for _, id := range slices.Compact(selection.IDs) {
+		ids := slices.Compact(selection.IDs)
+		if len(ids) > 1 {
+			if err := a.completeBatch(r, event, ids, guest); err != nil {
+				return uploadFailure(err)
+			}
+			return jsonResponse(Object{"ok": true}).WithStatus(202)
+		}
+		items := make([]uploadCompletion, 0, len(ids))
+		for _, id := range ids {
 			p, err := a.completion(r, a.DB, event, id, guest, false)
 			if err != nil {
 				return uploadFailure(err)
@@ -371,6 +378,75 @@ func CompleteUpload(actor string) func(*web.Request, string) *web.Response {
 		}
 		return jsonResponse(Object{"ok": true}).WithStatus(202)
 	}
+}
+
+func (a *App) completeBatch(ctx context.Context, event string, ids []string, guest string) error {
+	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT p.id,p."originalKey",p.status,p.native_upload_key,
+            COALESCE(p."fileHash",''),p.native_expected_size,p.native_ready_at IS NOT NULL,
+            CASE WHEN $3::text='' THEN COALESCE(p.native_upload_key,p."originalKey") ELSE
+                (SELECT g.object_key FROM pixshar_guest_upload g WHERE g.photo_id=p.id AND g.guest=$3
+                    AND g.expires_at>clock_timestamp()) END
+            FROM photo p WHERE p."eventId"=$1 AND p.id=ANY($2)
+            ORDER BY COALESCE(p."fileHash",''),p.id FOR UPDATE OF p`, event, ids, guest)
+		if err != nil {
+			return err
+		}
+		var items []uploadCompletion
+		for rows.Next() {
+			var photo uploadPhoto
+			var key *string
+			if err := rows.Scan(&photo.ID, &photo.Original, &photo.Status, &photo.Staging, &photo.Hash, &photo.Expected, &photo.Ready, &key); err != nil {
+				rows.Close()
+				return err
+			}
+			if key == nil {
+				rows.Close()
+				return uploadMissing
+			}
+			item, err := completionForKey(event, guest, photo, *key)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			items = append(items, item)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		if len(items) != len(ids) {
+			return uploadMissing
+		}
+		var readyIDs, keys []string
+		for _, item := range items {
+			if guest != "" && item.Status == "FAILED" {
+				return uploadMetadata
+			}
+			if item.Status != "PENDING" || item.Ready {
+				continue
+			}
+			if item.Staging != nil && (item.Hash == "" || item.Expected == nil || *item.Expected <= 0) {
+				return uploadMetadata
+			}
+			readyIDs = append(readyIDs, item.ID)
+			keys = append(keys, item.Key)
+		}
+		if len(readyIDs) == 0 {
+			return nil
+		}
+		if guest == "" {
+			_, err := tx.Exec(ctx, `UPDATE photo SET native_ready_at=now() WHERE id=ANY($1)`, readyIDs)
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE photo p SET native_upload_key=v.key,native_ready_at=now()
+            FROM unnest($1::text[],$2::text[]) AS v(id,key) WHERE p.id=v.id`, readyIDs, keys); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM pixshar_object_cleanup WHERE NOT prefix AND key=ANY($1)`, keys)
+		return err
+	})
 }
 
 type rowQueryer interface {

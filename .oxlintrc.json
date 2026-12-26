@@ -37,7 +37,7 @@
     "react/set-state-in-effect": "warn",
     "unicorn/no-new-array": "warn"
   },
-  "ignorePatterns": ["**/dist/**", "**/.next/**", "apps/api/prisma/migrations/**"],
+  "ignorePatterns": ["**/dist/**", "**/.next/**"],
   "overrides": [
     {
       "files": ["tests/**", "**/*.test.ts", "**/*.test.tsx"],

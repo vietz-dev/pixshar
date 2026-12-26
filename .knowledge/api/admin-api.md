@@ -31,7 +31,7 @@ Deletes the event, all its photos, all S3 objects under `{eventId}/`, and all as
 Returns current counts: `{ total, pending, processing, processed, failed }`. Used for the admin progress bar.
 
 ## GET /api/events/:id/status/stream
-SSE stream that pushes photo processing progress and archive build status updates as they occur. Powered by the `pg_notify` bridge — the image-processor sends notifications; the API relays them over SSE.
+SSE streams report photo processing and archive build status. The Go application currently polls PostgreSQL for changes per viewer.
 
 # Archive Control
 
@@ -54,7 +54,7 @@ SSE stream for real-time build progress of the selected variant (server-filtered
 
 # Auth Routes
 
-`POST /api/auth/*` — BetterAuth's standard endpoint family: `sign-in/email`, `sign-out`, `get-session`. These are handled by BetterAuth's Hono integration and are not custom routes.
+The Go application exposes BetterAuth-compatible authentication endpoints, including `sign-in/email`, `sign-out` and `get-session`, while retaining the existing credential and session formats.
 
 # Citations
 

@@ -18,7 +18,7 @@ An **Event** is the central entity in Pixshar. It represents one occasion (a wed
 | `slug` | String (unique) | URL-safe identifier used in all public URLs (`/gallery/{slug}`) |
 | `name` | String | Human-readable display name shown to guests |
 | `description` | String? | Optional note displayed on the gallery cover page |
-| `passwordHash` | String | bcrypt hash of the gallery password |
+| `passwordHash` | String | scrypt hash of the gallery password |
 | `status` | Enum | `PROCESSING` or `READY` — reflects whether all uploaded photos have been processed |
 | `createdById` | String | FK to the admin User who created the event |
 | `createdAt` | DateTime | Creation timestamp |

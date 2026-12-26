@@ -6,6 +6,7 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 	"pixshar-go/pixshar"
+	"pixshar-go/resources"
 )
 
 func Web(r *routing.Router, _ *config.Config) {
@@ -29,4 +30,8 @@ func page(name, param string) web.Handler {
 	}
 }
 
-func Bare(r *routing.Router, _ *config.Config) { r.Get("/health", pixshar.Health) }
+func Bare(r *routing.Router, _ *config.Config) {
+	r.Get("/health", pixshar.Health)
+	r.Get("/build/{path...}", resources.Asset)
+	r.Get("/favicon.ico", resources.Favicon)
+}

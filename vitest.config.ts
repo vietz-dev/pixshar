@@ -21,10 +21,5 @@ export default defineConfig({
     hookTimeout: 120_000,
     // Pretty reporter with verbose output for GWT readability.
     reporters: ["verbose"],
-    coverage: {
-      provider: "v8",
-      reporter: ["text", "lcov"],
-      include: ["apps/api/src/**/*.ts"],
-    },
   },
 });

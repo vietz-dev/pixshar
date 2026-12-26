@@ -1,9 +1,6 @@
 {{- if .Values.httpRoute.enabled -}}
-{{- $webSvcName := include "pixshar.web.fullname" . }}
-{{- $webSvcPort := .Values.web.port }}
 {{- $apiSvcName := include "pixshar.api.fullname" . }}
 {{- $apiSvcPort := .Values.api.port }}
-{{- $apiDirect := .Values.ingress.apiDirectRouting }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -24,16 +21,6 @@ spec:
     {{- toYaml . | nindent 4 }}
   {{- end }}
   rules:
-    {{- if $apiDirect }}
-    - matches:
-        - path:
-            type: PathPrefix
-            value: /api
-      backendRefs:
-        - name: {{ $apiSvcName }}
-          port: {{ $apiSvcPort }}
-          weight: 1
-    {{- end }}
     {{- range .Values.httpRoute.rules }}
     {{- with .matches }}
     - matches:
@@ -44,8 +31,8 @@ spec:
       {{- toYaml . | nindent 8 }}
     {{- end }}
       backendRefs:
-        - name: {{ $webSvcName }}
-          port: {{ $webSvcPort }}
+        - name: {{ $apiSvcName }}
+          port: {{ $apiSvcPort }}
           weight: 1
     {{- end }}
 {{- end }}

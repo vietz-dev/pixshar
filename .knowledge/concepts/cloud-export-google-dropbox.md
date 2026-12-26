@@ -134,7 +134,7 @@ Fehlen diese, wird die jeweilige Export-Option in der UI nicht angezeigt.
 - [KEDA Worker Scaling](/concepts/keda-worker-scaling.md) — Export-Jobs könnten denselben
   KEDA-skalierten Worker-Pool nutzen wie ZIP-Builds.
 - [Durable Queue](/decisions/durable-queue.md) — Export-Jobs sollten als eigener Job-Typ
-  in dieselbe pg-boss-Queue eingereiht werden (lange Laufzeit, Retry bei Netzwerkfehlern).
+  in eine dauerhafte Worker-Queue eingereiht werden (lange Laufzeit, Retry bei Netzwerkfehlern).
 
 # Quellen und Referenzen
 

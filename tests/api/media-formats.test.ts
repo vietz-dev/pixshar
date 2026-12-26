@@ -55,7 +55,7 @@ it("retains JPEG, PNG, WebP and HEIF original bytes and legacy .jpg attachment n
   const init = await authedFetch(`${prefix}/init`, cookie, {
     method: "POST",
     body: JSON.stringify({
-      files: sources.map(({ content, ...meta }) => meta),
+      files: sources.map(({ content: _content, ...meta }) => meta),
       photographerName: "Color sample",
     }),
   });

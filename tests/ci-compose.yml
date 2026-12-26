@@ -1,0 +1,41 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: pixshar
+      POSTGRES_PASSWORD: pixshar-ci-password
+      POSTGRES_DB: pixshar_worker_check
+    ports:
+      - "127.0.0.1:35432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pixshar -d pixshar_worker_check"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  s3:
+    image: pgsty/silo@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: pixshar-ci-access
+      MINIO_ROOT_PASSWORD: pixshar-ci-secret
+    ports:
+      - "127.0.0.1:39000:9000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  s3-init:
+    image: pgsty/silo@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
+    depends_on:
+      s3:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mcli alias set fixture http://s3:9000 pixshar-ci-access pixshar-ci-secret
+        mcli mb --ignore-existing fixture/pixshar-ci
+        mcli mb --ignore-existing fixture/pixshar-go-worker-check
+        printf '%s' '<CORSConfiguration><CORSRule><AllowedOrigin>http://pixshar-ci.localhost:38100</AllowedOrigin><AllowedMethod>GET</AllowedMethod><AllowedMethod>PUT</AllowedMethod><AllowedMethod>HEAD</AllowedMethod><AllowedHeader>*</AllowedHeader><ExposeHeader>ETag</ExposeHeader></CORSRule></CORSConfiguration>' | mcli cors set fixture/pixshar-ci -

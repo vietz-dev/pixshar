@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -21,18 +22,19 @@ import (
 
 const maxArchiveBytes int64 = 4 << 30
 
-func (a *App) scheduleArchives(ctx context.Context, tx pgx.Tx, event string) error {
+func (a *App) scheduleArchives(ctx context.Context, tx pgx.Tx, event string, invalidate bool) error {
 	for _, quality := range []string{"DISPLAY", "ORIGINAL"} {
 		_, err := tx.Exec(ctx, `INSERT INTO download_job(id,"eventId",quality,status,"debounceUntil","debounceStartedAt","createdAt","updatedAt")
             VALUES ($1,$2,$3::text::"ArchiveQuality",'DEBOUNCING',now()+make_interval(secs=>$4),now(),now(),now())
             ON CONFLICT("eventId",quality) DO UPDATE SET
             status=CASE WHEN download_job.status='BUILDING' THEN download_job.status ELSE 'DEBOUNCING' END,
-            native_revision=download_job.native_revision+1,
+            native_revision=download_job.native_revision+CASE WHEN $6 THEN 1 ELSE 0 END,
+            native_dirty=download_job.status='BUILDING',
             "debounceStartedAt"=CASE WHEN download_job.status='DEBOUNCING' THEN COALESCE(download_job."debounceStartedAt",now()) ELSE now() END,
             "debounceUntil"=least(excluded."debounceUntil",
                 CASE WHEN download_job.status='DEBOUNCING' THEN COALESCE(download_job."debounceStartedAt",now()) ELSE now() END
                 +make_interval(secs=>$5)), "failureReason"=NULL,"updatedAt"=now()`,
-			ID(), event, quality, a.Debounce.Seconds(), a.DebounceMax.Seconds())
+			ID(), event, quality, a.Debounce.Seconds(), a.DebounceMax.Seconds(), invalidate)
 		if err != nil {
 			return err
 		}
@@ -44,6 +46,45 @@ type archiveJob struct {
 	ID, Event, Quality, Token string
 	Revision                  int64
 	LastIndex                 int
+}
+
+type archiveProgressKey struct{}
+
+type archiveProgressReader struct {
+	io.Reader
+	progress *atomic.Uint64
+}
+
+func (r archiveProgressReader) Read(data []byte) (int, error) {
+	n, err := r.Reader.Read(data)
+	if n > 0 && r.progress != nil {
+		r.progress.Add(uint64(n))
+	}
+	return n, err
+}
+
+type archiveProgressReadSeeker struct {
+	io.ReadSeeker
+	progress *atomic.Uint64
+}
+
+func (r archiveProgressReadSeeker) Read(data []byte) (int, error) {
+	n, err := r.ReadSeeker.Read(data)
+	if n > 0 && r.progress != nil {
+		r.progress.Add(uint64(n))
+	}
+	return n, err
+}
+
+func archiveProgress(ctx context.Context) *atomic.Uint64 {
+	progress, _ := ctx.Value(archiveProgressKey{}).(*atomic.Uint64)
+	return progress
+}
+
+func markArchiveProgress(ctx context.Context) {
+	if progress := archiveProgress(ctx); progress != nil {
+		progress.Add(1)
+	}
 }
 
 type archivePhoto struct{ ID, Source, Credit string }
@@ -71,6 +112,9 @@ func (a *App) archiveParts(ctx context.Context, job string) ([]archivePart, erro
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (archivePart, error) {
 		var p archivePart
 		err := row.Scan(&p.ID, &p.Index, &p.Key, &p.Size, &p.Status, &p.Signature, &p.Generation, &p.PhotoCount, &p.Members)
+		if err == nil {
+			markArchiveProgress(ctx)
+		}
 		return p, err
 	})
 }
@@ -82,29 +126,35 @@ func (a *App) workArchive(ctx context.Context) error {
             OR (status='BUILDING' AND native_lease_until<=now())
         ORDER BY COALESCE("queuedAt","debounceUntil","createdAt"),id FOR UPDATE SKIP LOCKED LIMIT 1
         ) UPDATE download_job j SET status='BUILDING',native_claim=$1,native_lease_until=now()+interval '2 minutes',
-          "processedPhotos"=0,"uploadProgress"=0,"heartbeatAt"=now(),"updatedAt"=now()
+          native_dirty=false,"processedPhotos"=0,"uploadProgress"=0,"heartbeatAt"=now(),"updatedAt"=now()
         FROM next WHERE j.id=next.id RETURNING j.id,j."eventId",j.quality,j.native_revision,j.native_last_index`, job.Token).
 		Scan(&job.ID, &job.Event, &job.Quality, &job.Revision, &job.LastIndex)
 	if err != nil {
 		return err
 	}
 	run, cancel := context.WithCancel(ctx)
+	progress := &atomic.Uint64{}
+	run = context.WithValue(run, archiveProgressKey{}, progress)
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
 		ticker := time.NewTicker(20 * time.Second)
 		defer ticker.Stop()
+		var previous uint64
 		for {
 			select {
 			case <-run.Done():
 				return
 			case <-ticker.C:
-				tag, err := a.DB.Exec(run, `UPDATE download_job SET native_lease_until=now()+interval '2 minutes',"heartbeatAt"=now()
-                    WHERE id=$1 AND native_claim=$2 AND native_revision=$3 AND native_lease_until>now()`, job.ID, job.Token, job.Revision)
-				if err != nil || tag.RowsAffected() == 0 {
+				current := progress.Load()
+				check, stop := context.WithTimeout(run, 5*time.Second)
+				active, err := a.renewArchiveLease(check, job, current != previous)
+				stop()
+				if err != nil || !active {
 					cancel()
 					return
 				}
+				previous = current
 			}
 		}
 	}()
@@ -119,16 +169,26 @@ func (a *App) workArchive(ctx context.Context) error {
 		reason = &msg
 	}
 	_, updateErr := a.DB.Exec(finalCtx, `UPDATE download_job SET
-      status=CASE WHEN native_revision<>$3 THEN 'DEBOUNCING'::"DownloadJobStatus"
-          WHEN $4::text IS NULL THEN 'READY'::"DownloadJobStatus" ELSE 'FAILED'::"DownloadJobStatus" END,
+      status=CASE WHEN native_revision<>$3 OR native_dirty OR $4::text IS NOT NULL THEN 'DEBOUNCING'::"DownloadJobStatus"
+          ELSE 'READY'::"DownloadJobStatus" END,
+      "debounceUntil"=CASE WHEN $4::text IS NOT NULL THEN now()+interval '10 seconds' ELSE "debounceUntil" END,
       "failureReason"=CASE WHEN native_revision=$3 THEN $4 ELSE NULL END,
       "partCount"=(SELECT count(*) FROM download_archive_part WHERE "jobId"=$1 AND key<>''),
       "totalSizeBytes"=(SELECT COALESCE(sum("sizeBytes"),0) FROM download_archive_part WHERE "jobId"=$1 AND key<>''),
-      "uploadProgress"=CASE WHEN native_revision=$3 AND $4 IS NULL THEN 100 ELSE 0 END,
-      "processedPhotos"=CASE WHEN native_revision=$3 AND $4 IS NULL THEN "photoCount" ELSE 0 END,
-      "updatedAt"=now(),native_claim=NULL,native_lease_until=NULL
+      "uploadProgress"=CASE WHEN native_revision=$3 AND NOT native_dirty AND $4 IS NULL THEN 100 ELSE 0 END,
+      "processedPhotos"=CASE WHEN native_revision=$3 AND NOT native_dirty AND $4 IS NULL THEN "photoCount" ELSE 0 END,
+      "updatedAt"=now(),native_claim=NULL,native_lease_until=NULL,native_dirty=false
       WHERE id=$1 AND native_claim=$2 AND native_lease_until>now()`, job.ID, job.Token, job.Revision, reason)
 	return errors.Join(err, updateErr)
+}
+
+func (a *App) renewArchiveLease(ctx context.Context, job archiveJob, advanced bool) (bool, error) {
+	tag, err := a.DB.Exec(ctx, `UPDATE download_job SET
+        native_lease_until=CASE WHEN $4 THEN now()+interval '2 minutes' ELSE native_lease_until END,
+        "heartbeatAt"=CASE WHEN $4 THEN now() ELSE "heartbeatAt" END
+        WHERE id=$1 AND native_claim=$2 AND native_revision=$3 AND native_lease_until>clock_timestamp()`,
+		job.ID, job.Token, job.Revision, advanced)
+	return err == nil && tag.RowsAffected() == 1, err
 }
 
 func (p archivePhoto) entry(slug string) string {
@@ -152,11 +212,15 @@ func (a *App) buildArchive(ctx context.Context, job archiveJob) error {
 	photos, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (archivePhoto, error) {
 		var p archivePhoto
 		err := r.Scan(&p.ID, &p.Source, &p.Credit)
+		if err == nil {
+			markArchiveProgress(ctx)
+		}
 		return p, err
 	})
 	if err != nil {
 		return err
 	}
+	markArchiveProgress(ctx)
 	plans, err := a.planArchive(ctx, job, slug, photos)
 	if err != nil {
 		return err
@@ -177,6 +241,7 @@ func (a *App) buildArchive(ctx context.Context, job archiveJob) error {
             WHERE id=$1 AND native_claim=$2 AND native_revision=$5`, job.ID, job.Token, done, done*100/max(total, 1), job.Revision); err != nil {
 			return err
 		}
+		markArchiveProgress(ctx)
 	}
 	return nil
 }
@@ -194,6 +259,7 @@ func (a *App) planArchive(ctx context.Context, job archiveJob, slug string, phot
 	var plans []archivePlan
 	index := job.LastIndex
 	for _, part := range parts {
+		markArchiveProgress(ctx)
 		index = max(index, part.Index)
 		plan := archivePlan{Part: part}
 		for _, id := range part.Members {
@@ -221,6 +287,7 @@ func (a *App) planArchive(ctx context.Context, job archiveJob, slug string, phot
 		if err != nil {
 			return nil, err
 		}
+		markArchiveProgress(ctx)
 		if bytes <= 0 || bytes > maxPhotoBytes {
 			return nil, errors.New("archive photo has invalid size")
 		}
@@ -341,7 +408,7 @@ func (a *App) writeArchive(ctx context.Context, file io.Writer, event, slug stri
 		if err != nil {
 			return err
 		}
-		n, err := io.Copy(member, io.LimitReader(object.Body, min(maxPhotoBytes, maxArchiveBytes-raw)+1))
+		n, err := io.Copy(member, io.LimitReader(archiveProgressReader{Reader: object.Body, progress: archiveProgress(ctx)}, min(maxPhotoBytes, maxArchiveBytes-raw)+1))
 		err = errors.Join(err, object.Body.Close())
 		if err != nil {
 			return err
@@ -357,7 +424,9 @@ func (a *App) writeArchive(ctx context.Context, file io.Writer, event, slug stri
 func (a *App) uploadArchive(ctx context.Context, file *os.File, key string, size int64) error {
 	const chunk = 16 << 20
 	if size <= chunk {
-		return a.putFile(ctx, key, file.Name(), "application/zip")
+		body := archiveProgressReadSeeker{ReadSeeker: io.NewSectionReader(file, 0, size), progress: archiveProgress(ctx)}
+		_, err := a.S3.PutObject(ctx, &s3.PutObjectInput{Bucket: &a.Bucket, Key: &key, Body: body, ContentLength: aws.Int64(size), ContentType: aws.String("application/zip")})
+		return err
 	}
 	multipart, err := a.S3.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: &a.Bucket, Key: &key, ContentType: aws.String("application/zip")})
 	if err != nil {
@@ -375,8 +444,9 @@ func (a *App) uploadArchive(ctx context.Context, file *os.File, key string, size
 	for start := int64(0); start < size; start += chunk {
 		length := min(chunk, size-start)
 		number := aws.Int32(int32(len(parts) + 1))
+		body := archiveProgressReadSeeker{ReadSeeker: io.NewSectionReader(file, start, length), progress: archiveProgress(ctx)}
 		uploaded, err := a.S3.UploadPart(ctx, &s3.UploadPartInput{Bucket: &a.Bucket, Key: &key, UploadId: multipart.UploadId,
-			PartNumber: number, ContentLength: &length, Body: io.NewSectionReader(file, start, length)})
+			PartNumber: number, ContentLength: &length, Body: body})
 		if err != nil {
 			return err
 		}
