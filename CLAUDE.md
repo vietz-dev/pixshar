@@ -14,7 +14,7 @@ Pixshar is a self-hostable, private event photo-sharing application. An administ
 - Guest gallery cookies are scoped to one event. Preserve compatible existing sessions, gallery links, IDs, object keys and encryption secrets when changing storage or authentication.
 - Photo and archive work uses PostgreSQL-backed leases and fenced publication. A worker runs as a separate process of the same image.
 - `pixshar-go/frontend` contains the pages, theme, translations and API client; `pixshar-go/pixshar` contains the domain and embedded migrations; `pixshar-go/resources` contains the HTML template and embedded assets.
-- Docker Compose provides a local PostgreSQL and MinIO setup. The Helm chart supports external PostgreSQL and S3.
+- Docker Compose provides local PostgreSQL and Silo storage. The Helm chart supports external PostgreSQL and S3.
 
 ## Build and verification
 

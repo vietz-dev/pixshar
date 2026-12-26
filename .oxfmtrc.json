@@ -7,7 +7,6 @@
     "**/.next/**",
     "bun.lock*",
     "**/*.md",
-    "pixshar-go/resources/views/*.html",
-    "pixshar-go/frontend/resources/views/*.html"
+    "pixshar-go/resources/views/*.html"
   ]
 }

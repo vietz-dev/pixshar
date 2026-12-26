@@ -2,13 +2,13 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { S3Client } from "@aws-sdk/client-s3";
 
-export const API = process.env.PIXSHAR_TEST_API ?? "http://localhost:3001";
+export const API = process.env.PIXSHAR_TEST_API ?? "http://pixshar.localhost:8080";
 export const ADMIN_EMAIL = process.env.PIXSHAR_TEST_ADMIN_EMAIL ?? "admin@example.com";
 export const ADMIN_PASSWORD = process.env.PIXSHAR_TEST_ADMIN_PASSWORD ?? "changeme";
 
 export const ORIGIN_HEADERS = {
   "Content-Type": "application/json",
-  Origin: process.env.PIXSHAR_TEST_WEB ?? "http://localhost:3000",
+  Origin: process.env.PIXSHAR_TEST_WEB ?? "http://pixshar.localhost:8080",
 };
 
 // globalSetup writes a single admin session here; each test file reads it.

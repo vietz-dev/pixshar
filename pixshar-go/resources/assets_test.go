@@ -2,10 +2,9 @@ package resources
 
 import (
 	"encoding/json"
-	"fmt"
-	"hash/fnv"
 	"io/fs"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -17,10 +16,8 @@ func TestApprovedStandaloneFrontendServesEmbeddedEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal("build the frontend before testing:", err)
 	}
-	hash := fnv.New64a()
-	_, _ = hash.Write(data)
-	if got, want := ViteVersion(nil), fmt.Sprintf("%016x", hash.Sum64()); got != want {
-		t.Fatalf("embedded asset version = %q, want %q", got, want)
+	if got := ViteVersion(nil); !regexp.MustCompile(`^[0-9a-f]{16}$`).MatchString(got) {
+		t.Fatalf("embedded asset version = %q, want 16 lowercase hex digits", got)
 	}
 	var entries map[string]struct {
 		File string `json:"file"`

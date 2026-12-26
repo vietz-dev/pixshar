@@ -1,6 +1,6 @@
 /**
  * API integration tests for the gallery download archive endpoints.
- * Runs against the live Docker Compose stack (localhost:3001).
+ * Runs against the live Docker Compose stack (pixshar.localhost:8080).
  *
  * Covers:
  *  - Auth guards: gallery cookie required, cross-gallery cookie rejected

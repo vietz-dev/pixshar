@@ -3,17 +3,14 @@ node_modules/
 .pnpm-store/
 
 # Build outputs
-.next/
-next-env.d.ts
 out/
 dist/
 
-# Prisma / SQLite
+# SQLite
 *.db
 *.db-journal
 *.db-shm
 *.db-wal
-prisma/migrations/*/migration_lock.toml
 
 # Environment files (keep .env.example)
 .env
@@ -64,10 +61,11 @@ pixshar.zip
 
 example
 
-apps/web/tsconfig.tsbuildinfo
 
 # Riptide artifacts (cloud-synced)
 .humanlayer/tasks/
+
+/pixshar
 
 # Local Laravel CLI
 /.local/

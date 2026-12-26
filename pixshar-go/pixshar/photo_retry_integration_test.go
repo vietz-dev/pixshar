@@ -181,3 +181,45 @@ func TestApprovedDamagedPhotoFailsFinally(t *testing.T) {
 	}
 	f.expectStatus(t, photo, "FAILED")
 }
+
+func TestApprovedCorruptSupportedFormatsFailFinally(t *testing.T) {
+	f := newPhotoRetryFixture(t)
+	input := filepath.Join("testdata", "bell-48mp.jpg")
+	for _, format := range []string{"png", "webp", "heic"} {
+		t.Run(format, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "photo."+format)
+			if _, err := f.app.imageCommand(f.ctx, "jpg:"+input, "-resize", "100x100", file); err != nil {
+				t.Fatalf("convert real photo to %s: %v", format, err)
+			}
+			data, err := os.ReadFile(file)
+			if err != nil || len(data) <= 100 {
+				t.Fatalf("read converted photo: %v", err)
+			}
+			photo, key := f.addPhoto(t)
+			f.put(t, key, data[:100])
+			if err := f.app.workPhoto(f.ctx); err == nil {
+				t.Fatal("expected truncated image to fail")
+			}
+			f.expectStatus(t, photo, "FAILED")
+		})
+	}
+}
+
+func TestApprovedPhotoAxisLimitFailsFinally(t *testing.T) {
+	f := newPhotoRetryFixture(t)
+	data := append([]byte(nil), f.original...)
+	frame := bytes.Index(data, []byte{0xff, 0xc0})
+	if frame < 0 {
+		frame = bytes.Index(data, []byte{0xff, 0xc2})
+	}
+	if frame < 0 || frame+8 >= len(data) {
+		t.Fatal("real JPEG fixture has no frame header")
+	}
+	data[frame+7], data[frame+8] = 0x3e, 0x81 // 16001 pixels in the frame header.
+	photo, key := f.addPhoto(t)
+	f.put(t, key, data)
+	if err := f.app.workPhoto(f.ctx); err == nil {
+		t.Fatal("expected an image wider than 16000 pixels to fail")
+	}
+	f.expectStatus(t, photo, "FAILED")
+}

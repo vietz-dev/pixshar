@@ -1,5 +1,8 @@
 # Pixshar Knowledge Bundle — Update Log
 
+## 2026-12-26
+* **Update**: Corrected [admin API](/api/admin-api.md), [upload API](/api/upload-api.md), [event status](/data-model/events.md), and Silo storage references in [overview](/overview.md), [storage](/architecture/storage.md), [bucket decision](/decisions/single-s3-bucket.md), and [presigned URL decision](/decisions/presigned-urls.md).
+
 ## 2026-12-25
 * **Change**: Updated the architecture and API records for the standalone Laravel Go binary, embedded assets and migrations, PostgreSQL worker claims, deferred batch verification, and progress-based archive leases. The former Bun and Rust implementations remain in Git history.
 * **Correction**: Gallery cookies use path `/` and are scoped by their signed event claim. Password changes do not immediately revoke existing guest cookies. Existing valid object keys remain supported.

@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
 func TestApprovedBatchPreservesGuestIsolationAndVerifiesPhotos(t *testing.T) {
@@ -35,6 +37,9 @@ func TestApprovedBatchPreservesGuestIsolationAndVerifiesPhotos(t *testing.T) {
 		if _, err := f.app.DB.Exec(f.ctx, `INSERT INTO pixshar_guest_upload(photo_id,guest,object_key,probe_at,expires_at) VALUES ($1,$2,$3,now()+interval '30 seconds',now()+interval '15 minutes')`, photo, guest, guestKey); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := f.app.DB.Exec(f.ctx, `INSERT INTO pixshar_object_cleanup(key,prefix,scheduled_at) VALUES ($1,false,now()+interval '16 minutes')`, guestKey); err != nil {
+			t.Fatal(err)
+		}
 		f.put(t, guestKey, f.original)
 		ids = append(ids, photo)
 	}
@@ -44,17 +49,64 @@ func TestApprovedBatchPreservesGuestIsolationAndVerifiesPhotos(t *testing.T) {
 	if err := f.app.completeBatch(f.ctx, f.event, ids, guest); err != nil {
 		t.Fatalf("authorized guest completion: %v", err)
 	}
-	failures := 0
-	for range 2 {
-		if err := f.app.workPhoto(f.ctx); err != nil {
-			failures++
+	for i, id := range ids {
+		var ready bool
+		var selected string
+		var cleanup bool
+		if err := f.app.DB.QueryRow(f.ctx, `SELECT native_ready_at IS NOT NULL,native_upload_key,
+			EXISTS(SELECT 1 FROM pixshar_object_cleanup WHERE key=$2 AND NOT prefix)
+			FROM photo WHERE id=$1`, id, stagingKey(f.event, id, "jpg", guest)).Scan(&ready, &selected, &cleanup); err != nil {
+			t.Fatal(err)
+		}
+		if ready || selected != stagingKey(f.event, id, "jpg", "") || !cleanup {
+			t.Fatalf("unverified guest photo %d was adopted or lost cleanup", i)
 		}
 	}
-	if failures != 1 {
-		t.Fatalf("processing returned %d errors, want one checksum rejection", failures)
+	for range 2 {
+		if err := f.app.probeGuestUploads(f.ctx); err != nil {
+			t.Fatalf("probe guest upload: %v", err)
+		}
+	}
+	if err := f.app.workPhoto(f.ctx); err != nil {
+		t.Fatalf("process verified guest photo: %v", err)
 	}
 	f.expectStatus(t, ids[0], "PROCESSED")
 	f.expectStatus(t, ids[1], "PENDING")
+	var ready, cleanup bool
+	if err := f.app.DB.QueryRow(f.ctx, `SELECT native_ready_at IS NOT NULL,
+		EXISTS(SELECT 1 FROM pixshar_object_cleanup WHERE key=$2 AND NOT prefix)
+		FROM photo WHERE id=$1`, ids[1], stagingKey(f.event, ids[1], "jpg", guest)).Scan(&ready, &cleanup); err != nil {
+		t.Fatal(err)
+	}
+	if ready || !cleanup {
+		t.Fatal("mismatched guest upload was adopted or lost cleanup")
+	}
+	if _, err := f.app.DB.Exec(f.ctx, `UPDATE pixshar_guest_upload SET probe_at=now(),
+		expires_at=now()-interval '18 minutes' WHERE photo_id=$1 AND guest=$2`, ids[1], guest); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.app.probeGuestUploads(f.ctx); err != nil {
+		t.Fatalf("expire the rejected guest grant: %v", err)
+	}
+	if _, err := f.app.DB.Exec(f.ctx, `UPDATE photo SET native_probe_at=now(),
+		"updatedAt"=now()-interval '18 minutes' WHERE id=$1`, ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.app.probeUploads(f.ctx); err != nil {
+		t.Fatalf("expire the abandoned reservation: %v", err)
+	}
+	f.expectStatus(t, ids[1], "FAILED")
+	key := stagingKey(f.event, ids[1], "jpg", guest)
+	if _, err := f.app.DB.Exec(f.ctx, `UPDATE pixshar_object_cleanup SET scheduled_at='2000-01-01' WHERE key=$1`, key); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.app.cleanObjects(f.ctx); err != nil {
+		t.Fatalf("clean the rejected staging object: %v", err)
+	}
+	_, err := f.app.S3.HeadObject(f.ctx, &s3.HeadObjectInput{Bucket: &f.app.Bucket, Key: &key})
+	if !isMissingObject(err) {
+		t.Fatalf("rejected staging object still exists: %v", err)
+	}
 }
 
 func TestApprovedTwoHundredPhotoCompletionDoesNotReadOriginals(t *testing.T) {
@@ -116,12 +168,15 @@ func TestApprovedTwoHundredPhotoCompletionDoesNotReadOriginals(t *testing.T) {
 		t.Fatal("batch completion read an original before returning")
 	default:
 	}
-	if err := f.app.DB.QueryRow(f.ctx, `SELECT count(*) FROM photo WHERE "eventId"=$1 AND status='PENDING' AND native_ready_at IS NOT NULL`, f.event).Scan(&ready); err != nil || ready != 200 {
-		t.Fatalf("queued %d photos, want 200: %v", ready, err)
+	if err := f.app.DB.QueryRow(f.ctx, `SELECT count(*) FROM photo WHERE "eventId"=$1 AND status='PENDING' AND native_ready_at IS NULL AND native_probe_at<=now()`, f.event).Scan(&ready); err != nil || ready != 200 {
+		t.Fatalf("scheduled %d verification probes, want 200: %v", ready, err)
 	}
 	releaseOnce.Do(func() { close(release) })
+	if err := f.app.probeUploads(f.ctx); err != nil {
+		t.Fatalf("verify a staged real photo: %v", err)
+	}
 	if err := f.app.workPhoto(f.ctx); err != nil {
-		t.Fatalf("process a queued real photo: %v", err)
+		t.Fatalf("process a verified real photo: %v", err)
 	}
 	var processed int
 	if err := f.app.DB.QueryRow(f.ctx, `SELECT count(*) FROM photo WHERE "eventId"=$1 AND status='PROCESSED'`, f.event).Scan(&processed); err != nil || processed != 1 {

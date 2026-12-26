@@ -8,7 +8,7 @@ timestamp: 2026-07-11T00:00:00Z
 
 # Object storage
 
-All media lives in one S3-compatible bucket. Docker Compose includes MinIO; Helm expects an external bucket. The worker uses `S3_ENDPOINT` for object operations, while `S3_PUBLIC_ENDPOINT` can point browsers to a different reachable endpoint for signed URLs.
+All media lives in one S3-compatible bucket. Docker Compose includes Silo, a MinIO-compatible server; Helm expects an external bucket. The worker uses `S3_ENDPOINT` for object operations, while `S3_PUBLIC_ENDPOINT` can point browsers to a different reachable endpoint for signed URLs.
 
 New native uploads use `{eventId}/{photoId}/incoming...` staging keys and `{eventId}/{photoId}/original.{ext}` for the published original. Worker-generated renditions use claim-specific keys under the photo prefix. Archive part keys live under `{eventId}/archive/` and include quality, part index, generation and claim identity. Existing valid original, rendition and archive keys are retained when migrating; old keys are not rewritten solely because their layout differs.
 

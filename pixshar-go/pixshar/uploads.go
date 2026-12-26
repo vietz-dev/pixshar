@@ -419,7 +419,7 @@ func (a *App) completeBatch(ctx context.Context, event string, ids []string, gue
 		if len(items) != len(ids) {
 			return uploadMissing
 		}
-		var readyIDs, keys []string
+		var pendingIDs []string
 		for _, item := range items {
 			if guest != "" && item.Status == "FAILED" {
 				return uploadMetadata
@@ -430,21 +430,17 @@ func (a *App) completeBatch(ctx context.Context, event string, ids []string, gue
 			if item.Staging != nil && (item.Hash == "" || item.Expected == nil || *item.Expected <= 0) {
 				return uploadMetadata
 			}
-			readyIDs = append(readyIDs, item.ID)
-			keys = append(keys, item.Key)
+			pendingIDs = append(pendingIDs, item.ID)
 		}
-		if len(readyIDs) == 0 {
+		if len(pendingIDs) == 0 {
 			return nil
 		}
 		if guest == "" {
-			_, err := tx.Exec(ctx, `UPDATE photo SET native_ready_at=now() WHERE id=ANY($1)`, readyIDs)
+			_, err := tx.Exec(ctx, `UPDATE photo SET native_probe_at=now() WHERE id=ANY($1)`, pendingIDs)
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE photo p SET native_upload_key=v.key,native_ready_at=now()
-            FROM unnest($1::text[],$2::text[]) AS v(id,key) WHERE p.id=v.id`, readyIDs, keys); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `DELETE FROM pixshar_object_cleanup WHERE NOT prefix AND key=ANY($1)`, keys)
+		_, err = tx.Exec(ctx, `UPDATE pixshar_guest_upload SET probe_at=now()
+			WHERE photo_id=ANY($1) AND guest=$2`, pendingIDs, guest)
 		return err
 	})
 }

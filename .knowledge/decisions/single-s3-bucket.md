@@ -24,7 +24,7 @@ All events and all photo variants (originals, display, thumbs, archives) live in
 
 **Event cleanup:** Deleting an event schedules cleanup under its `{eventId}/` prefix. Cleanup retries storage failures rather than making the database deletion and every object deletion one atomic operation.
 
-**Self-hosting simplicity:** Minio's bucket creation happens once at startup via the `minio-init` container. No automation is needed to provision per-event buckets.
+**Self-hosting simplicity:** The Silo bucket is created once at startup by the `minio-init` container. No automation is needed to provision per-event buckets.
 
 **No S3 bucket limits:** AWS accounts have a default limit of 100 S3 buckets. A busy installation with thousands of events would hit this limit if each event had its own bucket.
 

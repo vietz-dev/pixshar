@@ -266,9 +266,24 @@ func (a *App) imageCommand(ctx context.Context, args ...string) ([]byte, error) 
 	output, err := cmd.Output()
 	var exit *exec.ExitError
 	completed := err == nil || (errors.As(err, &exit) && exit.ExitCode() >= 0)
-	if ctx.Err() == nil && completed && (bytes.Contains(diagnostic.data, []byte("Premature end of JPEG file")) ||
-		bytes.Contains(diagnostic.data, []byte("Corrupt JPEG data: premature end of data segment"))) {
-		return nil, fmt.Errorf("%w: corrupt JPEG data", invalidImage)
+	diagnosticText := strings.ToLower(string(diagnostic.data))
+	if ctx.Err() == nil && completed {
+		if strings.Contains(diagnosticText, "premature end of jpeg file") ||
+			strings.Contains(diagnosticText, "corrupt jpeg data: premature end of data segment") {
+			return nil, fmt.Errorf("%w: truncated JPEG data", invalidImage)
+		}
+		if err != nil {
+			for _, marker := range []string{"insufficient image data", "improper image header", "corrupt image", "unexpected end-of-file", "invalid jpeg file structure", "bogus marker length"} {
+				if strings.Contains(diagnosticText, marker) {
+					return nil, fmt.Errorf("%w: decoder rejected image", invalidImage)
+				}
+			}
+			// Some decoders report only this error for a truncated input at ping time.
+			if len(args) > 0 && args[0] == "-ping" && strings.Contains(diagnosticText, "no images defined") &&
+				strings.Count(strings.TrimSpace(diagnosticText), "\n") == 0 {
+				return nil, fmt.Errorf("%w: decoder found no image", invalidImage)
+			}
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("image conversion failed: %w", err)
@@ -319,7 +334,7 @@ func (a *App) inspectPhoto(ctx context.Context, input string) (string, error) {
 	if widthErr != nil || heightErr != nil {
 		return "", errors.New("unreadable image dimensions")
 	}
-	if width <= 0 || height <= 0 {
+	if width <= 0 || height <= 0 || width > 16000 || height > 16000 {
 		return "", fmt.Errorf("%w: invalid image dimensions", invalidImage)
 	}
 	return kind, nil

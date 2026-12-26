@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { type Page, type Response, expect } from "@playwright/test";
 
-export const WEB = process.env.PIXSHAR_TEST_WEB ?? "http://localhost:3000";
-export const API = process.env.PIXSHAR_TEST_API ?? "http://localhost:3001";
+export const WEB = process.env.PIXSHAR_TEST_WEB ?? "http://pixshar.localhost:8080";
+export const API = process.env.PIXSHAR_TEST_API ?? "http://pixshar.localhost:8080";
 export const ADMIN_EMAIL = process.env.PIXSHAR_TEST_ADMIN_EMAIL ?? "admin@example.com";
 export const ADMIN_PASSWORD = process.env.PIXSHAR_TEST_ADMIN_PASSWORD ?? "changeme";
 export function adminStatePath(): string {
