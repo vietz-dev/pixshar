@@ -21,7 +21,7 @@ func TestApprovedFlyRateLimitIgnoresForgedForwardedFor(t *testing.T) {
 			m.TrustedProxies = []string{"*"}
 			m.API.Append(web.MiddlewareFunc(AuthRateLimit))
 		},
-	})
+	}, laraveltest.Env(map[string]string{"DATABASE_URL": ""}))
 	for _, forwarded := range []string{"198.51.100.1", "198.51.100.2", "198.51.100.3"} {
 		client.WithHeader("Fly-Client-IP", "203.0.113.8").WithHeader("X-Forwarded-For", forwarded).
 			Post("/api/auth/sign-in/email", nil).AssertStatus(200)
