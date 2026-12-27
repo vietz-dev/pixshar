@@ -2,9 +2,13 @@ package pixshar
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/jackc/pgx/v5"
@@ -14,6 +18,24 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 )
+
+type partialArchiveDelete struct {
+	client   *s3.Client
+	bucket   string
+	deleted  string
+	survivor string
+}
+
+func (c partialArchiveDelete) Do(r *http.Request) (*http.Response, error) {
+	if r.Method != http.MethodPost || !r.URL.Query().Has("delete") {
+		return http.DefaultClient.Do(r)
+	}
+	if _, err := c.client.DeleteObject(r.Context(), &s3.DeleteObjectInput{Bucket: &c.bucket, Key: &c.deleted}); err != nil {
+		return nil, err
+	}
+	body := fmt.Sprintf(`<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Deleted><Key>%s</Key></Deleted><Error><Key>%s</Key><Code>AccessDenied</Code></Error></DeleteResult>`, c.deleted, c.survivor)
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/xml"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+}
 
 func TestApprovedArchivePrivacyReconcilesRolledBackPartialPurge(t *testing.T) {
 	f := newPhotoRetryFixture(t)
@@ -72,6 +94,74 @@ func TestApprovedArchivePrivacyReconcilesRolledBackPartialPurge(t *testing.T) {
 			r.Get("/gallery/{slug}/download", func(r *web.Request) *web.Response { return GuestArchives(r, f.event) })
 		}},
 	}, laraveltest.Env(map[string]string{"DATABASE_URL": ""}))
+	survivor := f.event + "/archive/survivor.zip"
+	if _, err := f.app.S3.PutObject(f.ctx, &s3.PutObjectInput{Bucket: &f.app.Bucket, Key: &survivor, Body: bytes.NewReader(affectedArchive)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.DB.Exec(f.ctx, `UPDATE download_archive_part SET key=$2 WHERE id=$1`, partIDs[0], survivor); err != nil {
+		t.Fatal(err)
+	}
+	conn, release, err := f.app.lockArchivePrivacy(f.ctx, f.event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
+	if _, err := conn.Exec(f.ctx, `INSERT INTO pixshar_archive_privacy(id,event_id,photo_ids) VALUES($1,$2,$3)`, ID(), f.event, []string{first}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(f.ctx, time.Second)
+	err = f.app.reconcileArchivePrivacy(ctx, f.event)
+	cancel()
+	if err != nil {
+		t.Fatalf("archive polling waited for the purge lock: %v", err)
+	}
+	client.Get("/api/gallery/event/download").AssertStatus(200).AssertJSONCount("variants.DISPLAY.parts", 0)
+	release()
+	release = nil
+	client.Get("/api/gallery/event/download").AssertStatus(200).AssertJSONCount("variants.DISPLAY.parts", 1)
+	var queued bool
+	if err := f.app.DB.QueryRow(f.ctx, `SELECT EXISTS(SELECT 1 FROM pixshar_object_cleanup WHERE key=$1 AND NOT prefix)`, survivor).Scan(&queued); err != nil || !queued {
+		t.Fatalf("surviving archive cleanup queued = %v, error %v", queued, err)
+	}
+	purged := f.event + "/archive/purged.zip"
+	if _, err := f.app.S3.PutObject(f.ctx, &s3.PutObjectInput{Bucket: &f.app.Bucket, Key: &purged, Body: bytes.NewReader(affectedArchive)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.DB.Exec(f.ctx, `DELETE FROM pixshar_object_cleanup WHERE key=$1`, survivor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.DB.Exec(f.ctx, `UPDATE download_archive_part SET key=$2,status='READY' WHERE id=$1`, partIDs[0], survivor); err != nil {
+		t.Fatal(err)
+	}
+	originalClient := f.app.S3
+	options := originalClient.Options()
+	options.HTTPClient = partialArchiveDelete{client: originalClient, bucket: f.app.Bucket, deleted: purged, survivor: survivor}
+	f.app.S3 = s3.New(options)
+	client.Delete("/api/events/" + f.event + "/photos/" + first).AssertStatus(500)
+	f.app.S3 = originalClient
+	signedPurged, err := f.app.Browser.PresignGetObject(f.ctx, &s3.GetObjectInput{Bucket: &f.app.Bucket, Key: &purged})
+	if err != nil {
+		t.Fatal(err)
+	}
+	purgedResponse, err := http.Get(signedPurged.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = purgedResponse.Body.Close()
+	if purgedResponse.StatusCode != http.StatusNotFound {
+		t.Fatalf("partially purged object returned HTTP %d, want 404", purgedResponse.StatusCode)
+	}
+	if _, err := f.app.S3.HeadObject(f.ctx, &s3.HeadObjectInput{Bucket: &f.app.Bucket, Key: &survivor}); err != nil {
+		t.Fatal(err)
+	}
+	client.Get("/api/gallery/event/download").AssertStatus(200).AssertJSONCount("variants.DISPLAY.parts", 1)
+	if err := f.app.DB.QueryRow(f.ctx, `SELECT EXISTS(SELECT 1 FROM pixshar_object_cleanup WHERE key=$1 AND NOT prefix)`, survivor).Scan(&queued); err != nil || !queued {
+		t.Fatalf("partially purged survivor cleanup queued = %v, error %v", queued, err)
+	}
 	for _, single := range []bool{true, false} {
 		if _, err := f.app.S3.PutObject(f.ctx, &s3.PutObjectInput{Bucket: &f.app.Bucket, Key: &keys[0], Body: bytes.NewReader(affectedArchive)}); err != nil {
 			t.Fatal(err)

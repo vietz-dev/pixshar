@@ -1,6 +1,7 @@
 package pixshar
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -36,10 +37,17 @@ func DeletePhotos(r *web.Request, id string) *web.Response {
 	var count int
 	var keys []string
 	conn, release, err := a.lockArchivePrivacy(r, id)
+	if errors.Is(err, errArchivePrivacyBusy) {
+		return problem(409, "Archive privacy operation already in progress")
+	}
 	if err != nil {
 		return failure(err)
 	}
-	defer release()
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
 	// The committed intent lets archive reads repair a purge that outlives a rollback.
 	intent := ID()
 	if _, err := conn.Exec(r, `INSERT INTO pixshar_archive_privacy(id,event_id,photo_ids) SELECT $1,id,$3 FROM event WHERE id=$2`, intent, id, input.IDs); err != nil {
@@ -109,6 +117,8 @@ func DeletePhotos(r *web.Request, id string) *web.Response {
 		_, err = tx.Exec(r, `UPDATE event SET "processedPhotoCount"=(SELECT count(*) FROM photo WHERE "eventId"=$1 AND status='PROCESSED') WHERE id=$1`, id)
 		return err
 	})
+	release()
+	release = nil
 	if err != nil {
 		return failure(err)
 	}

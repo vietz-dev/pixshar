@@ -93,7 +93,7 @@ func archiveVariant(r *web.Request, id, quality string) (Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	parts, err := a.archiveParts(r, job)
+	parts, err := a.archivePartsVisible(r, job, id)
 	if err != nil {
 		return nil, err
 	}

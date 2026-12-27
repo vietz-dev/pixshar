@@ -11,14 +11,21 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+var errArchivePrivacyBusy = errors.New("archive privacy operation already in progress")
+
 func (a *App) lockArchivePrivacy(ctx context.Context, event string) (*pgxpool.Conn, func(), error) {
 	conn, err := a.DB.Acquire(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err = conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 68423991))`, event); err != nil {
+	var locked bool
+	if err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 68423991))`, event).Scan(&locked); err != nil {
 		_ = conn.Hijack().Close(context.Background())
 		return nil, nil, err
+	}
+	if !locked {
+		conn.Release()
+		return nil, nil, errArchivePrivacyBusy
 	}
 	return conn, func() {
 		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -37,6 +44,9 @@ func (a *App) reconcileArchivePrivacy(ctx context.Context, event string) error {
 		return err
 	}
 	conn, release, err := a.lockArchivePrivacy(ctx, event)
+	if errors.Is(err, errArchivePrivacyBusy) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -71,6 +81,9 @@ func (a *App) reconcileArchivePrivacy(ctx context.Context, event string) error {
 		// A later prefix sweep cannot find legacy keys after their rows are cleared.
 		for _, key := range removed {
 			if strings.HasPrefix(key, event+"/archive/") {
+				if err := enqueueCleanup(ctx, tx, key, false, 0); err != nil {
+					return err
+				}
 				continue
 			}
 			if _, err := a.S3.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &a.Bucket, Key: &key}); err != nil {

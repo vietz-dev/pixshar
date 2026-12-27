@@ -103,9 +103,15 @@ type archivePlan struct {
 }
 
 func (a *App) archiveParts(ctx context.Context, job string) ([]archivePart, error) {
+	return a.archivePartsVisible(ctx, job, "")
+}
+
+func (a *App) archivePartsVisible(ctx context.Context, job, event string) ([]archivePart, error) {
 	rows, err := a.DB.Query(ctx, `SELECT p.id,p."partIndex",p.key,p."sizeBytes",p.status,p."membershipSig",p.generation,p."photoCount",
       ARRAY(SELECT "photoId" FROM download_archive_part_entry WHERE "partId"=p.id ORDER BY "photoId")
-      FROM download_archive_part p WHERE p."jobId"=$1 ORDER BY p."partIndex"`, job)
+      FROM download_archive_part p WHERE p."jobId"=$1
+        AND ($2='' OR NOT EXISTS (SELECT 1 FROM pixshar_archive_privacy WHERE event_id=$2))
+      ORDER BY p."partIndex"`, job, event)
 	if err != nil {
 		return nil, err
 	}
