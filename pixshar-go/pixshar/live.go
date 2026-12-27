@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"maps"
 	"reflect"
-	"strings"
 	"sync"
 	"time"
 
@@ -267,25 +266,6 @@ func PhotoStream(r *web.Request, id string) *web.Response {
 	})
 }
 
-func archiveStreamSnapshot(value Object) Object {
-	variants := value["variants"].(Object)
-	snapshot := make(Object, len(variants))
-	for quality, raw := range variants {
-		variant := maps.Clone(raw.(Object))
-		parts := variant["parts"].([]Object)
-		stable := make([]Object, 0, len(parts))
-		for _, part := range parts {
-			copy := maps.Clone(part)
-			// Presigned query parameters change even when the archive does not.
-			copy["url"], _, _ = strings.Cut(part["url"].(string), "?")
-			stable = append(stable, copy)
-		}
-		variant["parts"] = stable
-		snapshot[quality] = variant
-	}
-	return snapshot
-}
-
 func ArchiveStream(r *web.Request, id string) *web.Response {
 	guest := r.PathValue("slug") != ""
 	if guest {
@@ -299,10 +279,11 @@ func ArchiveStream(r *web.Request, id string) *web.Response {
 		var snapshot any
 		var err error
 		if guest {
-			current, err = guestArchives(r, id)
-			if err == nil {
-				snapshot = archiveStreamSnapshot(current)
+			if err := ensureDisplay(r, id); err != nil {
+				return nil, err
 			}
+			current, err = guestArchiveState(r, id)
+			snapshot = current
 		} else {
 			current, err = archiveStatus(r, id, quality(r))
 			snapshot = current
@@ -312,6 +293,12 @@ func ArchiveStream(r *web.Request, id string) *web.Response {
 		}
 		if reflect.DeepEqual(snapshot, previous) {
 			return nil, nil
+		}
+		if guest {
+			current, err = signGuestArchives(r, current)
+			if err != nil {
+				return nil, err
+			}
 		}
 		previous = snapshot
 		return nil, send(web.Event{Name: "download-status", Data: current})

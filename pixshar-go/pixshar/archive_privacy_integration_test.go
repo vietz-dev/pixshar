@@ -12,9 +12,11 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/jackc/pgx/v5"
 	laravel "go.laravel.com"
@@ -23,6 +25,16 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 )
+
+type countedArchiveCredentials struct {
+	provider aws.CredentialsProvider
+	reads    atomic.Int64
+}
+
+func (c *countedArchiveCredentials) Retrieve(ctx context.Context) (aws.Credentials, error) {
+	c.reads.Add(1)
+	return c.provider.Retrieve(ctx)
+}
 
 type partialArchiveDelete struct {
 	client   *s3.Client
@@ -91,6 +103,14 @@ func TestApprovedArchivePrivacyReconcilesRolledBackPartialPurge(t *testing.T) {
 		if _, err := f.app.DB.Exec(f.ctx, `INSERT INTO download_archive_part_entry(id,"partId","photoId") VALUES($1,$2,$3)`, ID(), partIDs[i], photo); err != nil {
 			t.Fatal(err)
 		}
+	}
+	visible, err := f.app.archivePartsVisible(f.ctx, job, f.event)
+	if err != nil || len(visible) != 2 || len(visible[0].Members) != 0 {
+		t.Fatalf("guest archive metadata included membership: %#v, error %v", visible, err)
+	}
+	workerParts, err := f.app.archiveParts(f.ctx, job)
+	if err != nil || len(workerParts) != 2 || len(workerParts[0].Members) != 1 {
+		t.Fatalf("worker archive membership was not retained: %#v, error %v", workerParts, err)
 	}
 	function := "reject_delete_" + ID()
 	trigger := fmt.Sprintf(`CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture rollback'; END $$;
@@ -209,12 +229,15 @@ func exerciseArchiveOverlap(t *testing.T, f *photoRetryFixture, job, affectedPar
 	if _, err := f.app.DB.Exec(f.ctx, `INSERT INTO download_archive_part_entry(id,"partId","photoId") VALUES($1,$2,$3)`, ID(), survivorPart, photo); err != nil {
 		t.Fatal(err)
 	}
-	original := f.app.S3
+	original, originalBrowser := f.app.S3, f.app.Browser
 	paused, resume := make(chan struct{}), make(chan struct{})
 	options := original.Options()
+	counter := &countedArchiveCredentials{provider: options.Credentials}
+	options.Credentials = counter
+	f.app.Browser = s3.NewPresignClient(s3.New(options))
 	options.HTTPClient = partialArchiveDelete{client: original, bucket: f.app.Bucket, deleted: purged, survivor: survivor, paused: paused, resume: resume}
 	f.app.S3 = s3.New(options)
-	defer func() { f.app.S3 = original }()
+	defer func() { f.app.S3, f.app.Browser = original, originalBrowser }()
 	env := config.ReadEnv(".").With(map[string]string{"APP_ENV": "testing", "DATABASE_URL": ""})
 	captured := make(chan Object, 2)
 	app, err := laravel.New(laravel.Options{Env: env, Services: func(*config.Env, *laravel.App) any { return f.app }, Routes: laravel.Routes{API: func(r *routing.Router, _ *config.Config) {
@@ -222,7 +245,7 @@ func exerciseArchiveOverlap(t *testing.T, f *photoRetryFixture, job, affectedPar
 		r.Get("/gallery/{slug}/download", Guest(GuestArchives))
 		r.Get("/gallery/{slug}/download/stream", Guest(ArchiveStream)).Timeout(0)
 		r.Get("/gallery/{slug}/capture", Guest(func(r *web.Request, id string) *web.Response {
-			value, err := guestArchives(r, id)
+			value, err := guestArchiveState(r, id)
 			if err != nil {
 				return failure(err)
 			}
@@ -294,6 +317,36 @@ func exerciseArchiveOverlap(t *testing.T, f *photoRetryFixture, job, affectedPar
 		return nil
 	}
 	initial := readParts()
+	probeCtx, stopProbe := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer stopProbe()
+	probeReq, err := http.NewRequestWithContext(probeCtx, http.MethodGet, base+path+"/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probeReq.AddCookie(&http.Cookie{Name: f.app.CookiePrefix + "gallery_" + f.event, Value: f.app.galleryToken(f.event, 0)})
+	probe, err := httpClient.Do(probeReq)
+	if err != nil || probe.StatusCode != http.StatusOK {
+		t.Fatalf("idle archive stream failed: %v", err)
+	}
+	probeScanner := bufio.NewScanner(probe.Body)
+	for probeScanner.Scan() {
+		if strings.HasPrefix(probeScanner.Text(), "data: {") {
+			break
+		}
+	}
+	signedBeforeIdle := counter.reads.Load()
+	if signedBeforeIdle < 6 {
+		t.Fatalf("initial archive frames signed %d links, want at least 6", signedBeforeIdle)
+	}
+	for probeScanner.Scan() {
+	}
+	_ = probe.Body.Close()
+	if probeCtx.Err() != context.DeadlineExceeded {
+		t.Fatalf("idle archive stream ended unexpectedly: %v", probeScanner.Err())
+	}
+	if signedAfterIdle := counter.reads.Load(); signedAfterIdle != signedBeforeIdle {
+		t.Fatalf("unchanged streams signed %d extra archive links", signedAfterIdle-signedBeforeIdle)
+	}
 	if len(initial) != 3 {
 		t.Fatalf("initial archive stream has %d parts, want 3", len(initial))
 	}
@@ -417,7 +470,7 @@ func exerciseArchiveOverlap(t *testing.T, f *photoRetryFixture, job, affectedPar
 		t.Fatalf("capture after no-op deletion returned %d", capturedResponse.StatusCode)
 	}
 	restoredPayload := <-captured
-	if reflect.DeepEqual(archiveStreamSnapshot(suppressedPayload), archiveStreamSnapshot(restoredPayload)) {
+	if reflect.DeepEqual(suppressedPayload, restoredPayload) {
 		t.Fatal("the sent suppressed payload and restored payload produced the same stream snapshot")
 	}
 }
@@ -451,12 +504,64 @@ func TestApprovedOriginalOnlyGalleryDoesNotWaitForDisplayDuringPurge(t *testing.
 			r.Get("/gallery/{slug}/download/stream", Guest(ArchiveStream)).Timeout(0)
 		}},
 	}, laraveltest.Env(map[string]string{"DATABASE_URL": ""}))
-	ctx, cancel := context.WithTimeout(f.ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(f.ctx, 15*time.Second)
 	defer cancel()
 	guest := client.WithCookie(f.app.CookiePrefix+"gallery_"+f.event, f.app.galleryToken(f.event, 0)).WithContext(func(context.Context) context.Context { return ctx })
 	path := "/api/gallery/" + f.event + "/download"
 	guest.Get(path).AssertStatus(200).AssertJSONCount("variants.ORIGINAL.parts", 0)
 	guest.Head(path + "/stream").AssertStatus(200)
+	env := config.ReadEnv(".").With(map[string]string{"APP_ENV": "testing", "DATABASE_URL": ""})
+	app, err := laravel.New(laravel.Options{Env: env, Services: func(*config.Env, *laravel.App) any { return f.app }, Routes: laravel.Routes{API: func(r *routing.Router, _ *config.Config) {
+		r.Get("/gallery/{slug}/download/stream", Guest(ArchiveStream)).Timeout(0)
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	server := httptest.NewServer(app)
+	defer server.Close()
+	_, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+	}}
+	defer transport.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://pixshar-archive-test.localhost:"+port+path+"/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(&http.Cookie{Name: f.app.CookiePrefix + "gallery_" + f.event, Value: f.app.galleryToken(f.event, 0)})
+	stream, err := (&http.Client{Transport: transport}).Do(req)
+	if err != nil || stream.StatusCode != http.StatusOK {
+		t.Fatalf("open original-only stream failed: %v", err)
+	}
+	defer stream.Body.Close()
+	scanner := bufio.NewScanner(stream.Body)
+	readStatus := func() string {
+		t.Helper()
+		for scanner.Scan() {
+			line := scanner.Text()
+			if !strings.HasPrefix(line, "data: {") {
+				continue
+			}
+			var value struct {
+				Variants map[string]struct {
+					Status string `json:"status"`
+				} `json:"variants"`
+			}
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &value); err != nil {
+				t.Fatal(err)
+			}
+			return value.Variants["DISPLAY"].Status
+		}
+		t.Fatalf("original-only stream ended before an update: %v", scanner.Err())
+		return ""
+	}
+	if status := readStatus(); status != "NONE" {
+		t.Fatalf("deferred DISPLAY status = %s, want NONE", status)
+	}
 	if err := tx.Rollback(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -465,6 +570,9 @@ func TestApprovedOriginalOnlyGalleryDoesNotWaitForDisplayDuringPurge(t *testing.
 	}
 	release()
 	release = func() {}
+	if status := readStatus(); status != "DEBOUNCING" {
+		t.Fatalf("retried DISPLAY status = %s, want DEBOUNCING", status)
+	}
 	guest.Get(path).AssertStatus(200)
 	var created bool
 	if err := f.app.DB.QueryRow(f.ctx, `SELECT EXISTS(SELECT 1 FROM download_job WHERE "eventId"=$1 AND quality='DISPLAY')`, f.event).Scan(&created); err != nil || !created {

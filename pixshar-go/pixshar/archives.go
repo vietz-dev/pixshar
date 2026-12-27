@@ -3,6 +3,7 @@ package pixshar
 import (
 	"errors"
 	"fmt"
+	"maps"
 
 	"github.com/jackc/pgx/v5"
 	"go.laravel.com/web"
@@ -64,7 +65,7 @@ func ensureDisplay(r *web.Request, id string) error {
 	return err
 }
 
-func guestArchives(r *web.Request, id string) (Object, error) {
+func guestArchiveState(r *web.Request, id string) (Object, error) {
 	display, err := archiveVariant(r, id, "DISPLAY")
 	if err != nil {
 		return nil, err
@@ -78,6 +79,48 @@ func guestArchives(r *web.Request, id string) (Object, error) {
 		value[key] = item
 	}
 	return value, nil
+}
+
+func signGuestArchives(r *web.Request, state Object) (Object, error) {
+	value := maps.Clone(state)
+	variants := make(Object)
+	for quality, raw := range state["variants"].(Object) {
+		variant := maps.Clone(raw.(Object))
+		parts := variant["parts"].([]Object)
+		signed := make([]Object, 0, len(parts))
+		base := safeFilename(r.PathValue("slug"))
+		if quality == "DISPLAY" {
+			base += "-kompakt"
+		}
+		for _, part := range parts {
+			copy := maps.Clone(part)
+			name := base + ".zip"
+			if len(parts) > 1 {
+				name = fmt.Sprintf("%s-part-%d-of-%d.zip", base, part["index"].(int), len(parts))
+			}
+			url, err := From(r).getURL(r, part["url"].(string), name)
+			if err != nil {
+				return nil, err
+			}
+			copy["url"] = url
+			signed = append(signed, copy)
+		}
+		variant["parts"] = signed
+		variants[quality] = variant
+	}
+	value["variants"] = variants
+	for key, item := range variants["DISPLAY"].(Object) {
+		value[key] = item
+	}
+	return value, nil
+}
+
+func guestArchives(r *web.Request, id string) (Object, error) {
+	state, err := guestArchiveState(r, id)
+	if err != nil {
+		return nil, err
+	}
+	return signGuestArchives(r, state)
 }
 
 func archiveVariant(r *web.Request, id, quality string) (Object, error) {
@@ -105,10 +148,6 @@ func archiveVariant(r *web.Request, id, quality string) (Object, error) {
 			count++
 		}
 	}
-	base := safeFilename(r.PathValue("slug"))
-	if quality == "DISPLAY" {
-		base += "-kompakt"
-	}
 	payload := make([]Object, 0, count)
 	var size int64
 	photoCount := 0
@@ -121,19 +160,11 @@ func archiveVariant(r *web.Request, id, quality string) (Object, error) {
 		if !validObjectKey(id, part.Key) {
 			return nil, errors.New("archive key outside event scope")
 		}
-		name := base + ".zip"
-		if count > 1 {
-			name = fmt.Sprintf("%s-part-%d-of-%d.zip", base, part.Index, count)
-		}
-		url, err := a.getURL(r, part.Key, name)
-		if err != nil {
-			return nil, err
-		}
 		stale := part.Status == "STALE"
 		building = building || stale
 		size += part.Size
 		photoCount += part.PhotoCount
-		payload = append(payload, Object{"index": part.Index, "url": url, "sizeBytes": part.Size, "photoCount": part.PhotoCount,
+		payload = append(payload, Object{"index": part.Index, "url": part.Key, "sizeBytes": part.Size, "photoCount": part.PhotoCount,
 			"membershipSig": part.Signature, "rebuilding": stale})
 	}
 	status := "NONE"

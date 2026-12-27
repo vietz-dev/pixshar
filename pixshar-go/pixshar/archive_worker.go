@@ -103,15 +103,9 @@ type archivePlan struct {
 }
 
 func (a *App) archiveParts(ctx context.Context, job string) ([]archivePart, error) {
-	return a.archivePartsVisible(ctx, job, "")
-}
-
-func (a *App) archivePartsVisible(ctx context.Context, job, event string) ([]archivePart, error) {
 	rows, err := a.DB.Query(ctx, `SELECT p.id,p."partIndex",p.key,p."sizeBytes",p.status,p."membershipSig",p.generation,p."photoCount",
       ARRAY(SELECT "photoId" FROM download_archive_part_entry WHERE "partId"=p.id ORDER BY "photoId")
-      FROM download_archive_part p WHERE p."jobId"=$1
-        AND ($2='' OR NOT EXISTS (SELECT 1 FROM pixshar_archive_privacy WHERE event_id=$2))
-      ORDER BY p."partIndex"`, job, event)
+      FROM download_archive_part p WHERE p."jobId"=$1 ORDER BY p."partIndex"`, job)
 	if err != nil {
 		return nil, err
 	}
@@ -121,6 +115,21 @@ func (a *App) archivePartsVisible(ctx context.Context, job, event string) ([]arc
 		if err == nil {
 			markArchiveProgress(ctx)
 		}
+		return p, err
+	})
+}
+
+func (a *App) archivePartsVisible(ctx context.Context, job, event string) ([]archivePart, error) {
+	rows, err := a.DB.Query(ctx, `SELECT p.id,p."partIndex",p.key,p."sizeBytes",p.status,p."membershipSig",p.generation,p."photoCount"
+        FROM download_archive_part p WHERE p."jobId"=$1
+        AND NOT EXISTS (SELECT 1 FROM pixshar_archive_privacy WHERE event_id=$2)
+        ORDER BY p."partIndex"`, job, event)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (archivePart, error) {
+		var p archivePart
+		err := row.Scan(&p.ID, &p.Index, &p.Key, &p.Size, &p.Status, &p.Signature, &p.Generation, &p.PhotoCount)
 		return p, err
 	})
 }
