@@ -32,7 +32,7 @@ case "${1:-}" in
       DATABASE_URL="$PIXSHAR_WORKER_DATABASE_URL" go -C pixshar-go test -race -count=1 ./...
     ;;
   image)
-    docker build -t "$image" .
+    BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker build -t "$image" .
     CGO_ENABLED=0 go -C pixshar-go test -c -o "$output/pixshar-worker.test" ./pixshar
     PIXSHAR_WORKER_TEST=1 DATABASE_URL="$PIXSHAR_WORKER_DATABASE_URL" \
       docker run --rm --network host --add-host pixshar-ci.localhost:127.0.0.1 --memory=512m --cpus=1 \
@@ -82,8 +82,8 @@ case "${1:-}" in
     "${compose[@]}" down -v --remove-orphans
     ;;
   all)
-    trap '"$0" clean' EXIT
-    for step in dependencies lint build services race image journeys helm; do "$0" "$step"; done
+    trap './scripts/ci-gate.sh clean' EXIT
+    for step in dependencies lint build services race image journeys helm; do ./scripts/ci-gate.sh "$step"; done
     ;;
   *) echo "Usage: $0 {dependencies|lint|build|services|race|image|journeys|helm|bundle|clean|all}" >&2; exit 2 ;;
 esac

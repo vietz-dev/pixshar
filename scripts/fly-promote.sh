@@ -12,8 +12,9 @@ artifacts=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/artifact
 jq -e 'type == "array" and all(.[]; .artifacts | type == "array")' <<<"$artifacts" >/dev/null
 previous=""
 while IFS=$'\t' read -r run name; do
-  [[ "$run" =~ ^[0-9]+$ && "$name" =~ ^fly-deploy-record-[0-9]+-[0-9]+$ ]] || continue
-  info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run")
+  [[ "$run" =~ ^[0-9]+$ && "$name" =~ ^fly-deploy-record-${run}-([0-9]+)$ ]] || continue
+  attempt=${BASH_REMATCH[1]}
+  info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt")
   if ! jq -e '.event == "push" and .head_branch == "main" and .status == "completed" and .conclusion == "success" and .path == ".github/workflows/ci.yml"' <<<"$info" >/dev/null; then
     continue
   fi

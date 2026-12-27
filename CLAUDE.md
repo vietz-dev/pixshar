@@ -28,7 +28,7 @@ go -C pixshar-go vet ./...
 go -C pixshar-go test -race ./...
 ```
 
-The full gate additionally runs the API and browser suites against disposable PostgreSQL and S3-compatible services, tests the 512 MiB worker envelope, builds the production image, and lints/renders Helm. `.github/workflows/ci.yml` and `tests/ci-compose.yml` define the complete environment and commands. The tests share live services, so run each suite serially and use a fresh web process between suites to clear per-process rate limits.
+The full gate additionally runs the API and browser suites against disposable PostgreSQL and S3-compatible services, tests the 512 MiB worker envelope, builds the production image, and lints/renders Helm. `.github/workflows/verify.yml`, `scripts/ci-gate.sh`, `scripts/ci-env.sh`, and `tests/ci-compose.yml` define the complete environment and commands. The tests share live services, so run each suite serially and use a fresh web process between suites to clear per-process rate limits.
 
 See `README.md` for local startup and migration. Drain old writers before running `pixshar:adopt-legacy-jobs --legacy-drained`; do not run it against a live installation without an explicit cutover plan and verified backups.
 
