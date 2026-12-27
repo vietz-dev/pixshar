@@ -104,7 +104,7 @@ func TestApprovedArchiveRetriesInterruptedStorageRead(t *testing.T) {
 	if status != "DEBOUNCING" {
 		t.Fatalf("archive status after interrupted read = %s, want DEBOUNCING", status)
 	}
-	if _, err := f.app.DB.Exec(ctx, `UPDATE download_job SET "debounceUntil"=now() WHERE "eventId"=$1 AND quality='DISPLAY'`, f.event); err != nil {
+	if _, err := f.app.DB.Exec(ctx, `UPDATE download_job SET "debounceUntil"=now()-interval '1 second' WHERE "eventId"=$1 AND quality='DISPLAY'`, f.event); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.app.workArchive(ctx); err != nil {
@@ -269,7 +269,7 @@ func TestApprovedArchiveFinishesWhilePhotosArrive(t *testing.T) {
 	if status != "DEBOUNCING" || members != 1 {
 		t.Fatalf("first archive status %s, members %d; want DEBOUNCING and 1", status, members)
 	}
-	if _, err := f.app.DB.Exec(ctx, `UPDATE download_job SET "debounceUntil"=now() WHERE "eventId"=$1 AND quality='DISPLAY'`, f.event); err != nil {
+	if _, err := f.app.DB.Exec(ctx, `UPDATE download_job SET "debounceUntil"=now()-interval '1 second' WHERE "eventId"=$1 AND quality='DISPLAY'`, f.event); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.app.workArchive(ctx); err != nil {
