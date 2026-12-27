@@ -44,6 +44,7 @@ func (a *App) Migrate(ctx context.Context) error {
 			}
 		}
 		_, err := tx.Exec(ctx, `
+            ALTER TABLE event ADD COLUMN IF NOT EXISTS native_gallery_password_version bigint NOT NULL DEFAULT 0;
             ALTER TABLE photo ADD COLUMN IF NOT EXISTS native_ready_at timestamp,
                 ADD COLUMN IF NOT EXISTS native_claim text,
                 ADD COLUMN IF NOT EXISTS native_lease_until timestamp,

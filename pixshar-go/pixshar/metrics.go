@@ -40,7 +40,7 @@ func (a *App) OpenMetrics() (*http.Server, error) {
 	if a.MetricsPort == 0 {
 		return nil, nil
 	}
-	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(a.MetricsPort)))
+	listener, err := net.Listen("tcp", net.JoinHostPort(a.MetricsHost, strconv.Itoa(a.MetricsPort)))
 	if err != nil {
 		return nil, err
 	}

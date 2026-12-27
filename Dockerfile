@@ -5,7 +5,7 @@ RUN npm ci
 COPY pixshar-go/frontend/ ./
 RUN npm run build -- --outDir /out/build --emptyOutDir
 
-FROM golang:1.27.4-bookworm AS build
+FROM golang:1.27.5-bookworm AS build
 WORKDIR /src
 COPY pixshar-go/go.mod pixshar-go/go.sum ./
 RUN go mod download

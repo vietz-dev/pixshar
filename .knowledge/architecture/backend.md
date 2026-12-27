@@ -16,7 +16,7 @@ The standalone Go binary serves both the Inertia frontend and API. Its compiled 
 
 # Live updates
 
-SSE endpoints provide photo and archive updates. The current implementation polls gallery state per viewer; it does not use a shared PostgreSQL notification fan-out. Connection limits are per process.
+SSE endpoints provide photo and archive updates. Each web process shares one photo-state watcher per active gallery and notifies its photo streams when the snapshot changes. Archive status still polls per stream. Stream slots and the per-guest session limit are per process.
 
 # Input and responses
 

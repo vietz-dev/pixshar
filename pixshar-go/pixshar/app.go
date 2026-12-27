@@ -7,6 +7,8 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -26,17 +28,21 @@ type Object = map[string]any
 type App struct {
 	ops                                                 metrics
 	MetricsPort                                         int
+	MetricsHost                                         string
 	DB                                                  *pgxpool.Pool
 	S3                                                  *s3.Client
 	Browser                                             *s3.PresignClient
 	Bucket, Secret, EncryptionKey, Origin, CookiePrefix string
-	Secure                                              bool
+	Secure, FlyClientIP                                 bool
 	HashSlots                                           chan struct{}
 	StreamSlots                                         chan struct{}
+	liveMu                                              sync.Mutex
+	livePhotos                                          map[string]*photoSnapshot
+	guestStreams                                        map[[32]byte]int
 	limitsMu                                            sync.Mutex
 	limits                                              map[string]quota
 	sweptAt                                             time.Time
-	initErr                                             error
+	initErr, settingsErr                                error
 	Tool, AdminEmail, AdminPassword                     string
 	PartBytes                                           int64
 	DebounceMax                                         time.Duration
@@ -57,14 +63,15 @@ func New(env *config.Env) *App {
 		})
 	}
 	app := &App{
-		MetricsPort: env.Int("PIXSHAR_METRICS_PORT", 0),
-		ops:         metrics{counts: map[string]uint64{}, seconds: map[string]float64{}},
+		settingsErr: validateRuntime(env),
+		MetricsPort: env.Int("PIXSHAR_METRICS_PORT", 0), MetricsHost: env.String("PIXSHAR_METRICS_HOST", "127.0.0.1"),
+		ops: metrics{counts: map[string]uint64{}, seconds: map[string]float64{}},
 
 		S3: client(endpoint), Browser: s3.NewPresignClient(client(public)), Bucket: env.String("S3_BUCKET", ""),
 		Secret: env.String("BETTER_AUTH_SECRET", ""), EncryptionKey: env.String("GALLERY_ENCRYPTION_KEY", ""),
 		Origin: strings.TrimRight(env.String("APP_URL", ""), "/"), CookiePrefix: env.String("PIXSHAR_COOKIE_PREFIX", ""),
-		Secure: env.Bool("PIXSHAR_SECURE_COOKIES", true), HashSlots: make(chan struct{}, 4), StreamSlots: make(chan struct{}, 128),
-		limits: make(map[string]quota), Tool: env.String("PIXSHAR_MAGICK", "magick"), AdminEmail: env.String("ADMIN_EMAIL", ""),
+		Secure: env.Bool("PIXSHAR_SECURE_COOKIES", true), FlyClientIP: env.Bool("PIXSHAR_FLY_CLIENT_IP", false), HashSlots: make(chan struct{}, 4), StreamSlots: make(chan struct{}, 128),
+		limits: make(map[string]quota), livePhotos: make(map[string]*photoSnapshot), guestStreams: make(map[[32]byte]int), Tool: env.String("PIXSHAR_MAGICK", "magick"), AdminEmail: env.String("ADMIN_EMAIL", ""),
 		AdminPassword: env.String("ADMIN_PASSWORD", ""), PartBytes: int64(env.Int("DOWNLOAD_MAX_PART_BYTES", 2147483648)),
 		Debounce:    time.Duration(env.Int("DOWNLOAD_DEBOUNCE_SECONDS", 60)) * time.Second,
 		DebounceMax: time.Duration(env.Int("DOWNLOAD_MAX_WAIT_SECONDS", 120)) * time.Second,
@@ -92,9 +99,35 @@ func New(env *config.Env) *App {
 	return app
 }
 
+func validateRuntime(env *config.Env) error {
+	for _, name := range []string{"APP_URL", "GALLERY_ENCRYPTION_KEY", "S3_ENDPOINT", "S3_ACCESS_KEY", "S3_SECRET_KEY", "S3_BUCKET", "S3_REGION"} {
+		if strings.TrimSpace(env.String(name, "")) == "" {
+			return errors.New(name + " is required")
+		}
+	}
+	for _, name := range []string{"APP_URL", "S3_ENDPOINT", "S3_PUBLIC_ENDPOINT"} {
+		value := env.String(name, "")
+		if name == "S3_PUBLIC_ENDPOINT" && value == "" {
+			continue
+		}
+		parsed, err := url.Parse(value)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || (name == "APP_URL" && parsed.Path != "" && parsed.Path != "/") {
+			return errors.New("invalid " + name)
+		}
+	}
+	key, err := hex.DecodeString(env.String("GALLERY_ENCRYPTION_KEY", ""))
+	if err != nil || len(key) != 32 {
+		return errors.New("invalid GALLERY_ENCRYPTION_KEY")
+	}
+	return nil
+}
+
 func (a *App) Check() error {
 	if a.initErr != nil {
 		return a.initErr
+	}
+	if a.settingsErr != nil {
+		return a.settingsErr
 	}
 	if len(a.Secret) < 32 {
 		return errors.New("BETTER_AUTH_SECRET must have at least 32 bytes")
@@ -196,8 +229,23 @@ func (a *App) cookie(name, value string, maxAge int) *http.Cookie {
 	return &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, Secure: a.Secure, SameSite: http.SameSiteLaxMode, MaxAge: maxAge}
 }
 
+func clientIP(r *web.Request) string {
+	if !From(r).FlyClientIP {
+		return r.IP()
+	}
+	values := r.Header.Values("Fly-Client-IP")
+	if len(values) != 1 {
+		return "invalid-fly-client-ip"
+	}
+	address, err := netip.ParseAddr(strings.TrimSpace(values[0]))
+	if err != nil {
+		return "invalid-fly-client-ip"
+	}
+	return address.Unmap().String()
+}
+
 func throttle(r *web.Request, scope string, budget int) *web.Response {
-	if From(r).take(scope+":"+r.IP(), budget, time.Minute, false) > 0 {
+	if From(r).take(scope+":"+clientIP(r), budget, time.Minute, false) > 0 {
 		return problem(429, "Too many requests. Please try again later.")
 	}
 	return nil

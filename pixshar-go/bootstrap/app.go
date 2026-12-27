@@ -35,7 +35,10 @@ func Options(env *config.Env, app *pixshar.App) laravel.Options {
 			return app
 		},
 		Middleware: func(m *laravel.Middleware, _ *config.Config) {
-			m.Proxies = env.List("PIXSHAR_TRUSTED_PROXIES")
+			m.TrustedProxies = env.List("PIXSHAR_TRUSTED_PROXIES")
+			if app.FlyClientIP {
+				m.TrustedHeaders = []string{"X-Forwarded-Proto"}
+			}
 			m.Remove(middleware.TrimStrings{}, middleware.ConvertEmptyStrings{}, middleware.ValidateCSRFToken{})
 			m.API.Append(web.MiddlewareFunc(pixshar.AuthRateLimit))
 			m.Global.Append(web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
