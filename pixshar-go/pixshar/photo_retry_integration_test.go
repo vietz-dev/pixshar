@@ -183,17 +183,27 @@ func TestApprovedDamagedPhotoFailsFinally(t *testing.T) {
 }
 
 func TestApprovedCorruptSupportedFormatsFailFinally(t *testing.T) {
-	f := newPhotoRetryFixture(t)
-	input := filepath.Join("testdata", "bell-48mp.jpg")
 	for _, format := range []string{"png", "webp", "heic"} {
 		t.Run(format, func(t *testing.T) {
-			file := filepath.Join(t.TempDir(), "photo."+format)
-			if _, err := f.app.imageCommand(f.ctx, "jpg:"+input, "-resize", "100x100", file); err != nil {
-				t.Fatalf("convert real photo to %s: %v", format, err)
+			// An older pending photo can be reclaimed before the next format's photo.
+			f := newPhotoRetryFixture(t)
+			file := filepath.Join("testdata", "bell-100px.heic")
+			if format != "heic" {
+				file = filepath.Join(t.TempDir(), "photo."+format)
+				if _, err := f.app.imageCommand(f.ctx, "jpg:testdata/bell-48mp.jpg", "-resize", "100x100", file); err != nil {
+					t.Fatalf("convert real photo to %s: %v", format, err)
+				}
+			}
+			kind, err := f.app.inspectPhoto(f.ctx, file)
+			if err != nil || kind != format {
+				t.Fatalf("fixture format = %q, want %q; inspection error: %v", kind, format, err)
 			}
 			data, err := os.ReadFile(file)
-			if err != nil || len(data) <= 100 {
-				t.Fatalf("read converted photo: %v", err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(data) <= 100 {
+				t.Fatal("fixture is too small to truncate to 100 bytes")
 			}
 			photo, key := f.addPhoto(t)
 			f.put(t, key, data[:100])
