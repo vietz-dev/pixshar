@@ -14,6 +14,6 @@ Two photo processors run per worker. ImageMagick is limited per command to 96 Mi
 
 # Retry and recovery
 
-Temporary converter, filesystem and object-store failures return the photo to `PENDING` with bounded backoff instead of exhausting a fixed attempt count. Positively identified invalid image data is marked `FAILED`. On older ImageMagick releases, a PNG read exception is final only when the decoder also reports a short byte count. Generic or incomplete diagnostics stay retryable. Expired claims can be reclaimed after a crash. Staged originals are checked again before publication, including size and SHA-256; a mismatch stays pending for recovery rather than publishing unverified bytes.
+Temporary converter, filesystem and object-store failures return the photo to `PENDING` with bounded backoff instead of exhausting a fixed attempt count. Positively identified invalid image data is marked `FAILED`. When an older decoder reports a PNG short read or returns no image without a cause, the worker checks the local PNG or HEIC container for truncation. An inconclusive or incomplete diagnostic stays retryable. Expired claims can be reclaimed after a crash. Staged originals are checked again before publication, including size and SHA-256; a mismatch stays pending for recovery rather than publishing unverified bytes.
 
 Upload reservation probes and object cleanup also run in the worker. Before adopting old queued deliveries, stop legacy writers and run `pixshar:adopt-legacy-jobs --legacy-drained`.

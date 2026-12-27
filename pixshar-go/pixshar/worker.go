@@ -309,13 +309,14 @@ func (a *App) imageCommand(ctx context.Context, args ...string) ([]byte, error) 
 			return nil, fmt.Errorf("%w: truncated JPEG data", invalidImage)
 		}
 		if err != nil {
-			if diagnostic.pngShortRead() {
-				return nil, fmt.Errorf("%w: truncated PNG data", invalidImage)
-			}
 			for _, marker := range []string{"corrupt jpeg data", "insufficient image data", "improper image header", "corrupt image", "unexpected end-of-file", "invalid jpeg file structure", "bogus marker length", "unsupported marker", "crc error"} {
 				if strings.Contains(diagnosticText, marker) {
 					return nil, fmt.Errorf("%w: decoder rejected image", invalidImage)
 				}
+			}
+			if diagnostic.pngShortRead() || (strings.Contains(diagnosticText, "no images defined") &&
+				!strings.Contains(strings.TrimSpace(diagnosticText), "\n")) {
+				return nil, fmt.Errorf("%w: %w", errNoDecodedImage, err)
 			}
 		}
 	}
@@ -357,7 +358,7 @@ func (a *App) inspectPhoto(ctx context.Context, input string) (string, error) {
 	}
 	dimensions, err := a.imageCommand(ctx, "-ping", kind+":"+input+"[0]", "-format", "%w %h", "info:")
 	if err != nil {
-		return "", err
+		return "", confirmPhotoTruncation(err, kind, input)
 	}
 	fields := strings.Fields(string(dimensions))
 	if len(fields) != 2 {
@@ -380,7 +381,8 @@ func (a *App) renderVariants(ctx context.Context, input, dir string) (photoVaria
 		"-strip", "-resize", "1920x1920", "-quality", "85", "-write", v.Display,
 		"-resize", "400x400", "-quality", "80", "-write", v.Thumb, "-resize", "20x20>", "-quality", "45", "jpeg:-")
 	if err != nil {
-		return v, err
+		kind, path, _ := strings.Cut(input, ":")
+		return v, confirmPhotoTruncation(err, kind, path)
 	}
 	v.Placeholder = "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(placeholder)
 	return v, nil

@@ -20,6 +20,17 @@ func TestImageDiagnosticRequiresEvidenceOfPNGShortRead(t *testing.T) {
 	}
 }
 
+func TestConfirmPhotoTruncationKeepsCompleteHEICRetryable(t *testing.T) {
+	const photo = "testdata/bell-100px.heic"
+	if _, err := os.Stat(photo); err != nil {
+		t.Fatal(err)
+	}
+	err := confirmPhotoTruncation(errNoDecodedImage, "heic", photo)
+	if err != errNoDecodedImage {
+		t.Fatalf("complete HEIC with a generic decoder failure returned %v, want the original retryable error", err)
+	}
+}
+
 func TestImageCommandKeepsUnprovenFailuresRetryable(t *testing.T) {
 	tool := os.Getenv("PIXSHAR_TEST_MAGICK")
 	if tool == "" {
