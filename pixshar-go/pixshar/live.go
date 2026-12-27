@@ -285,7 +285,11 @@ func ArchiveStream(r *web.Request, id string) *web.Response {
 			if err != nil {
 				return nil, err
 			}
-			snapshot = []Object{display, current}
+			var pending bool
+			if err := From(r).DB.QueryRow(r, `SELECT EXISTS(SELECT 1 FROM pixshar_archive_privacy WHERE event_id=$1)`, id).Scan(&pending); err != nil {
+				return nil, err
+			}
+			snapshot = []any{display, current, pending}
 		}
 		if reflect.DeepEqual(snapshot, previous) {
 			return nil, nil

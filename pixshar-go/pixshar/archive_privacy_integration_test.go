@@ -1,11 +1,15 @@
 package pixshar
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +28,8 @@ type partialArchiveDelete struct {
 	bucket   string
 	deleted  string
 	survivor string
+	paused   chan struct{}
+	resume   chan struct{}
 }
 
 func (c partialArchiveDelete) Do(r *http.Request) (*http.Response, error) {
@@ -32,6 +38,12 @@ func (c partialArchiveDelete) Do(r *http.Request) (*http.Response, error) {
 	}
 	if _, err := c.client.DeleteObject(r.Context(), &s3.DeleteObjectInput{Bucket: &c.bucket, Key: &c.deleted}); err != nil {
 		return nil, err
+	}
+	close(c.paused)
+	select {
+	case <-c.resume:
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
 	}
 	body := fmt.Sprintf(`<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Deleted><Key>%s</Key></Deleted><Error><Key>%s</Key><Code>AccessDenied</Code></Error></DeleteResult>`, c.deleted, c.survivor)
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/xml"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
@@ -134,34 +146,7 @@ func TestApprovedArchivePrivacyReconcilesRolledBackPartialPurge(t *testing.T) {
 	if _, err := f.app.DB.Exec(f.ctx, `DELETE FROM pixshar_object_cleanup WHERE key=$1`, survivor); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.app.DB.Exec(f.ctx, `UPDATE download_archive_part SET key=$2,status='READY' WHERE id=$1`, partIDs[0], survivor); err != nil {
-		t.Fatal(err)
-	}
-	originalClient := f.app.S3
-	options := originalClient.Options()
-	options.HTTPClient = partialArchiveDelete{client: originalClient, bucket: f.app.Bucket, deleted: purged, survivor: survivor}
-	f.app.S3 = s3.New(options)
-	client.Delete("/api/events/" + f.event + "/photos/" + first).AssertStatus(500)
-	f.app.S3 = originalClient
-	signedPurged, err := f.app.Browser.PresignGetObject(f.ctx, &s3.GetObjectInput{Bucket: &f.app.Bucket, Key: &purged})
-	if err != nil {
-		t.Fatal(err)
-	}
-	purgedResponse, err := http.Get(signedPurged.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = purgedResponse.Body.Close()
-	if purgedResponse.StatusCode != http.StatusNotFound {
-		t.Fatalf("partially purged object returned HTTP %d, want 404", purgedResponse.StatusCode)
-	}
-	if _, err := f.app.S3.HeadObject(f.ctx, &s3.HeadObjectInput{Bucket: &f.app.Bucket, Key: &survivor}); err != nil {
-		t.Fatal(err)
-	}
-	client.Get("/api/gallery/event/download").AssertStatus(200).AssertJSONCount("variants.DISPLAY.parts", 1)
-	if err := f.app.DB.QueryRow(f.ctx, `SELECT EXISTS(SELECT 1 FROM pixshar_object_cleanup WHERE key=$1 AND NOT prefix)`, survivor).Scan(&queued); err != nil || !queued {
-		t.Fatalf("partially purged survivor cleanup queued = %v, error %v", queued, err)
-	}
+	exerciseArchiveOverlap(t, f, job, partIDs[0], first, purged, survivor)
 	for _, single := range []bool{true, false} {
 		if _, err := f.app.S3.PutObject(f.ctx, &s3.PutObjectInput{Bucket: &f.app.Bucket, Key: &keys[0], Body: bytes.NewReader(affectedArchive)}); err != nil {
 			t.Fatal(err)
@@ -208,5 +193,205 @@ func TestApprovedArchivePrivacyReconcilesRolledBackPartialPurge(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = object.Body.Close()
+	}
+}
+
+func exerciseArchiveOverlap(t *testing.T, f *photoRetryFixture, job, affectedPart, photo, purged, survivor string) {
+	t.Helper()
+	if _, err := f.app.DB.Exec(f.ctx, `UPDATE download_archive_part SET key=$2,status='READY' WHERE id=$1`, affectedPart, purged); err != nil {
+		t.Fatal(err)
+	}
+	survivorPart := ID()
+	if _, err := f.app.DB.Exec(f.ctx, `INSERT INTO download_archive_part(id,"jobId","partIndex",key,"sizeBytes",status,"membershipSig",generation,"photoCount","createdAt","updatedAt") VALUES($1,$2,3,$3,1,'READY','fixture',1,1,now(),now())`, survivorPart, job, survivor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.DB.Exec(f.ctx, `INSERT INTO download_archive_part_entry(id,"partId","photoId") VALUES($1,$2,$3)`, ID(), survivorPart, photo); err != nil {
+		t.Fatal(err)
+	}
+	original := f.app.S3
+	paused, resume := make(chan struct{}), make(chan struct{})
+	options := original.Options()
+	options.HTTPClient = partialArchiveDelete{client: original, bucket: f.app.Bucket, deleted: purged, survivor: survivor, paused: paused, resume: resume}
+	f.app.S3 = s3.New(options)
+	defer func() { f.app.S3 = original }()
+	env := config.ReadEnv(".").With(map[string]string{"APP_ENV": "testing", "DATABASE_URL": ""})
+	app, err := laravel.New(laravel.Options{Env: env, Services: func(*config.Env, *laravel.App) any { return f.app }, Routes: laravel.Routes{API: func(r *routing.Router, _ *config.Config) {
+		r.Delete("/events/{event}/photos/{photo}", func(r *web.Request) *web.Response { return DeletePhotos(r, r.PathValue("event")) })
+		r.Get("/gallery/{slug}/download", Guest(GuestArchives))
+		r.Get("/gallery/{slug}/download/stream", Guest(ArchiveStream)).Timeout(0)
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	server := httptest.NewServer(app)
+	defer server.Close()
+	_, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "http://pixshar-archive-test.localhost:" + port
+	transport := &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+	}}
+	defer transport.CloseIdleConnections()
+	httpClient := &http.Client{Transport: transport}
+	ctx, cancel := context.WithTimeout(f.ctx, 20*time.Second)
+	defer cancel()
+	request := func(method, path string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, base+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.AddCookie(&http.Cookie{Name: f.app.CookiePrefix + "gallery_" + f.event, Value: f.app.galleryToken(f.event, 0)})
+		response, err := httpClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	path := "/api/gallery/" + f.event + "/download"
+	stream := request(http.MethodGet, path+"/stream")
+	if stream.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(stream.Body)
+		t.Fatalf("authenticated archive stream returned %d: %s", stream.StatusCode, body)
+	}
+	defer stream.Body.Close()
+	scanner := bufio.NewScanner(stream.Body)
+	readParts := func() []struct {
+		URL string `json:"url"`
+	} {
+		t.Helper()
+		for scanner.Scan() {
+			line := scanner.Text()
+			if !strings.HasPrefix(line, "data: ") || !strings.HasPrefix(strings.TrimPrefix(line, "data: "), "{") {
+				continue
+			}
+			var value struct {
+				Variants map[string]struct {
+					Parts []struct {
+						URL string `json:"url"`
+					} `json:"parts"`
+				} `json:"variants"`
+			}
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &value); err != nil {
+				t.Fatal(err)
+			}
+			return value.Variants["DISPLAY"].Parts
+		}
+		t.Fatalf("archive stream ended before an update: %v", scanner.Err())
+		return nil
+	}
+	initial := readParts()
+	if len(initial) != 3 {
+		t.Fatalf("initial archive stream has %d parts, want 3", len(initial))
+	}
+	var deadURL string
+	for _, part := range initial {
+		if strings.Contains(part.URL, "/archive/purged.zip?") {
+			deadURL = part.URL
+		}
+	}
+	if deadURL == "" {
+		t.Fatal("initial stream did not contain the archive selected for deletion")
+	}
+	deleteDone := make(chan int, 1)
+	go func() {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodDelete, base+"/api/events/"+f.event+"/photos/"+photo, nil)
+		response, err := httpClient.Do(req)
+		if err != nil {
+			deleteDone <- 0
+			return
+		}
+		defer response.Body.Close()
+		deleteDone <- response.StatusCode
+	}()
+	defer func() {
+		select {
+		case <-resume:
+		default:
+			close(resume)
+		}
+	}()
+	select {
+	case <-paused:
+	case <-ctx.Done():
+		t.Fatal("partial purge did not reach the storage failure")
+	}
+	dead, err := http.Get(deadURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = dead.Body.Close()
+	if dead.StatusCode != http.StatusNotFound {
+		t.Fatalf("partially purged signed URL returned %d, want 404", dead.StatusCode)
+	}
+	guest := request(http.MethodGet, path)
+	var body struct {
+		Variants map[string]struct {
+			Parts []struct {
+				URL string `json:"url"`
+			} `json:"parts"`
+		} `json:"variants"`
+	}
+	if guest.StatusCode != http.StatusOK || json.NewDecoder(guest.Body).Decode(&body) != nil {
+		t.Fatalf("authenticated archive GET returned %d or invalid JSON", guest.StatusCode)
+	}
+	_ = guest.Body.Close()
+	if len(body.Variants["DISPLAY"].Parts) != 0 {
+		t.Fatal("authenticated archive GET returned a link while purge was in progress")
+	}
+	if parts := readParts(); len(parts) != 0 {
+		t.Fatalf("open archive stream retained %d parts during purge", len(parts))
+	}
+	close(resume)
+	if status := <-deleteDone; status != http.StatusInternalServerError {
+		t.Fatalf("partial deletion returned %d, want 500", status)
+	}
+	guest = request(http.MethodGet, path)
+	if guest.StatusCode != http.StatusOK || json.NewDecoder(guest.Body).Decode(&body) != nil {
+		t.Fatalf("archive recovery GET returned %d or invalid JSON", guest.StatusCode)
+	}
+	_ = guest.Body.Close()
+	if len(body.Variants["DISPLAY"].Parts) != 1 || strings.Contains(body.Variants["DISPLAY"].Parts[0].URL, "/archive/purged.zip?") {
+		t.Fatal("archive recovery did not retain only the unaffected part")
+	}
+	if parts := readParts(); len(parts) != 1 || strings.Contains(parts[0].URL, "/archive/purged.zip?") {
+		t.Fatal("open archive stream did not restore the unaffected part")
+	}
+	var queued bool
+	if err := f.app.DB.QueryRow(f.ctx, `SELECT EXISTS(SELECT 1 FROM pixshar_object_cleanup WHERE key=$1 AND NOT prefix)`, survivor).Scan(&queued); err != nil || !queued {
+		t.Fatalf("partially purged survivor cleanup queued = %v, error %v", queued, err)
+	}
+	lockedEvent, err := f.app.DB.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lockedEvent.Rollback(context.Background())
+	if _, err := lockedEvent.Exec(ctx, `SELECT id FROM event WHERE id=$1 FOR NO KEY UPDATE`, f.event); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodDelete, base+"/api/events/"+f.event+"/photos/"+ID(), nil)
+		response, err := httpClient.Do(req)
+		if err != nil {
+			deleteDone <- 0
+			return
+		}
+		defer response.Body.Close()
+		deleteDone <- response.StatusCode
+	}()
+	if parts := readParts(); len(parts) != 0 {
+		t.Fatal("open stream did not withdraw parts during a no-op deletion")
+	}
+	if err := lockedEvent.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if status := <-deleteDone; status != http.StatusNotFound {
+		t.Fatalf("no-op deletion returned %d, want 404", status)
+	}
+	if parts := readParts(); len(parts) != 1 {
+		t.Fatal("open stream did not restore parts after a no-op deletion")
 	}
 }
