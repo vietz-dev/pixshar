@@ -31,7 +31,7 @@ Deletes the event, all its photos, all S3 objects under `{eventId}/`, and all as
 Returns current counts: `{ total, pending, processed, failed }`. Used for the admin progress bar.
 
 ## GET /api/upload/events/:id/photos/status/stream
-The SSE stream reports photo processing status; a separate archive stream reports archive build status. The Go application currently polls PostgreSQL for changes per viewer.
+The SSE stream reports photo processing status; a separate archive stream reports archive build status. Each Go web process shares a photo watcher per active gallery; archive status still polls per stream.
 
 # Archive Control
 

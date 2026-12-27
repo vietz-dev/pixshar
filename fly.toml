@@ -1,0 +1,37 @@
+kill_signal = "SIGTERM"
+kill_timeout = 300
+
+[build]
+dockerfile = "Dockerfile"
+
+[deploy]
+release_command = "pixshar:migrate"
+
+[env]
+PIXSHAR_FLY_CLIENT_IP = "true"
+PIXSHAR_TRUSTED_PROXIES = "*"
+PIXSHAR_METRICS_HOST = "::"
+PIXSHAR_METRICS_PORT = "9091"
+
+[processes]
+web = "serve"
+worker = "pixshar:work"
+
+[http_service]
+processes = ["web"]
+internal_port = 8080
+force_https = true
+auto_stop_machines = "off"
+auto_start_machines = false
+
+[[http_service.checks]]
+method = "GET"
+path = "/up"
+interval = "15s"
+timeout = "3s"
+grace_period = "10s"
+
+[[metrics]]
+processes = ["web", "worker"]
+port = 9091
+path = "/metrics"

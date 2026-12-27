@@ -1,6 +1,7 @@
 package pixshar
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -35,13 +36,30 @@ func DeletePhotos(r *web.Request, id string) *web.Response {
 	a := From(r)
 	var count int
 	var keys []string
-	err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+	conn, release, err := a.lockArchivePrivacy(r, id)
+	if errors.Is(err, errArchivePrivacyBusy) {
+		return problem(409, "Archive privacy operation already in progress")
+	}
+	if err != nil {
+		return failure(err)
+	}
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
+	// The committed intent lets archive reads repair a purge that outlives a rollback.
+	intent := ID()
+	if _, err := conn.Exec(r, `INSERT INTO pixshar_archive_privacy(id,event_id,photo_ids) SELECT $1,id,$3 FROM event WHERE id=$2`, intent, id, input.IDs); err != nil {
+		return failure(err)
+	}
+	err = pgx.BeginFunc(r, conn, func(tx pgx.Tx) error {
 		var event string
 		if err := tx.QueryRow(r, "SELECT id FROM event WHERE id=$1 FOR UPDATE", id).Scan(&event); err != nil {
 			return err
 		}
-		rows, err := tx.Query(r, `DELETE FROM photo WHERE "eventId"=$1 AND id=ANY($2)
-            RETURNING id,status,"originalKey","displayKey","thumbKey"`, id, input.IDs)
+		rows, err := tx.Query(r, `SELECT id,status,"originalKey","displayKey","thumbKey" FROM photo
+            WHERE "eventId"=$1 AND id=ANY($2) FOR UPDATE`, id, input.IDs)
 		if err != nil {
 			return err
 		}
@@ -57,6 +75,27 @@ func DeletePhotos(r *web.Request, id string) *web.Response {
 		count = len(removed)
 		var published []string
 		for _, p := range removed {
+			if p.Status == "PROCESSED" {
+				published = append(published, p.ID)
+			}
+		}
+		if len(published) > 0 {
+			if err := a.scheduleArchives(r, tx, id, true); err != nil {
+				return err
+			}
+			keep, remove, err := prepareArchivePrivacy(r, tx, id, published)
+			if err != nil {
+				return err
+			}
+			// The job locks fence publication while old signed archive URLs are revoked.
+			if err := a.purgeArchiveObjects(r, id, keep, remove); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(r, `DELETE FROM photo WHERE "eventId"=$1 AND id=ANY($2)`, id, input.IDs); err != nil {
+			return err
+		}
+		for _, p := range removed {
 			if err := enqueueCleanup(r, tx, id+"/"+p.ID+"/", true, 16*time.Minute); err != nil {
 				return err
 			}
@@ -68,24 +107,18 @@ func DeletePhotos(r *web.Request, id string) *web.Response {
 					keys = append(keys, key)
 				}
 			}
-			if p.Status == "PROCESSED" {
-				published = append(published, p.ID)
-			}
+		}
+		if _, err := tx.Exec(r, `DELETE FROM pixshar_archive_privacy WHERE id=$1`, intent); err != nil {
+			return err
 		}
 		if len(published) == 0 {
 			return nil
 		}
-		if _, err := tx.Exec(r, `UPDATE event SET "processedPhotoCount"=(SELECT count(*) FROM photo WHERE "eventId"=$1 AND status='PROCESSED') WHERE id=$1`, id); err != nil {
-			return err
-		}
-		if err := a.scheduleArchives(r, tx, id, true); err != nil {
-			return err
-		}
-		_, err = tx.Exec(r, `UPDATE download_archive_part p SET status='STALE' FROM download_job j
-            WHERE p."jobId"=j.id AND j."eventId"=$1 AND EXISTS(
-            SELECT 1 FROM download_archive_part_entry e WHERE e."partId"=p.id AND e."photoId"=ANY($2))`, id, published)
+		_, err = tx.Exec(r, `UPDATE event SET "processedPhotoCount"=(SELECT count(*) FROM photo WHERE "eventId"=$1 AND status='PROCESSED') WHERE id=$1`, id)
 		return err
 	})
+	release()
+	release = nil
 	if err != nil {
 		return failure(err)
 	}

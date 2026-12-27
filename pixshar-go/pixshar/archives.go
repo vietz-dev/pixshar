@@ -3,6 +3,7 @@ package pixshar
 import (
 	"errors"
 	"fmt"
+	"maps"
 
 	"github.com/jackc/pgx/v5"
 	"go.laravel.com/web"
@@ -21,7 +22,10 @@ func quality(r *web.Request) string {
 	return "ORIGINAL"
 }
 
-func archiveStatus(r *web.Request, id, quality string) (Object, error) {
+func archiveStatusBase(r *web.Request, id, quality string) (Object, error) {
+	if err := From(r).reconcileArchivePrivacy(r, id); err != nil {
+		return nil, err
+	}
 	value, err := object(r, `SELECT jsonb_build_object('quality',quality,'status',status,'photoCount',"photoCount",
         'processedPhotos',"processedPhotos",'uploadProgress',"uploadProgress",'totalSizeBytes',"totalSizeBytes",
         'partCount',"partCount",'debounceUntil',to_char("debounceUntil",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
@@ -33,10 +37,18 @@ func archiveStatus(r *web.Request, id, quality string) (Object, error) {
 	} else if err != nil {
 		return nil, err
 	}
+	value["message"] = archiveMessages[value["status"].(string)]
+	return value, nil
+}
+
+func archiveStatus(r *web.Request, id, quality string) (Object, error) {
+	value, err := archiveStatusBase(r, id, quality)
+	if err != nil {
+		return nil, err
+	}
 	var total int
 	err = From(r).DB.QueryRow(r, `SELECT count(*) FROM photo WHERE "eventId"=$1 AND status='PROCESSED'`, id).Scan(&total)
 	value["totalPhotos"] = total
-	value["message"] = archiveMessages[value["status"].(string)]
 	return value, err
 }
 
@@ -54,12 +66,14 @@ func ArchiveStatus(r *web.Request, id string) *web.Response {
 func ensureDisplay(r *web.Request, id string) error {
 	a := From(r)
 	_, err := a.DB.Exec(r, `INSERT INTO download_job(id,"eventId",quality,status,"debounceUntil","debounceStartedAt","createdAt","updatedAt")
-        VALUES ($1,$2,'DISPLAY','DEBOUNCING',now()+make_interval(secs=>$3),now(),now(),now())
+        SELECT $1,$2,'DISPLAY','DEBOUNCING',now()+make_interval(secs=>$3),now(),now(),now()
+        WHERE NOT EXISTS (SELECT 1 FROM download_job WHERE "eventId"=$2 AND quality='DISPLAY')
+          AND pg_try_advisory_xact_lock(hashtextextended($2, 68423991))
         ON CONFLICT("eventId",quality) DO NOTHING`, ID(), id, a.Debounce.Seconds())
 	return err
 }
 
-func guestArchives(r *web.Request, id string) (Object, error) {
+func guestArchiveState(r *web.Request, id string) (Object, error) {
 	display, err := archiveVariant(r, id, "DISPLAY")
 	if err != nil {
 		return nil, err
@@ -75,6 +89,48 @@ func guestArchives(r *web.Request, id string) (Object, error) {
 	return value, nil
 }
 
+func signGuestArchives(r *web.Request, state Object) (Object, error) {
+	value := maps.Clone(state)
+	variants := make(Object)
+	for quality, raw := range state["variants"].(Object) {
+		variant := maps.Clone(raw.(Object))
+		parts := variant["parts"].([]Object)
+		signed := make([]Object, 0, len(parts))
+		base := safeFilename(r.PathValue("slug"))
+		if quality == "DISPLAY" {
+			base += "-kompakt"
+		}
+		for _, part := range parts {
+			copy := maps.Clone(part)
+			name := base + ".zip"
+			if len(parts) > 1 {
+				name = fmt.Sprintf("%s-part-%d-of-%d.zip", base, part["index"].(int), len(parts))
+			}
+			url, err := From(r).getURL(r, part["url"].(string), name)
+			if err != nil {
+				return nil, err
+			}
+			copy["url"] = url
+			signed = append(signed, copy)
+		}
+		variant["parts"] = signed
+		variants[quality] = variant
+	}
+	value["variants"] = variants
+	for key, item := range variants["DISPLAY"].(Object) {
+		value[key] = item
+	}
+	return value, nil
+}
+
+func guestArchives(r *web.Request, id string) (Object, error) {
+	state, err := guestArchiveState(r, id)
+	if err != nil {
+		return nil, err
+	}
+	return signGuestArchives(r, state)
+}
+
 func archiveVariant(r *web.Request, id, quality string) (Object, error) {
 	a := From(r)
 	var job string
@@ -86,11 +142,11 @@ func archiveVariant(r *web.Request, id, quality string) (Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	state, err := archiveStatus(r, id, quality)
+	state, err := archiveStatusBase(r, id, quality)
 	if err != nil {
 		return nil, err
 	}
-	parts, err := a.archiveParts(r, job)
+	parts, err := a.archivePartsVisible(r, job, id)
 	if err != nil {
 		return nil, err
 	}
@@ -99,10 +155,6 @@ func archiveVariant(r *web.Request, id, quality string) (Object, error) {
 		if part.Key != "" {
 			count++
 		}
-	}
-	base := safeFilename(r.PathValue("slug"))
-	if quality == "DISPLAY" {
-		base += "-kompakt"
 	}
 	payload := make([]Object, 0, count)
 	var size int64
@@ -116,19 +168,11 @@ func archiveVariant(r *web.Request, id, quality string) (Object, error) {
 		if !validObjectKey(id, part.Key) {
 			return nil, errors.New("archive key outside event scope")
 		}
-		name := base + ".zip"
-		if count > 1 {
-			name = fmt.Sprintf("%s-part-%d-of-%d.zip", base, part.Index, count)
-		}
-		url, err := a.getURL(r, part.Key, name)
-		if err != nil {
-			return nil, err
-		}
 		stale := part.Status == "STALE"
 		building = building || stale
 		size += part.Size
 		photoCount += part.PhotoCount
-		payload = append(payload, Object{"index": part.Index, "url": url, "sizeBytes": part.Size, "photoCount": part.PhotoCount,
+		payload = append(payload, Object{"index": part.Index, "url": part.Key, "sizeBytes": part.Size, "photoCount": part.PhotoCount,
 			"membershipSig": part.Signature, "rebuilding": stale})
 	}
 	status := "NONE"

@@ -266,7 +266,7 @@ func AuthRateLimit(r *web.Request, next web.Next) *web.Response {
 	case path == "request-password-reset", path == "send-verification-email", strings.HasPrefix(path, "forget-password"):
 		budget, window = 3, time.Minute
 	}
-	client := r.IP()
+	client := clientIP(r)
 	if address, err := netip.ParseAddr(client); err == nil {
 		address = address.Unmap()
 		if address.IsLoopback() {
@@ -375,7 +375,7 @@ func (a *App) issueSession(r *web.Request, sql interface {
 	token := ID()
 	err := sql.QueryRow(r, `INSERT INTO session (id,"userId",token,"expiresAt","createdAt","updatedAt","ipAddress","userAgent")
         VALUES ($1,$2,$3,now()+make_interval(secs=>$4),now(),now(),$5,$6) RETURNING token`,
-		ID(), id, token, lifetime.Seconds(), r.IP(), r.UserAgent()).Scan(&token)
+		ID(), id, token, lifetime.Seconds(), clientIP(r), r.UserAgent()).Scan(&token)
 	return token, err
 }
 
@@ -420,12 +420,13 @@ type galleryClaims struct {
 	EventID string `json:"eventId"`
 	Expires int64  `json:"exp"`
 	ID      string `json:"jti,omitempty"`
+	Version int64  `json:"v,omitempty"`
 }
 
 const jwtHeader = "eyJhbGciOiJIUzI1NiJ9"
 
-func (a *App) galleryToken(id string) string {
-	claims, _ := json.Marshal(galleryClaims{EventID: id, Expires: time.Now().Unix() + week, ID: ID()})
+func (a *App) galleryToken(id string, version int64) string {
+	claims, _ := json.Marshal(galleryClaims{EventID: id, Expires: time.Now().Unix() + week, ID: ID(), Version: version})
 	signed := jwtHeader + "." + base64.RawURLEncoding.EncodeToString(claims)
 	return signed + "." + a.mac(signed, base64.RawURLEncoding)
 }
@@ -452,7 +453,7 @@ func (a *App) guestID(r *web.Request, slug string) (string, error) {
 		return "", pgx.ErrNoRows
 	}
 	var id string
-	err = a.DB.QueryRow(r, "SELECT id FROM event WHERE slug=$1 AND id=$2", slug, claims.EventID).Scan(&id)
+	err = a.DB.QueryRow(r, "SELECT id FROM event WHERE slug=$1 AND id=$2 AND native_gallery_password_version=$3", slug, claims.EventID, claims.Version).Scan(&id)
 	return id, err
 }
 

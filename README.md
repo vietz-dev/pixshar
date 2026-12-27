@@ -16,7 +16,7 @@ Compose uses PostgreSQL and Silo, a MinIO-compatible S3 server, with persistent 
 
 ## Build and run the binary
 
-Use Go 1.27.4, Node 26.8.1 and ImageMagick with JPEG, PNG, WebP and HEIF support. Set the environment values in `.env.example`, including `DATABASE_URL`, `S3_ENDPOINT`, and `PIXSHAR_MAGICK` when the executable is named `convert` rather than `magick`.
+Use Go 1.27.5, Node 26.8.1 and ImageMagick with JPEG, PNG, WebP and HEIF support. Set the environment values in `.env.example`, including `DATABASE_URL`, `S3_ENDPOINT`, and `PIXSHAR_MAGICK` when the executable is named `convert` rather than `magick`.
 
 ```sh
 npm ci --prefix pixshar-go/frontend
@@ -41,10 +41,10 @@ An existing database must already have all eight legacy migrations. The Go migra
 
 The CI workflow checks lint and formatting, builds the frontend and Go binary, runs Go vet and race tests, exercises the API and browser suites against disposable PostgreSQL and S3-compatible services, builds the image, and renders the Helm chart. The original 79 checks now comprise 73 API cases and six Go archive-planner checks, including the 2 GiB boundary with 2,000 real-photo objects. It also checks large-photo processing with a 512 MiB worker limit. See [the workflow](.github/workflows/ci.yml) and [fixture Compose file](tests/ci-compose.yml) for the complete commands and isolated test configuration.
 
-The Go metrics listener binds to loopback. The previous Compose Prometheus/Grafana services and Helm ServiceMonitor are not included in this version.
+The Go metrics listener binds to loopback by default. The previous Compose Prometheus/Grafana services and Helm ServiceMonitor are not included in this version.
 
 ## Releases and Kubernetes
 
 Conventional commit subjects drive release-please: `fix:` produces a patch release, `feat:` a minor release, and `chore:`, `docs:` and `test:` do not trigger a release. When a release PR is merged, the release workflow builds `ghcr.io/<owner>/pixshar` and packages the Helm chart. It does not deploy the application.
 
-See [helm/pixshar/README.md](helm/pixshar/README.md) for database, storage, ingress and secret configuration. Fly.io deployment preparation is separate from this distribution.
+See [helm/pixshar/README.md](helm/pixshar/README.md) for database, storage, ingress and secret configuration. [Fly.io preparation](docs/fly-io.md) describes the process configuration and the choices still needed before deployment.

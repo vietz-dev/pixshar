@@ -16,4 +16,8 @@ The Go worker fetches photo objects one at a time and writes a store-mode ZIP to
 
 New photos are assigned to new sealed parts rather than moving existing photos. A rebuild preserves the part index and membership where possible; deletion removes the deleted photo from the affected part. A membership signature identifies its content, while a generation and unique key distinguish physical rebuilds. The old object remains available until its replacement is published and later cleanup runs.
 
+## Update, 27 December 2026
+
+Photo deletion now revokes affected archive objects before reporting success, rather than retaining them until replacement. Verified unaffected parts remain available while rebuilding. This requires strong read-after-delete consistency from the object store.
+
 See [Archive Generation](/architecture/archive-generation.md) and [Download Jobs](/data-model/download-jobs.md).

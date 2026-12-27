@@ -142,8 +142,7 @@ describe("Native HTTP compatibility", () => {
     }
   });
 
-  it("rotates the gallery password and keeps previously issued gallery cookies valid", async () => {
-    const existing = await unlockGallery(foreign.slug, "foreign-pass");
+  it("rotates and normalizes the gallery password", async () => {
     const updated = await authedFetch(`/api/events/${foreign.id}/password`, cookie, {
       method: "PATCH",
       body: JSON.stringify({ password: "  Ｎew password  " }),
@@ -158,10 +157,6 @@ describe("Native HTTP compatibility", () => {
     });
     expect(old.status).toBe(401);
     expect(await unlockGallery(foreign.slug, "  New password  ")).toMatch(/^gallery_/);
-    const retained = await fetch(`${API}/api/gallery/${foreign.slug}`, {
-      headers: { Cookie: existing },
-    });
-    expect(retained.status).toBe(200);
   });
 
   it("rejects completion without an object, cross-event completion and oversized signed PUTs", async () => {

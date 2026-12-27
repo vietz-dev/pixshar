@@ -11,7 +11,7 @@ import (
 	"go.laravel.com/web"
 )
 
-const eventJSON = `to_jsonb(event)-'passwordHash'||jsonb_build_object(
+const eventJSON = `to_jsonb(event)-ARRAY['passwordHash','native_gallery_password_version']||jsonb_build_object(
     'createdAt',to_char("createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'updatedAt',to_char("updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
 const photoJSON = `to_jsonb(photo)-ARRAY['native_ready_at','native_claim','native_lease_until','native_expected_size','native_put_expires_at','native_upload_key','native_probe_at']||
@@ -114,7 +114,7 @@ func ChangeGalleryPassword(r *web.Request, id string) *web.Response {
 	if err != nil {
 		return failure(err)
 	}
-	_, err = a.DB.Exec(r, `UPDATE event SET "passwordHash"=$2,password=$3,"updatedAt"=now() WHERE id=$1`, id, hash, encrypted)
+	_, err = a.DB.Exec(r, `UPDATE event SET "passwordHash"=$2,password=$3,native_gallery_password_version=native_gallery_password_version+1,"updatedAt"=now() WHERE id=$1`, id, hash, encrypted)
 	if err != nil {
 		return failure(err)
 	}
@@ -167,14 +167,15 @@ func Unlock(r *web.Request) *web.Response {
 	}
 	slug := r.PathValue("slug")
 	var id, hash string
-	err := a.DB.QueryRow(r, `SELECT id,"passwordHash" FROM event WHERE slug=$1`, slug).Scan(&id, &hash)
+	var version int64
+	err := a.DB.QueryRow(r, `SELECT id,"passwordHash",native_gallery_password_version FROM event WHERE slug=$1`, slug).Scan(&id, &hash, &version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return problem(404, "Gallery not found")
 	}
 	if err != nil {
 		return failure(err)
 	}
-	if a.take("unlock:"+slug+":"+r.IP(), 5, time.Minute, false) > 0 {
+	if a.take("unlock:"+slug+":"+clientIP(r), 5, time.Minute, false) > 0 {
 		return problem(429, "Too many attempts. Please try again later.")
 	}
 	if !a.verify(r, password, hash) {
@@ -182,7 +183,7 @@ func Unlock(r *web.Request) *web.Response {
 		return problem(401, "Invalid password")
 	}
 	a.count(`pixshar_gallery_unlocks_total{result="success"}`)
-	return jsonResponse(Object{"success": true}).WithCookie(a.cookie(a.CookiePrefix+"gallery_"+slug, a.galleryToken(id), week))
+	return jsonResponse(Object{"success": true}).WithCookie(a.cookie(a.CookiePrefix+"gallery_"+slug, a.galleryToken(id, version), week))
 }
 
 func Gallery(r *web.Request, id string) *web.Response {

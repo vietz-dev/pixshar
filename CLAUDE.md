@@ -18,7 +18,7 @@ Pixshar is a self-hostable, private event photo-sharing application. An administ
 
 ## Build and verification
 
-Use Go 1.27.4, Node 26.8.1 and ImageMagick with JPEG, PNG, WebP and HEIF support. Generate frontend assets before a Go build or test:
+Use Go 1.27.5, Node 26.8.1 and ImageMagick with JPEG, PNG, WebP and HEIF support. Generate frontend assets before a Go build or test:
 
 ```sh
 npm ci --prefix pixshar-go/frontend

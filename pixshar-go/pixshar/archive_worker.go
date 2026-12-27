@@ -119,6 +119,21 @@ func (a *App) archiveParts(ctx context.Context, job string) ([]archivePart, erro
 	})
 }
 
+func (a *App) archivePartsVisible(ctx context.Context, job, event string) ([]archivePart, error) {
+	rows, err := a.DB.Query(ctx, `SELECT p.id,p."partIndex",p.key,p."sizeBytes",p.status,p."membershipSig",p.generation,p."photoCount"
+        FROM download_archive_part p WHERE p."jobId"=$1
+        AND NOT EXISTS (SELECT 1 FROM pixshar_archive_privacy WHERE event_id=$2)
+        ORDER BY p."partIndex"`, job, event)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (archivePart, error) {
+		var p archivePart
+		err := row.Scan(&p.ID, &p.Index, &p.Key, &p.Size, &p.Status, &p.Signature, &p.Generation, &p.PhotoCount)
+		return p, err
+	})
+}
+
 func (a *App) workArchive(ctx context.Context) error {
 	job := archiveJob{Token: ID()}
 	err := a.DB.QueryRow(ctx, `WITH next AS(
