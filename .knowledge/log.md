@@ -1,5 +1,8 @@
 # Pixshar Knowledge Bundle — Update Log
 
+## 2026-12-27
+* **Update**: Clarified which decoder failures are final in [image processing](/architecture/image-processing.md).
+
 ## 2026-12-26
 * **Update**: Corrected [admin API](/api/admin-api.md), [upload API](/api/upload-api.md), [event status](/data-model/events.md), and Silo storage references in [overview](/overview.md), [storage](/architecture/storage.md), [bucket decision](/decisions/single-s3-bucket.md), and [presigned URL decision](/decisions/presigned-urls.md).
 

@@ -253,29 +253,55 @@ func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
 
 type photoVariants struct{ Display, Thumb, Placeholder string }
 
-type imageDiagnostic struct{ data []byte }
+type imageDiagnostic struct {
+	data      []byte
+	truncated bool
+}
 
 func (d *imageDiagnostic) Write(data []byte) (int, error) {
-	remaining := max(0, 16384-len(d.data))
+	remaining := 16384 - len(d.data)
+	d.truncated = d.truncated || len(data) > remaining
 	d.data = append(d.data, data[:min(remaining, len(data))]...)
 	return len(data), nil
 }
 
+func (d imageDiagnostic) pngShortRead() bool {
+	// Older PNG coders report a short byte count before the generic read exception.
+	short := false
+	for line := range strings.SplitSeq(string(d.data), "\n") {
+		message, source, _ := strings.Cut(line, " @ ")
+		_, message, _ = strings.Cut(message, ": ")
+		switch {
+		case strings.HasPrefix(source, "warning/png.c/MagickPNGWarningHandler/"):
+			var expected, found int
+			_, err := fmt.Sscanf(message, "Expected %d bytes; found %d bytes", &expected, &found)
+			short = err == nil && found >= 0 && found < expected
+		case short && strings.HasPrefix(source, "error/png.c/MagickPNGErrorHandler/"):
+			if strings.HasPrefix(message, "Read Exception `") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (a *App) imageCommand(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, a.Tool, append([]string{"-limit", "memory", "96MiB", "-limit", "map", "96MiB", "-limit", "disk", "1GiB", "-limit", "thread", "1"}, args...)...)
-	cmd.Env = append(os.Environ(), "MAGICK_TEMPORARY_PATH="+os.TempDir())
+	cmd.Env = append(os.Environ(), "MAGICK_TEMPORARY_PATH="+os.TempDir(), "LC_ALL=C")
 	var diagnostic imageDiagnostic
 	cmd.Stderr = &diagnostic
 	output, err := cmd.Output()
+	// An incomplete diagnostic could omit a resource or I/O failure after a decoder warning.
+	if diagnostic.truncated {
+		return nil, errors.New("image conversion diagnostic exceeded its limit")
+	}
 	var exit *exec.ExitError
 	completed := err == nil || (errors.As(err, &exit) && exit.ExitCode() >= 0)
 	diagnosticText := strings.ToLower(string(diagnostic.data))
 	if ctx.Err() == nil && completed {
-		if err != nil {
-			for _, marker := range []string{"cache resources exhausted", "memory allocation failed", "resource limit", "disk limit", "no space left", "permission denied", "unable to open image", "input/output error"} {
-				if strings.Contains(diagnosticText, marker) {
-					return nil, fmt.Errorf("image conversion resource or I/O failure: %s", strings.TrimSpace(string(diagnostic.data)))
-				}
+		for _, marker := range []string{"cache resources exhausted", "memory allocation failed", "resource limit", "disk limit", "no space left", "permission denied", "unable to open image", "input/output error"} {
+			if strings.Contains(diagnosticText, marker) {
+				return nil, fmt.Errorf("image conversion resource or I/O failure: %s", strings.TrimSpace(string(diagnostic.data)))
 			}
 		}
 		if strings.Contains(diagnosticText, "premature end of jpeg file") ||
@@ -283,15 +309,13 @@ func (a *App) imageCommand(ctx context.Context, args ...string) ([]byte, error) 
 			return nil, fmt.Errorf("%w: truncated JPEG data", invalidImage)
 		}
 		if err != nil {
-			for _, marker := range []string{"corrupt jpeg data", "insufficient image data", "improper image header", "corrupt image", "unexpected end-of-file", "invalid jpeg file structure", "bogus marker length", "unsupported marker", "crc error", "unable to decode image file", "invalid input"} {
+			if diagnostic.pngShortRead() {
+				return nil, fmt.Errorf("%w: truncated PNG data", invalidImage)
+			}
+			for _, marker := range []string{"corrupt jpeg data", "insufficient image data", "improper image header", "corrupt image", "unexpected end-of-file", "invalid jpeg file structure", "bogus marker length", "unsupported marker", "crc error"} {
 				if strings.Contains(diagnosticText, marker) {
 					return nil, fmt.Errorf("%w: decoder rejected image", invalidImage)
 				}
-			}
-			// Some decoders report only this error when an input is truncated.
-			if strings.Contains(diagnosticText, "no images defined") &&
-				strings.Count(strings.TrimSpace(diagnosticText), "\n") == 0 {
-				return nil, fmt.Errorf("%w: decoder found no image", invalidImage)
 			}
 		}
 	}
