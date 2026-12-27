@@ -22,7 +22,7 @@ func quality(r *web.Request) string {
 	return "ORIGINAL"
 }
 
-func archiveStatus(r *web.Request, id, quality string) (Object, error) {
+func archiveStatusBase(r *web.Request, id, quality string) (Object, error) {
 	if err := From(r).reconcileArchivePrivacy(r, id); err != nil {
 		return nil, err
 	}
@@ -37,10 +37,18 @@ func archiveStatus(r *web.Request, id, quality string) (Object, error) {
 	} else if err != nil {
 		return nil, err
 	}
+	value["message"] = archiveMessages[value["status"].(string)]
+	return value, nil
+}
+
+func archiveStatus(r *web.Request, id, quality string) (Object, error) {
+	value, err := archiveStatusBase(r, id, quality)
+	if err != nil {
+		return nil, err
+	}
 	var total int
 	err = From(r).DB.QueryRow(r, `SELECT count(*) FROM photo WHERE "eventId"=$1 AND status='PROCESSED'`, id).Scan(&total)
 	value["totalPhotos"] = total
-	value["message"] = archiveMessages[value["status"].(string)]
 	return value, err
 }
 
@@ -134,7 +142,7 @@ func archiveVariant(r *web.Request, id, quality string) (Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	state, err := archiveStatus(r, id, quality)
+	state, err := archiveStatusBase(r, id, quality)
 	if err != nil {
 		return nil, err
 	}

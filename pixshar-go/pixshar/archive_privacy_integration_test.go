@@ -19,12 +19,24 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 )
+
+type archiveCountTracer struct{ reads atomic.Int64 }
+
+func (t *archiveCountTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(data.SQL)), "select count(*) from photo") {
+		t.reads.Add(1)
+	}
+	return ctx
+}
+
+func (*archiveCountTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 type countedArchiveCredentials struct {
 	provider aws.CredentialsProvider
@@ -64,6 +76,16 @@ func (c partialArchiveDelete) Do(r *http.Request) (*http.Response, error) {
 
 func TestApprovedArchivePrivacyReconcilesRolledBackPartialPurge(t *testing.T) {
 	f := newPhotoRetryFixture(t)
+	originalPool := f.app.DB
+	tracer := &archiveCountTracer{}
+	poolConfig := originalPool.Config()
+	poolConfig.ConnConfig.Tracer = tracer
+	tracedPool, err := pgxpool.NewWithConfig(f.ctx, poolConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.DB = tracedPool
+	defer func() { f.app.DB = originalPool; tracedPool.Close() }()
 	first, firstKey := f.addPhoto(t)
 	second, secondKey := f.addPhoto(t)
 	for _, key := range []string{firstKey, secondKey} {
@@ -125,8 +147,18 @@ func TestApprovedArchivePrivacyReconcilesRolledBackPartialPurge(t *testing.T) {
 			r.Delete("/events/{event}/photos/{photo}", func(r *web.Request) *web.Response { return DeletePhotos(r, r.PathValue("event")) })
 			r.Delete("/events/{event}/photos", func(r *web.Request) *web.Response { return DeletePhotos(r, r.PathValue("event")) })
 			r.Get("/gallery/{slug}/download", func(r *web.Request) *web.Response { return GuestArchives(r, f.event) })
+			r.Get("/events/{event}/download/status", func(r *web.Request) *web.Response { return ArchiveStatus(r, f.event) })
 		}},
 	}, laraveltest.Env(map[string]string{"DATABASE_URL": ""}))
+	before := tracer.reads.Load()
+	client.Get("/api/gallery/event/download").AssertStatus(200).AssertJSONCount("variants.DISPLAY.parts", 2)
+	if got := tracer.reads.Load() - before; got != 0 {
+		t.Fatalf("guest archive GET executed %d gallery photo counts, want 0", got)
+	}
+	client.Get("/api/events/"+f.event+"/download/status?quality=DISPLAY").AssertStatus(200).AssertJSONPath("totalPhotos", 2)
+	if got := tracer.reads.Load() - before; got != 1 {
+		t.Fatalf("admin archive status executed %d gallery photo counts, want 1", got)
+	}
 	survivor := f.event + "/archive/survivor.zip"
 	if _, err := f.app.S3.PutObject(f.ctx, &s3.PutObjectInput{Bucket: &f.app.Bucket, Key: &survivor, Body: bytes.NewReader(affectedArchive)}); err != nil {
 		t.Fatal(err)
