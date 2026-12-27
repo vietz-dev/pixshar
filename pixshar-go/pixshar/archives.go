@@ -59,6 +59,7 @@ func ensureDisplay(r *web.Request, id string) error {
 	_, err := a.DB.Exec(r, `INSERT INTO download_job(id,"eventId",quality,status,"debounceUntil","debounceStartedAt","createdAt","updatedAt")
         SELECT $1,$2,'DISPLAY','DEBOUNCING',now()+make_interval(secs=>$3),now(),now(),now()
         WHERE NOT EXISTS (SELECT 1 FROM download_job WHERE "eventId"=$2 AND quality='DISPLAY')
+          AND pg_try_advisory_xact_lock(hashtextextended($2, 68423991))
         ON CONFLICT("eventId",quality) DO NOTHING`, ID(), id, a.Debounce.Seconds())
 	return err
 }

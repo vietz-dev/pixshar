@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -215,10 +216,19 @@ func exerciseArchiveOverlap(t *testing.T, f *photoRetryFixture, job, affectedPar
 	f.app.S3 = s3.New(options)
 	defer func() { f.app.S3 = original }()
 	env := config.ReadEnv(".").With(map[string]string{"APP_ENV": "testing", "DATABASE_URL": ""})
+	captured := make(chan Object, 2)
 	app, err := laravel.New(laravel.Options{Env: env, Services: func(*config.Env, *laravel.App) any { return f.app }, Routes: laravel.Routes{API: func(r *routing.Router, _ *config.Config) {
 		r.Delete("/events/{event}/photos/{photo}", func(r *web.Request) *web.Response { return DeletePhotos(r, r.PathValue("event")) })
 		r.Get("/gallery/{slug}/download", Guest(GuestArchives))
 		r.Get("/gallery/{slug}/download/stream", Guest(ArchiveStream)).Timeout(0)
+		r.Get("/gallery/{slug}/capture", Guest(func(r *web.Request, id string) *web.Response {
+			value, err := guestArchives(r, id)
+			if err != nil {
+				return failure(err)
+			}
+			captured <- value
+			return jsonResponse(value)
+		}))
 	}}})
 	if err != nil {
 		t.Fatal(err)
@@ -385,6 +395,13 @@ func exerciseArchiveOverlap(t *testing.T, f *photoRetryFixture, job, affectedPar
 	if parts := readParts(); len(parts) != 0 {
 		t.Fatal("open stream did not withdraw parts during a no-op deletion")
 	}
+	capturePath := "/api/gallery/" + f.event + "/capture"
+	capturedResponse := request(http.MethodGet, capturePath)
+	_ = capturedResponse.Body.Close()
+	if capturedResponse.StatusCode != http.StatusOK {
+		t.Fatalf("capture during no-op deletion returned %d", capturedResponse.StatusCode)
+	}
+	suppressedPayload := <-captured
 	if err := lockedEvent.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -393,5 +410,64 @@ func exerciseArchiveOverlap(t *testing.T, f *photoRetryFixture, job, affectedPar
 	}
 	if parts := readParts(); len(parts) != 1 {
 		t.Fatal("open stream did not restore parts after a no-op deletion")
+	}
+	capturedResponse = request(http.MethodGet, capturePath)
+	_ = capturedResponse.Body.Close()
+	if capturedResponse.StatusCode != http.StatusOK {
+		t.Fatalf("capture after no-op deletion returned %d", capturedResponse.StatusCode)
+	}
+	restoredPayload := <-captured
+	if reflect.DeepEqual(archiveStreamSnapshot(suppressedPayload), archiveStreamSnapshot(restoredPayload)) {
+		t.Fatal("the sent suppressed payload and restored payload produced the same stream snapshot")
+	}
+}
+
+func TestApprovedOriginalOnlyGalleryDoesNotWaitForDisplayDuringPurge(t *testing.T) {
+	f := newPhotoRetryFixture(t)
+	if _, err := f.app.DB.Exec(f.ctx, `INSERT INTO download_job(id,"eventId",quality,status,"createdAt","updatedAt") VALUES($1,$2,'ORIGINAL','READY',now(),now())`, ID(), f.event); err != nil {
+		t.Fatal(err)
+	}
+	conn, release, err := f.app.lockArchivePrivacy(f.ctx, f.event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { release() }()
+	intent := ID()
+	if _, err := conn.Exec(f.ctx, `INSERT INTO pixshar_archive_privacy(id,event_id,photo_ids) VALUES($1,$2,$3)`, intent, f.event, []string{ID()}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := conn.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err := tx.Exec(f.ctx, `INSERT INTO download_job(id,"eventId",quality,status,"createdAt","updatedAt") VALUES($1,$2,'DISPLAY','DEBOUNCING',now(),now())`, ID(), f.event); err != nil {
+		t.Fatal(err)
+	}
+	client := laraveltest.New(t, laravel.Options{
+		Services: func(*config.Env, *laravel.App) any { return f.app },
+		Routes: laravel.Routes{API: func(r *routing.Router, _ *config.Config) {
+			r.Get("/gallery/{slug}/download", Guest(GuestArchives))
+			r.Get("/gallery/{slug}/download/stream", Guest(ArchiveStream)).Timeout(0)
+		}},
+	}, laraveltest.Env(map[string]string{"DATABASE_URL": ""}))
+	ctx, cancel := context.WithTimeout(f.ctx, 3*time.Second)
+	defer cancel()
+	guest := client.WithCookie(f.app.CookiePrefix+"gallery_"+f.event, f.app.galleryToken(f.event, 0)).WithContext(func(context.Context) context.Context { return ctx })
+	path := "/api/gallery/" + f.event + "/download"
+	guest.Get(path).AssertStatus(200).AssertJSONCount("variants.ORIGINAL.parts", 0)
+	guest.Head(path + "/stream").AssertStatus(200)
+	if err := tx.Rollback(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(f.ctx, `DELETE FROM pixshar_archive_privacy WHERE id=$1`, intent); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	release = func() {}
+	guest.Get(path).AssertStatus(200)
+	var created bool
+	if err := f.app.DB.QueryRow(f.ctx, `SELECT EXISTS(SELECT 1 FROM download_job WHERE "eventId"=$1 AND quality='DISPLAY')`, f.event).Scan(&created); err != nil || !created {
+		t.Fatalf("display job created after purge = %v, error %v", created, err)
 	}
 }

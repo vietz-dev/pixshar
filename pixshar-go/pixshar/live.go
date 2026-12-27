@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"maps"
 	"reflect"
+	"strings"
 	"sync"
 	"time"
 
@@ -266,6 +267,25 @@ func PhotoStream(r *web.Request, id string) *web.Response {
 	})
 }
 
+func archiveStreamSnapshot(value Object) Object {
+	variants := value["variants"].(Object)
+	snapshot := make(Object, len(variants))
+	for quality, raw := range variants {
+		variant := maps.Clone(raw.(Object))
+		parts := variant["parts"].([]Object)
+		stable := make([]Object, 0, len(parts))
+		for _, part := range parts {
+			copy := maps.Clone(part)
+			// Presigned query parameters change even when the archive does not.
+			copy["url"], _, _ = strings.Cut(part["url"].(string), "?")
+			stable = append(stable, copy)
+		}
+		variant["parts"] = stable
+		snapshot[quality] = variant
+	}
+	return snapshot
+}
+
 func ArchiveStream(r *web.Request, id string) *web.Response {
 	guest := r.PathValue("slug") != ""
 	if guest {
@@ -275,32 +295,25 @@ func ArchiveStream(r *web.Request, id string) *web.Response {
 	}
 	var previous any
 	return live(r, id, nil, true, func(send func(web.Event) error) (<-chan struct{}, error) {
-		current, err := archiveStatus(r, id, quality(r))
+		var current Object
+		var snapshot any
+		var err error
+		if guest {
+			current, err = guestArchives(r, id)
+			if err == nil {
+				snapshot = archiveStreamSnapshot(current)
+			}
+		} else {
+			current, err = archiveStatus(r, id, quality(r))
+			snapshot = current
+		}
 		if err != nil {
 			return nil, err
-		}
-		var snapshot any = current
-		if guest {
-			display, err := archiveStatus(r, id, "DISPLAY")
-			if err != nil {
-				return nil, err
-			}
-			var pending bool
-			if err := From(r).DB.QueryRow(r, `SELECT EXISTS(SELECT 1 FROM pixshar_archive_privacy WHERE event_id=$1)`, id).Scan(&pending); err != nil {
-				return nil, err
-			}
-			snapshot = []any{display, current, pending}
 		}
 		if reflect.DeepEqual(snapshot, previous) {
 			return nil, nil
 		}
 		previous = snapshot
-		if guest {
-			current, err = guestArchives(r, id)
-			if err != nil {
-				return nil, err
-			}
-		}
 		return nil, send(web.Event{Name: "download-status", Data: current})
 	})
 }
