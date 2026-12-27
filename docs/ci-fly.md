@@ -4,7 +4,7 @@ Every pull request runs the full gate on its merge commit using disposable Postg
 
 ## Local fallback
 
-Use Linux with Go 1.27.5, Node 26.8.1, Bun 1.4.4, Helm 3.22.1, Docker Compose, Chromium, and ImageMagick with JPEG, PNG, WebP, and HEIF support. Resolve `pixshar-ci.localhost` to loopback. Install the same OS packages and Playwright Chromium dependencies shown in `.github/workflows/verify.yml`. Ports 35432, 39000, and 38100 must be free. Run from a clean checkout of the exact commit:
+Use Linux with Go 1.27.5, Node 26.8.1, Bun 1.4.4, Helm 3.22.1, Docker Compose, Chromium, Python 3, and ImageMagick with JPEG, PNG, WebP, and HEIF support. Resolve `pixshar-ci.localhost` to loopback. Install the same OS packages and Playwright Chromium dependencies shown in `.github/workflows/verify.yml`. Ports 35432, 39000, and 38100 must be free. Run from a clean checkout of the exact commit:
 
 ```sh
 export PIXSHAR_CI_PROJECT=pixshar-ci-local

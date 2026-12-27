@@ -53,7 +53,7 @@ jobs:
         run: |
           scripts/ci-gate.sh dependencies
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends imagemagick libheif-plugin-libde265
+          sudo apt-get install -y --no-install-recommends imagemagick libheif-plugin-libde265 python3
           bunx playwright install --with-deps chromium
       - name: Lint and check formatting
         run: scripts/ci-gate.sh lint
