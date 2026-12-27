@@ -39,12 +39,12 @@ An existing database must already have all eight legacy migrations. The Go migra
 
 ## Checks
 
-The CI workflow checks lint and formatting, builds the frontend and Go binary, runs Go vet and race tests, exercises the API and browser suites against disposable PostgreSQL and S3-compatible services, builds the image, and renders the Helm chart. The original 79 checks now comprise 73 API cases and six Go archive-planner checks, including the 2 GiB boundary with 2,000 real-photo objects. It also checks large-photo processing with a 512 MiB worker limit. See [the workflow](.github/workflows/ci.yml) and [fixture Compose file](tests/ci-compose.yml) for the complete commands and isolated test configuration.
+The CI workflow checks lint and formatting, builds the frontend and Go binary, runs Go vet and race tests, exercises the API and browser suites against disposable PostgreSQL and S3-compatible services, builds the image, and renders the Helm chart. The original 79 checks now comprise 73 API cases and six Go archive-planner checks, including the 2 GiB boundary with 2,000 real-photo objects. It also checks large-photo processing with a 512 MiB worker limit. See the [CI and Fly guide](docs/ci-fly.md) for the shared gate commands and local fallback.
 
 The Go metrics listener binds to loopback by default. The previous Compose Prometheus/Grafana services and Helm ServiceMonitor are not included in this version.
 
 ## Releases and Kubernetes
 
-Conventional commit subjects drive release-please: `fix:` produces a patch release, `feat:` a minor release, and `chore:`, `docs:` and `test:` do not trigger a release. When a release PR is merged, the release workflow builds `ghcr.io/<owner>/pixshar` and packages the Helm chart. It does not deploy the application.
+Conventional commit subjects drive release-please: `fix:` produces a patch release, `feat:` a minor release, and `chore:`, `docs:` and `test:` do not trigger a release. When a release PR is merged, the release workflow verifies the tagged commit, publishes its tested image to `ghcr.io/<owner>/pixshar`, and packages the Helm chart. Separately, a disabled-by-default workflow can deploy verified main to Fly after the [activation prerequisites](docs/ci-fly.md#activation-prerequisites) are met.
 
 See [helm/pixshar/README.md](helm/pixshar/README.md) for database, storage, ingress and secret configuration. [Fly.io preparation](docs/fly-io.md) describes the process configuration and the choices still needed before deployment.

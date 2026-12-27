@@ -6,6 +6,7 @@ describe("Approved Fly readiness: per-guest live connection limit", () => {
     const admin = await signInAdmin();
     const event = await createEvent(admin, { password: "gallery-password" });
     const controllers: AbortController[] = [];
+    const responses: Response[] = [];
     try {
       const first = await unlockGallery(event.slug, "gallery-password");
       const second = await unlockGallery(event.slug, "gallery-password");
@@ -19,20 +20,26 @@ describe("Approved Fly readiness: per-guest live connection limit", () => {
           ).status,
         ).toBe(200);
       }
-      const open = (cookie: string) => {
+      const open = async (cookie: string) => {
         const controller = new AbortController();
         controllers.push(controller);
-        return fetch(`${API}/api/gallery/${event.slug}/photos/stream`, {
+        const response = await fetch(`${API}/api/gallery/${event.slug}/photos/stream`, {
           headers: { Cookie: cookie },
           signal: controller.signal,
         });
+        responses.push(response);
+        return response;
       };
       for (let i = 0; i < 4; i++) expect((await open(first)).status).toBe(200);
       expect((await open(first)).status).toBe(429);
       expect((await open(second)).status).toBe(200);
     } finally {
-      for (const controller of controllers) controller.abort();
-      await deleteEvent(admin, event.id);
+      try {
+        await Promise.all(responses.map((response) => response.body?.cancel()));
+      } finally {
+        for (const controller of controllers) controller.abort();
+        await deleteEvent(admin, event.id);
+      }
     }
   });
 });

@@ -6,3 +6,4 @@
 * [Auth](auth.md) - BetterAuth for admin, per-gallery JWT cookies for guests
 * [Image Processing](image-processing.md) - durable PostgreSQL claims, ImageMagick worker, photo lifecycle
 * [Archive Generation](archive-generation.md) - Multi-part ZIP streaming, FIFO build serialization, state machine
+* [CI and Deployment](ci-cd.md) - exact-commit verification, release publication and opt-in Fly deployment
