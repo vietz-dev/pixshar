@@ -90,8 +90,8 @@ describe("Approved Fly readiness: immediate archive deletion privacy", () => {
         method: "DELETE",
       });
       expect(deleted.status).toBe(200);
-      expect((await fetch(first)).ok).toBe(false);
-      expect((await fetch(current)).ok).toBe(false);
+      expect((await fetch(first)).status).toBe(404);
+      expect((await fetch(current)).status).toBe(404);
       const after = await archives();
       expect(after.variants.ORIGINAL.parts).toHaveLength(0);
       expect(after.variants.DISPLAY.parts).toHaveLength(0);

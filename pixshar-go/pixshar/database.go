@@ -72,6 +72,10 @@ func (a *App) Migrate(ctx context.Context) error {
             CREATE INDEX IF NOT EXISTS pixshar_guest_upload_probe ON pixshar_guest_upload(probe_at);
             CREATE INDEX IF NOT EXISTS pixshar_guest_upload_object ON pixshar_guest_upload(object_key);
             CREATE INDEX IF NOT EXISTS pixshar_guest_upload_expiry ON pixshar_guest_upload(expires_at);
+            CREATE TABLE IF NOT EXISTS pixshar_archive_privacy (
+                id text PRIMARY KEY, event_id text NOT NULL REFERENCES event(id) ON DELETE CASCADE,
+                photo_ids text[] NOT NULL);
+            CREATE INDEX IF NOT EXISTS pixshar_archive_privacy_event ON pixshar_archive_privacy(event_id);
             CREATE TABLE IF NOT EXISTS pixshar_object_cleanup (
                 key text NOT NULL,prefix boolean NOT NULL DEFAULT false,
                 scheduled_at timestamp NOT NULL DEFAULT now(), PRIMARY KEY(key,prefix));

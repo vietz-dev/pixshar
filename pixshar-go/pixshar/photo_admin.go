@@ -35,8 +35,17 @@ func DeletePhotos(r *web.Request, id string) *web.Response {
 	a := From(r)
 	var count int
 	var keys []string
-	var purgeErr error
-	err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+	conn, release, err := a.lockArchivePrivacy(r, id)
+	if err != nil {
+		return failure(err)
+	}
+	defer release()
+	// The committed intent lets archive reads repair a purge that outlives a rollback.
+	intent := ID()
+	if _, err := conn.Exec(r, `INSERT INTO pixshar_archive_privacy(id,event_id,photo_ids) SELECT $1,id,$3 FROM event WHERE id=$2`, intent, id, input.IDs); err != nil {
+		return failure(err)
+	}
+	err = pgx.BeginFunc(r, conn, func(tx pgx.Tx) error {
 		var event string
 		if err := tx.QueryRow(r, "SELECT id FROM event WHERE id=$1 FOR UPDATE", id).Scan(&event); err != nil {
 			return err
@@ -71,8 +80,8 @@ func DeletePhotos(r *web.Request, id string) *web.Response {
 				return err
 			}
 			// The job locks fence publication while old signed archive URLs are revoked.
-			if purgeErr = a.purgeArchiveObjects(r, id, keep, remove); purgeErr != nil {
-				return nil
+			if err := a.purgeArchiveObjects(r, id, keep, remove); err != nil {
+				return err
 			}
 		}
 		if _, err := tx.Exec(r, `DELETE FROM photo WHERE "eventId"=$1 AND id=ANY($2)`, id, input.IDs); err != nil {
@@ -91,6 +100,9 @@ func DeletePhotos(r *web.Request, id string) *web.Response {
 				}
 			}
 		}
+		if _, err := tx.Exec(r, `DELETE FROM pixshar_archive_privacy WHERE id=$1`, intent); err != nil {
+			return err
+		}
 		if len(published) == 0 {
 			return nil
 		}
@@ -99,9 +111,6 @@ func DeletePhotos(r *web.Request, id string) *web.Response {
 	})
 	if err != nil {
 		return failure(err)
-	}
-	if purgeErr != nil {
-		return failure(purgeErr)
 	}
 	if photo != "" && count == 0 {
 		return problem(404, "Photo not found")

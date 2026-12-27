@@ -9,6 +9,16 @@ describe("Approved Fly readiness: per-guest live connection limit", () => {
     try {
       const first = await unlockGallery(event.slug, "gallery-password");
       const second = await unlockGallery(event.slug, "gallery-password");
+      for (let i = 0; i < 6; i++) {
+        expect(
+          (
+            await fetch(`${API}/api/gallery/${event.slug}/photos/stream`, {
+              method: "HEAD",
+              headers: { Cookie: first },
+            })
+          ).status,
+        ).toBe(200);
+      }
       const open = (cookie: string) => {
         const controller = new AbortController();
         controllers.push(controller);

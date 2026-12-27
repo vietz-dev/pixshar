@@ -22,6 +22,9 @@ func quality(r *web.Request) string {
 }
 
 func archiveStatus(r *web.Request, id, quality string) (Object, error) {
+	if err := From(r).reconcileArchivePrivacy(r, id); err != nil {
+		return nil, err
+	}
 	value, err := object(r, `SELECT jsonb_build_object('quality',quality,'status',status,'photoCount',"photoCount",
         'processedPhotos',"processedPhotos",'uploadProgress',"uploadProgress",'totalSizeBytes',"totalSizeBytes",
         'partCount',"partCount",'debounceUntil',to_char("debounceUntil",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),

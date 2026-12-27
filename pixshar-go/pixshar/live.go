@@ -13,13 +13,16 @@ import (
 )
 
 type photoSnapshot struct {
-	mu     sync.Mutex
-	refs   int
-	photos []Object
-	ready  bool
-	err    error
-	change chan struct{}
-	cancel context.CancelFunc
+	mu       sync.Mutex
+	refs     int
+	photos   []Object
+	ready    bool
+	started  uint64
+	finished uint64
+	err      error
+	change   chan struct{}
+	refresh  chan struct{}
+	cancel   context.CancelFunc
 }
 
 func (a *App) acquirePhotoSnapshot(id string) *photoSnapshot {
@@ -31,7 +34,7 @@ func (a *App) acquirePhotoSnapshot(id string) *photoSnapshot {
 	snapshot := a.livePhotos[id]
 	if snapshot == nil {
 		ctx, cancel := context.WithCancel(context.Background())
-		snapshot = &photoSnapshot{change: make(chan struct{}), cancel: cancel}
+		snapshot = &photoSnapshot{change: make(chan struct{}), refresh: make(chan struct{}), cancel: cancel}
 		a.livePhotos[id] = snapshot
 		go a.watchPhotos(ctx, id, snapshot)
 	}
@@ -53,6 +56,10 @@ func (a *App) watchPhotos(ctx context.Context, id string, snapshot *photoSnapsho
 	timer := time.NewTicker(time.Second)
 	defer timer.Stop()
 	for {
+		snapshot.mu.Lock()
+		snapshot.started++
+		generation := snapshot.started
+		snapshot.mu.Unlock()
 		rows, err := a.DB.Query(ctx, `SELECT jsonb_build_object('id',id,'photographerName',"photographerName",
             'placeholderDataUrl',"placeholderDataUrl",'thumbKey',"thumbKey",'displayKey',"displayKey") FROM photo
             WHERE "eventId"=$1 AND status='PROCESSED' ORDER BY "createdAt",id`, id)
@@ -69,6 +76,9 @@ func (a *App) watchPhotos(ctx context.Context, id string, snapshot *photoSnapsho
 			close(snapshot.change)
 			snapshot.change = make(chan struct{})
 		}
+		snapshot.finished = generation
+		close(snapshot.refresh)
+		snapshot.refresh = make(chan struct{})
 		snapshot.mu.Unlock()
 		if err != nil {
 			return
@@ -81,10 +91,16 @@ func (a *App) watchPhotos(ctx context.Context, id string, snapshot *photoSnapsho
 	}
 }
 
-func (s *photoSnapshot) get() ([]Object, <-chan struct{}, error) {
+func (s *photoSnapshot) nextGeneration() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.photos, s.change, s.err
+	return s.started + 1
+}
+
+func (s *photoSnapshot) get() ([]Object, <-chan struct{}, <-chan struct{}, uint64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.photos, s.change, s.refresh, s.finished, s.err
 }
 
 func live(r *web.Request, id string, release func(), poll bool, step func(func(web.Event) error) (<-chan struct{}, error)) *web.Response {
@@ -126,9 +142,11 @@ func live(r *web.Request, id string, release func(), poll bool, step func(func(w
 		cleanup()
 		return problem(503, "Too many active streams")
 	}
+	r.AfterResponse(func() {
+		<-a.StreamSlots
+		cleanup()
+	})
 	stream := web.EventStream{WithoutEndEvent: true, Stream: func(send func(web.Event) error) error {
-		defer cleanup()
-		defer func() { <-a.StreamSlots }()
 		heartbeat := time.NewTicker(15 * time.Second)
 		defer heartbeat.Stop()
 		deadline := time.NewTimer(5 * time.Minute)
@@ -195,10 +213,12 @@ func PhotoStream(r *web.Request, id string) *web.Response {
 	if err != nil {
 		return failure(err)
 	}
-	for _, p := range ids {
-		seen[p["id"].(string)] = true
+	for _, photo := range ids {
+		seen[photo["id"].(string)] = true
 	}
 	snapshot := From(r).acquirePhotoSnapshot(id)
+	// A query already in flight can contain photos deleted before this stream opened.
+	initial := snapshot.nextGeneration()
 	return live(r, id, func() { From(r).releasePhotoSnapshot(id, snapshot) }, r.PathValue("slug") == "", func(send func(web.Event) error) (<-chan struct{}, error) {
 		if r.PathValue("slug") == "" {
 			current, err := counts(r, id)
@@ -212,9 +232,12 @@ func PhotoStream(r *web.Request, id string) *web.Response {
 				previous = current
 			}
 		}
-		photos, changed, err := snapshot.get()
+		photos, changed, refresh, finished, err := snapshot.get()
 		if err != nil {
 			return nil, err
+		}
+		if finished < initial {
+			return refresh, nil
 		}
 		for _, shared := range photos {
 			photo := maps.Clone(shared)

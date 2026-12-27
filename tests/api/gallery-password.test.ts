@@ -36,7 +36,7 @@ describe("Approved Fly readiness: changing a gallery password", () => {
     }
   });
 
-  it("closes an existing guest stream before delivering a photo after a password change", async () => {
+  it("closes both guest streams after a password change before delivering another photo", async () => {
     const admin = await signInAdmin();
     const event = await createEvent(admin, { password: "old-gallery-password" });
     const controller = new AbortController();
@@ -49,13 +49,28 @@ describe("Approved Fly readiness: changing a gallery password", () => {
       expect(stream.status).toBe(200);
       const reader = stream.body!.getReader();
       expect((await reader.read()).done).toBe(false);
+      const archive = await fetch(`${API}/api/gallery/${event.slug}/download/stream`, {
+        headers: { Cookie: cookie },
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]),
+      });
+      expect(archive.status).toBe(200);
+      const archiveReader = archive.body!.getReader();
+      const decoder = new TextDecoder();
+      let initial = "";
+      while (!initial.includes("event: download-status")) {
+        const chunk = await archiveReader.read();
+        if (chunk.done) throw new Error("Archive stream closed before its initial status");
+        initial += decoder.decode(chunk.value, { stream: true });
+      }
       const changed = await authedFetch(`/api/events/${event.id}/password`, admin, {
         method: "PATCH",
         body: JSON.stringify({ password: "new-gallery-password" }),
       });
       expect(changed.status).toBe(200);
       await uploadAndProcessPhoto(admin, event);
-      expect((await reader.read()).done).toBe(true);
+      const [photoEnd, archiveEnd] = await Promise.all([reader.read(), archiveReader.read()]);
+      expect(photoEnd.done).toBe(true);
+      expect(archiveEnd.done).toBe(true);
     } finally {
       controller.abort();
       await deleteEvent(admin, event.id);

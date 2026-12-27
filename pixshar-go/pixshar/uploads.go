@@ -628,6 +628,10 @@ func enqueueCleanup(ctx context.Context, tx pgx.Tx, key string, prefix bool, del
 }
 
 func (a *App) deletePrefix(ctx context.Context, key string) error {
+	return a.deletePrefixExcept(ctx, key, nil)
+}
+
+func (a *App) deletePrefixExcept(ctx context.Context, key string, keep map[string]bool) error {
 	p := s3.NewListObjectsV2Paginator(a.S3, &s3.ListObjectsV2Input{Bucket: &a.Bucket, Prefix: &key})
 	for p.HasMorePages() {
 		page, err := p.NextPage(ctx)
@@ -639,7 +643,15 @@ func (a *App) deletePrefix(ctx context.Context, key string) error {
 		}
 		ids := make([]types.ObjectIdentifier, 0, len(page.Contents))
 		for _, object := range page.Contents {
-			ids = append(ids, types.ObjectIdentifier{Key: object.Key})
+			if object.Key == nil || !strings.HasPrefix(*object.Key, key) {
+				return errors.New("S3 returned an object outside the requested prefix")
+			}
+			if !keep[*object.Key] {
+				ids = append(ids, types.ObjectIdentifier{Key: object.Key})
+			}
+		}
+		if len(ids) == 0 {
+			continue
 		}
 		deleted, err := a.S3.DeleteObjects(ctx, &s3.DeleteObjectsInput{Bucket: &a.Bucket, Delete: &types.Delete{Objects: ids}})
 		if err != nil {

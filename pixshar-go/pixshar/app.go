@@ -70,7 +70,7 @@ func New(env *config.Env) *App {
 		S3: client(endpoint), Browser: s3.NewPresignClient(client(public)), Bucket: env.String("S3_BUCKET", ""),
 		Secret: env.String("BETTER_AUTH_SECRET", ""), EncryptionKey: env.String("GALLERY_ENCRYPTION_KEY", ""),
 		Origin: strings.TrimRight(env.String("APP_URL", ""), "/"), CookiePrefix: env.String("PIXSHAR_COOKIE_PREFIX", ""),
-		Secure: env.Bool("PIXSHAR_SECURE_COOKIES", true), FlyClientIP: env.Bool("PIXSHAR_FLY_CLIENT_IP", false), HashSlots: make(chan struct{}, 4), StreamSlots: make(chan struct{}, 128),
+		Secure: env.Bool("PIXSHAR_SECURE_COOKIES", true), FlyClientIP: env.Bool("PIXSHAR_FLY_CLIENT_IP", false), HashSlots: make(chan struct{}, 4), StreamSlots: make(chan struct{}, 256),
 		limits: make(map[string]quota), livePhotos: make(map[string]*photoSnapshot), guestStreams: make(map[[32]byte]int), Tool: env.String("PIXSHAR_MAGICK", "magick"), AdminEmail: env.String("ADMIN_EMAIL", ""),
 		AdminPassword: env.String("ADMIN_PASSWORD", ""), PartBytes: int64(env.Int("DOWNLOAD_MAX_PART_BYTES", 2147483648)),
 		Debounce:    time.Duration(env.Int("DOWNLOAD_DEBOUNCE_SECONDS", 60)) * time.Second,
@@ -111,7 +111,7 @@ func validateRuntime(env *config.Env) error {
 			continue
 		}
 		parsed, err := url.Parse(value)
-		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || (name == "APP_URL" && parsed.Path != "" && parsed.Path != "/") {
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || (name == "APP_URL" && parsed.Path != "" && parsed.Path != "/") {
 			return errors.New("invalid " + name)
 		}
 	}

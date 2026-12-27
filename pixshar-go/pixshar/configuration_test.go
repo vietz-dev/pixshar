@@ -27,6 +27,17 @@ func TestApprovedFlyReadinessRequiresRuntimeSettings(t *testing.T) {
 	if err := app.Check(); err != nil {
 		t.Fatalf("complete configuration rejected: %v", err)
 	}
+	for _, name := range []string{"APP_URL", "S3_ENDPOINT", "S3_PUBLIC_ENDPOINT"} {
+		t.Run(name+"-missing-host", func(t *testing.T) {
+			app := New(base.With(map[string]string{name: "http://:9000"}))
+			if app.DB != nil {
+				t.Cleanup(app.DB.Close)
+			}
+			if err := app.Check(); err == nil || !strings.Contains(err.Error(), name) {
+				t.Fatalf("hostname missing for %s: got %v", name, err)
+			}
+		})
+	}
 	for _, name := range []string{"APP_URL", "GALLERY_ENCRYPTION_KEY", "S3_ENDPOINT", "S3_ACCESS_KEY", "S3_SECRET_KEY", "S3_BUCKET", "S3_REGION"} {
 		t.Run(name, func(t *testing.T) {
 			app := New(base.With(map[string]string{name: ""}))

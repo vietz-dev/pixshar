@@ -20,11 +20,15 @@ Guests unlock a gallery by entering a password. On success, they receive a singl
 
 **Per-event scoping:** The signed JWT identifies an event and the server checks it against the requested gallery. The cookie path is `/`; the token, not the browser path, enforces event scope.
 
+# Update, 27 December 2026
+
+Changing a gallery password now invalidates its previously issued guest cookies. Per-guest revocation remains unavailable, and already issued direct object URLs remain valid until expiry.
+
 # Trade-offs Accepted
 
 - **No "my photos" view:** Guests cannot log in elsewhere and see all photos they've uploaded across multiple events. This was explicitly out of scope for Pixshar's target use case.
 - **Password sharing:** The gallery password is a shared secret. If a guest shares the link + password, anyone can access the gallery. For private event photography this is the same model as sharing a Google Photos album link — accepted.
-- **No immediate revocation:** Changing the gallery password does not invalidate already issued guest cookies; they remain usable until expiry. Per-guest revocation is not available.
+- **Historical trade-off:** Guest cookies originally remained valid until expiry after a password change. The update above replaces that behavior.
 
 # Alternatives Considered
 
