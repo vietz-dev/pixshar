@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/ci-env.sh
+project=${PIXSHAR_CI_PROJECT:?Set PIXSHAR_CI_PROJECT to a unique disposable Compose project}
+image=${PIXSHAR_CI_IMAGE:-pixshar-ci}
+compose=(docker compose -p "$project" -f tests/ci-compose.yml)
+output=${PIXSHAR_CI_OUTPUT:-/tmp}
+mkdir -p "$output"
+
+case "${1:-}" in
+  dependencies)
+    npm ci --prefix pixshar-go/frontend
+    bun install --frozen-lockfile
+    ;;
+  lint)
+    bun run lint
+    bun run format:check
+    ;;
+  build)
+    sh pixshar-go/scripts/build-frontend.sh
+    go -C pixshar-go build -o "$output/pixshar" .
+    go -C pixshar-go vet ./...
+    ;;
+  services)
+    "${compose[@]}" up -d --wait postgres s3
+    "${compose[@]}" run --rm s3-init
+    "${compose[@]}" exec -T postgres createdb -U pixshar pixshar_app_check
+    ;;
+  race)
+    PIXSHAR_WORKER_TEST=1 PIXSHAR_TEST_MULTIPART=1 S3_BUCKET=pixshar-go-worker-check \
+      DATABASE_URL="$PIXSHAR_WORKER_DATABASE_URL" go -C pixshar-go test -race -count=1 ./...
+    ;;
+  image)
+    docker build -t "$image" .
+    CGO_ENABLED=0 go -C pixshar-go test -c -o "$output/pixshar-worker.test" ./pixshar
+    PIXSHAR_WORKER_TEST=1 DATABASE_URL="$PIXSHAR_WORKER_DATABASE_URL" \
+      docker run --rm --network host --add-host pixshar-ci.localhost:127.0.0.1 --memory=512m --cpus=1 \
+        -e PIXSHAR_WORKER_TEST -e PIXSHAR_TEST_MAGICK -e DATABASE_URL -e S3_ENDPOINT -e S3_ACCESS_KEY \
+        -e S3_SECRET_KEY -e S3_REGION -e S3_BUCKET -e S3_FORCE_PATH_STYLE -e BETTER_AUTH_SECRET \
+        -e APP_URL -e GALLERY_ENCRYPTION_KEY \
+        -v "$output/pixshar-worker.test:/test/worker.test:ro" -v "$PWD/pixshar-go/pixshar/testdata:/test/testdata:ro" \
+        -w /test --entrypoint /test/worker.test "$image" -test.v -test.run '^TestApprovedLargePhotosProduceDisplayAndThumbnail$'
+    ;;
+  journeys)
+    "$output/pixshar" pixshar:migrate
+    "$output/pixshar" pixshar:seed
+    "$output/pixshar" pixshar:work >"$output/pixshar-worker.log" 2>&1 & worker=$!
+    "$output/pixshar" serve >"$output/pixshar-web.log" 2>&1 & web=$!
+    trap 'kill "$web" "$worker" 2>/dev/null || true; wait "$web" "$worker" 2>/dev/null || true' EXIT
+    ready() {
+      for ((i=0; i<30; i++)); do
+        if curl -fsS "$APP_URL/up" >/dev/null; then return; fi
+        kill -0 "$web"
+        sleep 1
+      done
+      return 1
+    }
+    ready
+    bun run test
+    kill "$web"
+    wait "$web" || true
+    "$output/pixshar" serve >"$output/pixshar-web.log" 2>&1 & web=$!
+    ready
+    bun run test:e2e
+    ;;
+  helm)
+    secrets=(--set secrets.appKey=test --set secrets.betterAuthSecret=test --set secrets.adminPassword=test --set secrets.s3AccessKey=test --set secrets.s3SecretKey=test --set secrets.galleryEncryptionKey=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef)
+    helm lint helm/pixshar "${secrets[@]}"
+    helm template pixshar helm/pixshar "${secrets[@]}" --set postgres.enabled=true --set postgres.auth.password=test >/dev/null
+    helm template pixshar helm/pixshar "${secrets[@]}" --set externalDatabase.existingSecret=mydb-app >/dev/null
+    helm template pixshar helm/pixshar "${secrets[@]}" --set externalDatabase.existingSecret=mydb --set externalDatabase.existingSecretUrlKey= --set externalDatabase.host=db.example.com >/dev/null
+    helm template pixshar helm/pixshar "${secrets[@]}" --set api.highAvailability.enabled=true --set httpRoute.enabled=true >/dev/null
+    ;;
+  bundle)
+    docker image inspect "$image" --format '{{.Id}}' > "$output/image-id.txt"
+    git rev-parse HEAD > "$output/commit.txt"
+    docker save "$image" -o "$output/image.tar"
+    (cd "$output" && sha256sum image.tar > image.tar.sha256)
+    ;;
+  clean)
+    "${compose[@]}" down -v --remove-orphans
+    ;;
+  all)
+    trap '"$0" clean' EXIT
+    for step in dependencies lint build services race image journeys helm; do "$0" "$step"; done
+    ;;
+  *) echo "Usage: $0 {dependencies|lint|build|services|race|image|journeys|helm|bundle|clean|all}" >&2; exit 2 ;;
+esac

@@ -1,0 +1,100 @@
+name: Verify commit
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Exact commit to check out and verify
+        required: true
+        type: string
+      retain_image:
+        description: Retain the tested image for a trusted caller
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  PIXSHAR_CI_OUTPUT: /tmp/pixshar-ci
+  PIXSHAR_CI_PROJECT: pixshar-ci
+  PIXSHAR_CI_IMAGE: pixshar-ci
+
+jobs:
+  verify:
+    name: Build, race tests and application journeys
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Confirm exact commit
+        env:
+          EXPECTED_SHA: ${{ inputs.ref }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: pixshar-go/go.mod
+          cache-dependency-path: pixshar-go/go.sum
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 26.8.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: v3.22.1
+      - name: Install dependencies
+        run: |
+          scripts/ci-gate.sh dependencies
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends imagemagick libheif-plugin-libde265
+          bunx playwright install --with-deps chromium
+      - name: Lint and check formatting
+        run: scripts/ci-gate.sh lint
+      - name: Build frontend and application
+        run: scripts/ci-gate.sh build
+      - name: Start disposable services
+        run: |
+          echo '127.0.0.1 pixshar-ci.localhost' | sudo tee -a /etc/hosts >/dev/null
+          scripts/ci-gate.sh services
+      - name: Run Go race tests with the worker fixture
+        run: scripts/ci-gate.sh race
+      - name: Build production image and test the worker memory budget
+        run: scripts/ci-gate.sh image
+      - name: Run API and browser checks
+        run: scripts/ci-gate.sh journeys
+      - name: Lint and render Helm
+        run: scripts/ci-gate.sh helm
+      - name: Package the tested image
+        if: inputs.retain_image
+        run: scripts/ci-gate.sh bundle
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: inputs.retain_image
+        with:
+          name: pixshar-image-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.PIXSHAR_CI_OUTPUT }}/image.tar
+            ${{ env.PIXSHAR_CI_OUTPUT }}/image.tar.sha256
+            ${{ env.PIXSHAR_CI_OUTPUT }}/image-id.txt
+            ${{ env.PIXSHAR_CI_OUTPUT }}/commit.txt
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: Keep worker log
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pixshar-worker-log-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.PIXSHAR_CI_OUTPUT }}/pixshar-worker.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Remove disposable services
+        if: always()
+        run: scripts/ci-gate.sh clean
