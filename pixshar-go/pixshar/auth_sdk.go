@@ -293,6 +293,11 @@ func PasswordOperation(change bool) web.Handler {
 		}
 		var token *string
 		err = pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+			// Lock user before account and session rows to match SignIn and ResetPassword lock order.
+			var locked string
+			if err := tx.QueryRow(r, `SELECT id FROM "user" WHERE id=$1 FOR UPDATE`, admin.ID).Scan(&locked); err != nil {
+				return err
+			}
 			tag, err := tx.Exec(r, `UPDATE account SET password=$3,"updatedAt"=now() WHERE id=$1 AND password=$2`, account, hash, replacement)
 			if err != nil {
 				return err

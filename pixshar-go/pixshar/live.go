@@ -219,18 +219,16 @@ func PhotoStream(r *web.Request, id string) *web.Response {
 	snapshot := From(r).acquirePhotoSnapshot(id)
 	// A query already in flight can contain photos deleted before this stream opened.
 	initial := snapshot.nextGeneration()
-	return live(r, id, func() { From(r).releasePhotoSnapshot(id, snapshot) }, r.PathValue("slug") == "", func(send func(web.Event) error) (<-chan struct{}, error) {
-		if r.PathValue("slug") == "" {
-			current, err := counts(r, id)
-			if err != nil {
+	return live(r, id, func() { From(r).releasePhotoSnapshot(id, snapshot) }, true, func(send func(web.Event) error) (<-chan struct{}, error) {
+		current, err := counts(r, id)
+		if err != nil {
+			return nil, err
+		}
+		if !reflect.DeepEqual(previous, current) {
+			if err := send(web.Event{Name: "photo-status", Data: current}); err != nil {
 				return nil, err
 			}
-			if !reflect.DeepEqual(previous, current) {
-				if err := send(web.Event{Name: "photo-status", Data: current}); err != nil {
-					return nil, err
-				}
-				previous = current
-			}
+			previous = current
 		}
 		photos, changed, refresh, finished, err := snapshot.get()
 		if err != nil {

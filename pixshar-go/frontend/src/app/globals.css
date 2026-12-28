@@ -35,6 +35,7 @@
 }
 
 @media print {
+  body > *:not(#app),
   .pixshar-print-hide {
     display: none !important;
   }

@@ -47,8 +47,12 @@ func (a *App) Migrate(ctx context.Context) error {
             ALTER TABLE "user" ADD COLUMN IF NOT EXISTS native_role text NOT NULL DEFAULT 'ADMIN';
             ALTER TABLE event ADD COLUMN IF NOT EXISTS native_gallery_password_version bigint NOT NULL DEFAULT 0;
             CREATE INDEX IF NOT EXISTS pixshar_event_owner_created ON event("createdById", "createdAt" DESC);
-            DELETE FROM verification a USING verification b WHERE a.identifier=b.identifier AND a.ctid<b.ctid;
-            CREATE UNIQUE INDEX IF NOT EXISTS pixshar_verification_identifier_key ON verification(identifier);
+            DROP INDEX IF EXISTS pixshar_verification_identifier_key;
+            DELETE FROM verification a USING verification b
+                WHERE a.identifier=b.identifier AND (a.identifier LIKE 'verify-email:%' OR a.identifier LIKE 'reset-password:%')
+                  AND (a."updatedAt"<b."updatedAt" OR (a."updatedAt"=b."updatedAt" AND a.id<b.id));
+            CREATE UNIQUE INDEX IF NOT EXISTS pixshar_hosted_verification_identifier_key ON verification(identifier)
+                WHERE identifier LIKE 'verify-email:%' OR identifier LIKE 'reset-password:%';
             CREATE INDEX IF NOT EXISTS pixshar_verification_lookup ON verification(value, "expiresAt");
             ALTER TABLE photo ADD COLUMN IF NOT EXISTS native_ready_at timestamp,
                 ADD COLUMN IF NOT EXISTS native_claim text,

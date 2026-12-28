@@ -19,12 +19,20 @@ interface GalleryPhoto {
   placeholderDataUrl: string | null;
 }
 
+interface PhotoCounts {
+  total: number;
+  pending: number;
+  processed: number;
+  failed: number;
+}
+
 interface GalleryData {
   id: string;
   slug: string;
   name: string;
   description: string | null;
   photos: GalleryPhoto[];
+  photoCounts?: PhotoCounts;
 }
 
 export default function GalleryViewPage() {
@@ -41,7 +49,12 @@ export default function GalleryViewPage() {
   const [lbIndex, setLbIndex] = useState(0);
   const [lbOpen, setLbOpen] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
-  const [awaitingProcessing, setAwaitingProcessing] = useState(false);
+  const [photoCounts, setPhotoCounts] = useState<PhotoCounts>({
+    total: 0,
+    pending: 0,
+    processed: 0,
+    failed: 0,
+  });
   const [activePhotographer, setActivePhotographer] = useState<string | null>(null);
   const streamedPhotosRef = useRef<Map<string, { photo: GalleryPhoto; receivedAt: number }>>(
     new Map(),
@@ -51,15 +64,15 @@ export default function GalleryViewPage() {
 
   const fetchGallery = useCallback(() => {
     const requestStartedAt = Date.now();
-    // Always verify authorization with the server before rendering cached or fresh gallery media.
+    // Always verify authorization with the server before rendering gallery media; remove any legacy cache entry.
+    try {
+      sessionStorage.removeItem(cacheKey);
+    } catch {
+      // ignore sessionStorage errors
+    }
     fetch(`/api/gallery/${slug}`, { credentials: "include" })
       .then((res) => {
         if (res.status === 401 || res.status === 403 || res.status === 404) {
-          try {
-            sessionStorage.removeItem(cacheKey);
-          } catch {
-            // ignore sessionStorage errors
-          }
           router.replace(`/gallery/${slug}`);
           return null;
         }
@@ -79,13 +92,11 @@ export default function GalleryViewPage() {
         const merged =
           newerStreamed.length > 0 ? { ...data, photos: [...newerStreamed, ...data.photos] } : data;
         setGallery(merged);
-        if (merged.photos.length > 0) setAwaitingProcessing(false);
-        setLoading(false);
-        try {
-          sessionStorage.setItem(cacheKey, JSON.stringify({ data: merged, ts: Date.now() }));
-        } catch {
-          // ignore sessionStorage quota errors
+        if (data.photoCounts) {
+          setPhotoCounts(data.photoCounts);
         }
+        setLoading(false);
+        return true;
       })
       .catch((err) => {
         setError(err instanceof Error ? err.message : t("loadFailed"));
@@ -104,11 +115,19 @@ export default function GalleryViewPage() {
     return () => window.removeEventListener("resize", check);
   }, []);
 
-  // Live feed: new photos (from any guest's upload) appear without a refresh.
+  // Live feed: new photos and server-confirmed processing counts appear without a refresh.
   const galleryLoaded = !!gallery;
   useEffect(() => {
     if (!galleryLoaded) return;
     const es = new EventSource(`/api/gallery/${slug}/photos/stream`, { withCredentials: true });
+    // Reconcile on connect and reconnect so photos processed during a gap are never missed.
+    es.addEventListener("open", () => {
+      fetchGallery();
+    });
+    es.addEventListener("photo-status", (e) => {
+      const next = JSON.parse(e.data) as PhotoCounts;
+      setPhotoCounts(next);
+    });
     es.addEventListener("photo-new", (e) => {
       const p = JSON.parse(e.data) as {
         id: string;
@@ -128,19 +147,12 @@ export default function GalleryViewPage() {
           placeholderDataUrl: p.placeholderDataUrl ?? null,
         };
         streamedPhotosRef.current.set(p.id, { photo, receivedAt: Date.now() });
-        setAwaitingProcessing(false);
-        const updated = { ...prev, photos: [photo, ...prev.photos] };
-        try {
-          sessionStorage.setItem(cacheKey, JSON.stringify({ data: updated, ts: Date.now() }));
-        } catch {
-          // ignore
-        }
-        return updated;
+        return { ...prev, photos: [photo, ...prev.photos] };
       });
     });
-    es.onerror = () => {};
+    es.addEventListener("error", () => {});
     return () => es.close();
-  }, [slug, galleryLoaded]);
+  }, [slug, galleryLoaded, fetchGallery]);
 
   const processedPhotos = useMemo(
     () => (gallery?.photos ?? []).filter((p) => p.status === "PROCESSED"),
@@ -299,7 +311,13 @@ export default function GalleryViewPage() {
             <DownloadButton
               slug={slug}
               photoCount={processedPhotos.length}
-              emptyState={awaitingProcessing ? "processing" : "empty"}
+              emptyState={
+                photoCounts.pending > 0
+                  ? "processing"
+                  : photoCounts.failed > 0
+                    ? "no-downloads"
+                    : "empty"
+              }
             />
             {!isMobile && (
               <HStack gap="7px">
@@ -379,10 +397,18 @@ export default function GalleryViewPage() {
 
       {/* Photos */}
       <Box maxW="1100px" mx="auto" px={{ base: "16px", sm: "24px" }} pt="20px" pb="44px">
-        {awaitingProcessing && (
+        {photoCounts.pending > 0 && (
           <Alert.Root status="info" borderRadius="card" mb="16px">
             <Spinner size="sm" color="accent" />
             <Alert.Description fontSize="13.5px">{t("processingUpload")}</Alert.Description>
+          </Alert.Root>
+        )}
+        {photoCounts.pending === 0 && photoCounts.failed > 0 && (
+          <Alert.Root status="error" borderRadius="card" mb="16px">
+            <Alert.Indicator />
+            <Alert.Description fontSize="13.5px">
+              {t("failedUpload", { count: photoCounts.failed })}
+            </Alert.Description>
           </Alert.Root>
         )}
         <PhotoGrid
@@ -431,7 +457,6 @@ export default function GalleryViewPage() {
         <UploadModal
           galleryName={gallery.name}
           slug={slug}
-          onUploaded={() => setAwaitingProcessing(true)}
           onClose={() => {
             setUploadModalOpen(false);
             fetchGallery();

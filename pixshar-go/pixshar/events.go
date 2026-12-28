@@ -333,6 +333,10 @@ func Gallery(r *web.Request, id string) *web.Response {
 	if err != nil {
 		return failure(err)
 	}
+	value["photoCounts"], err = counts(r, id)
+	if err != nil {
+		return failure(err)
+	}
 	return jsonResponse(value)
 }
 

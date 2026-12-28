@@ -62,7 +62,7 @@ func (a *App) replaceVerificationToken(ctx context.Context, tx pgx.Tx, identifie
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO verification (id, identifier, value, "expiresAt", "createdAt", "updatedAt")
         VALUES ($1, $2, $3, now() + make_interval(secs=>$4), now(), now())
-        ON CONFLICT (identifier) DO UPDATE SET
+        ON CONFLICT (identifier) WHERE identifier LIKE 'verify-email:%' OR identifier LIKE 'reset-password:%' DO UPDATE SET
             id = excluded.id,
             value = excluded.value,
             "expiresAt" = excluded."expiresAt",

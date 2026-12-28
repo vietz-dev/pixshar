@@ -276,6 +276,7 @@ export default function UploadModal({ galleryName, slug, onClose, onUploaded }: 
                   onCancel={handleCancel}
                   onRetry={handleRetry}
                   size="small"
+                  uploading={uploading}
                 />
               )}
 

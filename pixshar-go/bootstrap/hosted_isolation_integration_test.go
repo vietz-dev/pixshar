@@ -56,8 +56,6 @@ func extractToken(t *testing.T, actionURL string) string {
 }
 
 func TestHostedProductionRouterLifecycleAndIsolation(t *testing.T) {
-	// Intent: PIXS-22 part 1 verified owner signup/sign-in/recovery, draft/share/QR without password,
-	// hosted opt-out enforcement, seed collision defense, and cross-tenant isolation through the production router.
 	if os.Getenv("PIXSHAR_WORKER_TEST") == "" {
 		t.Skip("set PIXSHAR_WORKER_TEST=1 to run DB-backed production-router isolation tests")
 	}
@@ -94,11 +92,7 @@ func TestHostedProductionRouterLifecycleAndIsolation(t *testing.T) {
 	if err := app.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.Seed(ctx); err != nil {
-		t.Fatal(err)
-	}
 
-	// Production router and middleware from bootstrap.Options (not a copied route table).
 	client := laraveltest.New(t, bootstrap.Options(env, app), laraveltest.Env(rawEnv))
 
 	doReq := func(ip, method, path, cookie string, body any) *webtest.Response {
@@ -138,7 +132,7 @@ func TestHostedProductionRouterLifecycleAndIsolation(t *testing.T) {
 	passA := "owner-a-pass-123"
 	passB := "owner-b-pass-123"
 
-	// 1. Public signup reserves ADMIN_EMAIL (never creates or overwrites admin)
+	// Exercise ADMIN_EMAIL reservation before Seed so the reservation guard itself is tested.
 	res := doReq("10.0.0.1", "POST", "/api/auth/sign-up/email", "", pixshar.Object{
 		"email": adminEmail, "name": "Attacker",
 	})
@@ -147,6 +141,16 @@ func TestHostedProductionRouterLifecycleAndIsolation(t *testing.T) {
 	}
 	if _, sent := mailer.latest("verify-email", adminEmail); sent {
 		t.Fatal("verification email must not be sent for reserved ADMIN_EMAIL")
+	}
+	var reservedCount int
+	if err := app.DB.QueryRow(ctx, `SELECT count(*) FROM "user" WHERE email=$1`, adminEmail).Scan(&reservedCount); err != nil {
+		t.Fatal(err)
+	}
+	if reservedCount != 0 {
+		t.Fatalf("reserved ADMIN_EMAIL created %d user rows before Seed", reservedCount)
+	}
+	if err := app.Seed(ctx); err != nil {
+		t.Fatal(err)
 	}
 
 	// 2. Signup Owner A (no password stored before mailbox proof) -> GET verify is non-mutating -> POST verify sets password -> sign-in

@@ -12,7 +12,6 @@ import (
 )
 
 func TestHostedModeRequiresMailTransport(t *testing.T) {
-	// Intent: PIXS-22 part 1 requires hosted opt-in mode to fail closed when email verification/recovery transport is unconfigured.
 	base := config.NewEnv(map[string]string{
 		"DATABASE_URL":           "postgresql://pixshar:fixture@pixshar.localhost:5432/pixshar",
 		"BETTER_AUTH_SECRET":     "disposable-fixture-secret-with-32-bytes",
@@ -84,7 +83,6 @@ func TestHostedModeRequiresMailTransport(t *testing.T) {
 }
 
 func TestNormalizeEmailAndHeaderSanitization(t *testing.T) {
-	// Intent: PIXS-22 part 1 hosted owner signup/recovery must validate email addresses and reject SMTP header injection.
 	if got, ok := normalizeEmail("  Owner@Example.DE  "); !ok || got != "owner@example.de" {
 		t.Fatalf("normalizeEmail valid = (%q, %v)", got, ok)
 	}
@@ -99,7 +97,6 @@ func TestNormalizeEmailAndHeaderSanitization(t *testing.T) {
 }
 
 func TestOutboxMailerWritesJSONMessage(t *testing.T) {
-	// Intent: PIXS-22 part 1 local/rehearsal verification mail delivery writes structured messages without logging secrets.
 	dir := t.TempDir()
 	m := outboxMailer{dir: dir}
 	err := m.Send(context.Background(), MailMessage{
@@ -130,7 +127,6 @@ func TestOutboxMailerWritesJSONMessage(t *testing.T) {
 }
 
 func TestEventQRContentOmitsPassword(t *testing.T) {
-	// Intent: PIXS-22 part 1 printable QR must encode only the gallery URL and never the gallery password.
 	got := eventQRContent("https://pixshar.example.de/", "hannah-jonas")
 	if got != "https://pixshar.example.de/gallery/hannah-jonas" {
 		t.Fatalf("unexpected QR URL: %q", got)

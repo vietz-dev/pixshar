@@ -259,7 +259,8 @@
       "grid": "Raster",
       "loadFailed": "Galerie konnte nicht geladen werden",
       "downloadButton": "Alle Fotos herunterladen",
-      "processingUpload": "Dein Upload wird verarbeitet. Fotos erscheinen automatisch."
+      "processingUpload": "Dein Upload wird verarbeitet. Fotos erscheinen automatisch.",
+      "failedUpload": "{count, plural, one {# hochgeladenes Foto konnte nicht verarbeitet werden} other {# hochgeladene Fotos konnten nicht verarbeitet werden}}"
     },
     "downloadPage": {
       "title": "Galerie herunterladen",
@@ -300,6 +301,8 @@
       "chooseFirst": "Fotos zum Hochladen auswählen"
     },
     "tray": {
+      "selectedTitle": "{count, plural, one {# Foto ausgewählt} other {# Fotos ausgewählt}}",
+      "selectedSubtitle": "Bereit zum Hochladen.",
       "uploadingTitle": "{done} von {total} Fotos werden hochgeladen",
       "uploadedWithFailedTitle": "{done} hochgeladen · {failed} fehlgeschlagen",
       "allUploadedTitle": "Alle {total} Fotos hochgeladen",

@@ -374,6 +374,8 @@ export default function EventDetailPage() {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
         toaster.create({ type: "error", title: data.error || t("shareFailed") });
       }
+    } catch {
+      toaster.create({ type: "error", title: t("shareFailed") });
     } finally {
       setSlugSaving(false);
     }
@@ -733,18 +735,18 @@ export default function EventDetailPage() {
               <Flex
                 w="100%"
                 minW="0"
-                h="38px"
+                minH="38px"
                 align="center"
                 px="12px"
+                py="8px"
                 mb="10px"
                 bg="bg"
                 borderRadius="control"
                 fontSize="13px"
                 fontFamily="mono"
                 color="gray.700"
-                overflow="hidden"
-                whiteSpace="nowrap"
-                textOverflow="ellipsis"
+                wordBreak="break-all"
+                whiteSpace="normal"
               >
                 {shareLink}
               </Flex>

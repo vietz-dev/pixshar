@@ -259,7 +259,8 @@
       "grid": "Grid",
       "loadFailed": "Failed to load gallery",
       "downloadButton": "Download all photos",
-      "processingUpload": "Your upload is being processed. Photos will appear automatically."
+      "processingUpload": "Your upload is being processed. Photos will appear automatically.",
+      "failedUpload": "{count, plural, one {# uploaded photo could not be processed} other {# uploaded photos could not be processed}}"
     },
     "downloadPage": {
       "title": "Download Gallery",
@@ -300,6 +301,8 @@
       "chooseFirst": "Choose photos to upload"
     },
     "tray": {
+      "selectedTitle": "{count, plural, one {# photo selected} other {# photos selected}}",
+      "selectedSubtitle": "Ready to upload.",
       "uploadingTitle": "Uploading {done} of {total} photos",
       "uploadedWithFailedTitle": "{done} uploaded · {failed} failed",
       "allUploadedTitle": "All {total} photos uploaded",

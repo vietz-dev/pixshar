@@ -28,6 +28,7 @@ interface UploadTrayProps {
   onCancel: () => void;
   onRetry: () => void;
   size?: "small" | "large";
+  uploading?: boolean;
 }
 
 export const TINTS = Array.from({ length: 10 }, (_, i) => `tint.${i + 1}`);
@@ -52,6 +53,7 @@ export default function UploadTray({
   onCancel,
   onRetry,
   size = "large",
+  uploading,
 }: UploadTrayProps) {
   const t = useTranslations("upload.tray");
   const isSmall = size === "small";
@@ -81,13 +83,25 @@ export default function UploadTray({
       }
     }
     const total = queue.length;
-    const active = queued + up > 0;
-    const allDone = total > 0 && !active;
+    const isRunning = uploading ?? queued + up > 0;
+    const pendingSelection = !isRunning && queued > 0;
+    const allDone = total > 0 && !isRunning && !pendingSelection;
     const pct = total ? processed / (total * 100) : 0;
-    return { done, err, up, queued, skipped, total, active, allDone, pct };
-  }, [queue]);
+    return {
+      done,
+      err,
+      up,
+      queued,
+      skipped,
+      total,
+      active: isRunning,
+      pendingSelection,
+      allDone,
+      pct,
+    };
+  }, [queue, uploading]);
 
-  const { done, err, skipped, total, active, pct } = stats;
+  const { done, err, skipped, total, active, pendingSelection, pct } = stats;
   const pctRounded = Math.round(pct * 100);
   const remaining = total - done - err - skipped;
   const etaSec = Math.max(1, Math.ceil(remaining / 4.2));
@@ -97,19 +111,23 @@ export default function UploadTray({
 
   const title = active
     ? t("uploadingTitle", { done: fmt(done), total: fmt(total) })
-    : err > 0
-      ? t("uploadedWithFailedTitle", { done: fmt(done), failed: err })
-      : t("allUploadedTitle", { total: fmt(total) });
+    : pendingSelection
+      ? t("selectedTitle", { count: total })
+      : err > 0
+        ? t("uploadedWithFailedTitle", { done: fmt(done), failed: err })
+        : t("allUploadedTitle", { total: fmt(total) });
 
   const subtitle = active
     ? t("speedSubtitle", { speed, eta: etaLabel })
-    : err > 0
-      ? t("retryNeededSubtitle")
-      : skipped > 0
-        ? t("alreadyInGallerySubtitle", { count: skipped })
-        : t("addedNowSubtitle");
+    : pendingSelection
+      ? t("selectedSubtitle")
+      : err > 0
+        ? t("retryNeededSubtitle")
+        : skipped > 0
+          ? t("alreadyInGallerySubtitle", { count: skipped })
+          : t("addedNowSubtitle");
 
-  const ringPalette = active ? "accent" : "green";
+  const ringPalette = active || pendingSelection ? "accent" : "green";
 
   const order: Record<string, number> = { error: 0, uploading: 1, queued: 2, done: 3, skipped: 4 };
   const CAP = 60;
@@ -183,7 +201,7 @@ export default function UploadTray({
             <ProgressCircle.Range strokeLinecap="round" />
           </ProgressCircle.Circle>
           <AbsoluteCenter>
-            {active ? (
+            {active || pendingSelection ? (
               <Text
                 fontSize={ringFont}
                 fontWeight="600"
@@ -302,6 +320,7 @@ export default function UploadTray({
           </Text>
           <Button
             onClick={onRetry}
+            disabled={active}
             variant="outline"
             h={isSmall ? "25px" : "27px"}
             px={isSmall ? "9px" : "11px"}
