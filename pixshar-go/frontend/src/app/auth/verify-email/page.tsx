@@ -137,6 +137,13 @@ export default function VerifyEmailPage() {
                   >
                     {submitting ? t("submitting") : t("submit")}
                   </Button>
+                  {message && (
+                    <Link href="/auth/signup">
+                      <Button w="100%" variant="outline" borderRadius="control">
+                        {t("requestNewLink")}
+                      </Button>
+                    </Link>
+                  )}
                 </Stack>
               </form>
             )}
@@ -165,6 +172,11 @@ export default function VerifyEmailPage() {
                     <Alert.Description fontSize="13px">{message}</Alert.Description>
                   </Alert.Content>
                 </Alert.Root>
+                <Link href="/auth/signup">
+                  <Button w="100%" colorPalette="accent" borderRadius="control">
+                    {t("requestNewLink")}
+                  </Button>
+                </Link>
                 <Link href="/auth/login">
                   <Button w="100%" variant="outline" borderRadius="control">
                     {t("backToSignIn")}

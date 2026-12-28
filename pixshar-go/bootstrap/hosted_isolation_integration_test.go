@@ -173,16 +173,31 @@ func TestHostedProductionRouterLifecycleAndIsolation(t *testing.T) {
 		t.Fatal("verification email not sent for Owner A")
 	}
 	verifyToken := extractToken(t, verifyMsg.ActionURL)
-	// GET verify-email must be non-mutating (link preview safe): calling it twice leaves the token live and unverified
+	// GET verify-email must be non-mutating: repeated previews leave the owner unverified and credential-free.
 	if r := doReq("10.0.0.4", "GET", "/api/auth/verify-email?token="+verifyToken, "", nil); r.Status != 200 {
 		t.Fatalf("first GET verify-email status = %d, want 200", r.Status)
 	}
 	if r := doReq("10.0.0.4", "GET", "/api/auth/verify-email?token="+verifyToken, "", nil); r.Status != 200 {
-		t.Fatalf("second GET verify-email status = %d, want 200 (GET must not consume token)", r.Status)
+		t.Fatalf("second GET verify-email status = %d, want 200", r.Status)
 	}
-	// POST verify-email sets the mailbox holder's chosen password and activates the account
+	var verifiedBefore bool
+	var credCountBefore int
+	if err := app.DB.QueryRow(ctx, `SELECT u."emailVerified", (SELECT count(*) FROM account a WHERE a."userId"=u.id AND a."providerId"='credential') FROM "user" u WHERE u.email=$1`, ownerAEmail).Scan(&verifiedBefore, &credCountBefore); err != nil {
+		t.Fatal(err)
+	}
+	if verifiedBefore || credCountBefore != 0 {
+		t.Fatalf("GET verify-email mutated account state: verified=%v credentials=%d", verifiedBefore, credCountBefore)
+	}
 	if r := doReq("10.0.0.5", "POST", "/api/auth/verify-email", "", pixshar.Object{"token": verifyToken, "password": passA}); r.Status != 200 {
 		t.Fatalf("POST verify email status = %d body = %s", r.Status, r.Body)
+	}
+	var verifiedAfter bool
+	var credCountAfter int
+	if err := app.DB.QueryRow(ctx, `SELECT u."emailVerified", (SELECT count(*) FROM account a WHERE a."userId"=u.id AND a."providerId"='credential') FROM "user" u WHERE u.email=$1`, ownerAEmail).Scan(&verifiedAfter, &credCountAfter); err != nil {
+		t.Fatal(err)
+	}
+	if !verifiedAfter || credCountAfter != 1 {
+		t.Fatalf("POST verify-email did not activate owner: verified=%v credentials=%d", verifiedAfter, credCountAfter)
 	}
 	// Reusing the single-use verification token must fail
 	if r := doReq("10.0.0.6", "POST", "/api/auth/verify-email", "", pixshar.Object{"token": verifyToken, "password": "other-password-123"}); r.Status != 400 {

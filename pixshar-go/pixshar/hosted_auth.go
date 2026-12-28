@@ -141,12 +141,14 @@ func SignUp(r *web.Request) *web.Response {
             VALUES ($1, $2, false, $3, 'OWNER', now(), now()) ON CONFLICT (email) DO NOTHING RETURNING id`,
 			ID(), email, name).Scan(&userID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			var existingID string
-			var verified bool
-			if err := tx.QueryRow(r, `SELECT id, "emailVerified" FROM "user" WHERE email=$1 FOR UPDATE`, email).Scan(&existingID, &verified); err != nil {
+			var existingID, role string
+			var verified, hasCredential bool
+			if err := tx.QueryRow(r, `SELECT u.id, u.native_role, u."emailVerified",
+                EXISTS(SELECT 1 FROM account a WHERE a."userId"=u.id AND a."providerId"='credential')
+                FROM "user" u WHERE u.email=$1 FOR UPDATE OF u`, email).Scan(&existingID, &role, &verified, &hasCredential); err != nil {
 				return err
 			}
-			if verified {
+			if role != "OWNER" || verified || hasCredential {
 				return nil
 			}
 			tokenToSend, err = a.replaceVerificationToken(r, tx, verifyEmailPrefix+existingID, verifyTokenTTL)
@@ -192,10 +194,12 @@ func SendVerificationEmail(r *web.Request) *web.Response {
 	}
 	var tokenToSend string
 	err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
-		var userID string
-		var verified bool
-		err := tx.QueryRow(r, `SELECT id, "emailVerified" FROM "user" WHERE email=$1 FOR UPDATE`, email).Scan(&userID, &verified)
-		if errors.Is(err, pgx.ErrNoRows) || verified {
+		var userID, role string
+		var verified, hasCredential bool
+		err := tx.QueryRow(r, `SELECT u.id, u.native_role, u."emailVerified",
+            EXISTS(SELECT 1 FROM account a WHERE a."userId"=u.id AND a."providerId"='credential')
+            FROM "user" u WHERE u.email=$1 FOR UPDATE OF u`, email).Scan(&userID, &role, &verified, &hasCredential)
+		if errors.Is(err, pgx.ErrNoRows) || role != "OWNER" || verified || hasCredential {
 			return nil
 		}
 		if err != nil {
@@ -278,9 +282,12 @@ func VerifyEmail(r *web.Request) *web.Response {
 	}
 	var verified bool
 	err = pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
-		// Lock user before verification row to match issuance lock order.
-		var locked string
-		if err := tx.QueryRow(r, `SELECT id FROM "user" WHERE id=$1 FOR UPDATE`, userID).Scan(&locked); err != nil {
+		// Lock user before verification row to match issuance lock order; restrict first-password setup to pending owners with no credential.
+		var role string
+		var alreadyVerified, hasCredential bool
+		if err := tx.QueryRow(r, `SELECT u.native_role, u."emailVerified",
+            EXISTS(SELECT 1 FROM account a WHERE a."userId"=u.id AND a."providerId"='credential')
+            FROM "user" u WHERE u.id=$1 FOR UPDATE OF u`, userID).Scan(&role, &alreadyVerified, &hasCredential); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
@@ -295,17 +302,14 @@ func VerifyEmail(r *web.Request) *web.Response {
 		if err != nil {
 			return err
 		}
-		tag, err := tx.Exec(r, `UPDATE account SET password=$2, "updatedAt"=now() WHERE "userId"=$1 AND "providerId"='credential'`, userID, hash)
-		if err != nil {
+		if role != "OWNER" || alreadyVerified || hasCredential {
+			return nil
+		}
+		if _, err := tx.Exec(r, `INSERT INTO account(id, "userId", "accountId", "providerId", password, "createdAt", "updatedAt")
+            VALUES ($1, $2, $2, 'credential', $3, now(), now())`, ID(), userID, hash); err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			if _, err := tx.Exec(r, `INSERT INTO account(id, "userId", "accountId", "providerId", password, "createdAt", "updatedAt")
-                VALUES ($1, $2, $2, 'credential', $3, now(), now())`, ID(), userID, hash); err != nil {
-				return err
-			}
-		}
-		uTag, err := tx.Exec(r, `UPDATE "user" SET "emailVerified"=true, "updatedAt"=now() WHERE id=$1`, userID)
+		uTag, err := tx.Exec(r, `UPDATE "user" SET "emailVerified"=true, "updatedAt"=now() WHERE id=$1 AND native_role='OWNER' AND NOT "emailVerified"`, userID)
 		if err != nil {
 			return err
 		}

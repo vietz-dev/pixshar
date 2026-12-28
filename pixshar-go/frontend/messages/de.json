@@ -57,6 +57,7 @@
       "signIn": "Einloggen",
       "failedTitle": "Bestätigung fehlgeschlagen",
       "failedBody": "Dieser Bestätigungslink ist ungültig oder abgelaufen.",
+      "requestNewLink": "Neuen Bestätigungslink anfordern",
       "backToSignIn": "Zurück zum Login"
     },
     "forgotPassword": {

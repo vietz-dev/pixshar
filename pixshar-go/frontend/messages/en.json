@@ -57,6 +57,7 @@
       "signIn": "Sign in",
       "failedTitle": "Verification failed",
       "failedBody": "This verification link is invalid or has expired.",
+      "requestNewLink": "Request a new verification link",
       "backToSignIn": "Back to sign in"
     },
     "forgotPassword": {
