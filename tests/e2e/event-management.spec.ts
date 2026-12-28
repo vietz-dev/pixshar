@@ -46,7 +46,7 @@ test.describe("Event management", () => {
         const match = url.match(/\/admin\/events\/([^/?#]+)$/);
         if (match) eventId = match[1];
 
-        await expect(page.getByText("E2E Test Event")).toBeVisible();
+        await expect(page.getByRole("heading", { name: "E2E Test Event" })).toBeVisible();
       });
     });
   });
@@ -104,7 +104,9 @@ test.describe("Event management", () => {
         await loginAsAdmin(page);
         await page.goto(`${WEB}/admin/events/${eventId}`);
 
-        await expect(page.getByText("Detail View Event")).toBeVisible({ timeout: 8_000 });
+        await expect(page.getByRole("heading", { name: "Detail View Event" })).toBeVisible({
+          timeout: 8_000,
+        });
         await expect(page.getByText(new RegExp(slug))).toBeVisible();
         await expect(page.getByText(/upload|drag/i).first()).toBeVisible();
       });
@@ -132,7 +134,9 @@ test.describe("Event management", () => {
       }) => {
         await loginAsAdmin(page);
         await page.goto(`${WEB}/admin/events/${eventId}`);
-        await expect(page.getByText(eventName)).toBeVisible({ timeout: 8_000 });
+        await expect(page.getByRole("heading", { name: eventName })).toBeVisible({
+          timeout: 8_000,
+        });
 
         // confirm() dialog is triggered by the Delete button — accept before it opens.
         page.on("dialog", (dialog) => dialog.accept());

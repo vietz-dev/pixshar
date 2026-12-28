@@ -400,7 +400,7 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
     await mobile.goto(`${WEB}/gallery/${emptySlug}`);
     await mobile.locator("input[type=password]").fill(emptyPassword);
     await mobile.getByRole("button", { name: "Unlock gallery" }).tap();
-    await expect(mobile.getByText(/no photos yet/i)).toBeVisible();
+    await expect(mobile.getByText("No photos yet — upload some to get started.")).toBeVisible();
     await capture(mobile, "06-mobile-empty.png");
 
     await page.goto(`${WEB}/admin/events/${ids[0]}`);
