@@ -140,7 +140,7 @@ func TestHostedProductionRouterLifecycleAndIsolation(t *testing.T) {
 
 	// 1. Public signup reserves ADMIN_EMAIL (never creates or overwrites admin)
 	res := doReq("10.0.0.1", "POST", "/api/auth/sign-up/email", "", pixshar.Object{
-		"email": adminEmail, "password": "attacker-password-123", "name": "Attacker",
+		"email": adminEmail, "name": "Attacker",
 	})
 	if res.Status != 201 {
 		t.Fatalf("reserved admin email signup status = %d body = %s", res.Status, res.Body)
@@ -149,29 +149,19 @@ func TestHostedProductionRouterLifecycleAndIsolation(t *testing.T) {
 		t.Fatal("verification email must not be sent for reserved ADMIN_EMAIL")
 	}
 
-	// 2. Signup Owner A -> wrong password 401 -> unverified 403 EMAIL_NOT_VERIFIED -> verify -> sign-in
+	// 2. Signup Owner A (no password stored before mailbox proof) -> GET verify is non-mutating -> POST verify sets password -> sign-in
 	res = doReq("10.0.0.2", "POST", "/api/auth/sign-up/email", "", pixshar.Object{
-		"email": ownerAEmail, "password": passA, "name": "Owner A",
+		"email": ownerAEmail, "name": "Owner A",
 	})
 	if res.Status != 201 {
 		t.Fatalf("signup A status = %d body = %s", res.Status, res.Body)
 	}
+	// Before mailbox proof, no credential exists so sign-in must fail with 401
 	res = doReq("10.0.0.3", "POST", "/api/auth/sign-in/email", "", pixshar.Object{
-		"email": ownerAEmail, "password": "wrong-password",
-	})
-	if res.Status != 401 {
-		t.Fatalf("wrong password before verify status = %d, want 401", res.Status)
-	}
-	res = doReq("10.0.0.4", "POST", "/api/auth/sign-in/email", "", pixshar.Object{
 		"email": ownerAEmail, "password": passA,
 	})
-	if res.Status != 403 {
-		t.Fatalf("unverified signin status = %d, want 403", res.Status)
-	}
-	var unverifiedBody pixshar.Object
-	_ = json.Unmarshal([]byte(res.Body), &unverifiedBody)
-	if unverifiedBody["code"] != "EMAIL_NOT_VERIFIED" {
-		t.Fatalf("unverified signin code = %v, want EMAIL_NOT_VERIFIED", unverifiedBody["code"])
+	if res.Status != 401 {
+		t.Fatalf("signin before email proof status = %d, want 401", res.Status)
 	}
 
 	verifyMsg, ok := mailer.latest("verify-email", ownerAEmail)
@@ -179,10 +169,19 @@ func TestHostedProductionRouterLifecycleAndIsolation(t *testing.T) {
 		t.Fatal("verification email not sent for Owner A")
 	}
 	verifyToken := extractToken(t, verifyMsg.ActionURL)
-	if r := doReq("10.0.0.5", "POST", "/api/auth/verify-email", "", pixshar.Object{"token": verifyToken}); r.Status != 200 {
-		t.Fatalf("verify email status = %d", r.Status)
+	// GET verify-email must be non-mutating (link preview safe): calling it twice leaves the token live and unverified
+	if r := doReq("10.0.0.4", "GET", "/api/auth/verify-email?token="+verifyToken, "", nil); r.Status != 200 {
+		t.Fatalf("first GET verify-email status = %d, want 200", r.Status)
 	}
-	if r := doReq("10.0.0.6", "POST", "/api/auth/verify-email", "", pixshar.Object{"token": verifyToken}); r.Status != 400 {
+	if r := doReq("10.0.0.4", "GET", "/api/auth/verify-email?token="+verifyToken, "", nil); r.Status != 200 {
+		t.Fatalf("second GET verify-email status = %d, want 200 (GET must not consume token)", r.Status)
+	}
+	// POST verify-email sets the mailbox holder's chosen password and activates the account
+	if r := doReq("10.0.0.5", "POST", "/api/auth/verify-email", "", pixshar.Object{"token": verifyToken, "password": passA}); r.Status != 200 {
+		t.Fatalf("POST verify email status = %d body = %s", r.Status, r.Body)
+	}
+	// Reusing the single-use verification token must fail
+	if r := doReq("10.0.0.6", "POST", "/api/auth/verify-email", "", pixshar.Object{"token": verifyToken, "password": "other-password-123"}); r.Status != 400 {
 		t.Fatalf("reused verification token status = %d, want 400", r.Status)
 	}
 
@@ -231,16 +230,16 @@ func TestHostedProductionRouterLifecycleAndIsolation(t *testing.T) {
 	}
 	cookieA = cookieFrom(res)
 
-	// 5. Signup & verify Owner B
-	if r := doReq("10.0.0.14", "POST", "/api/auth/sign-up/email", "", pixshar.Object{"email": ownerBEmail, "password": passB, "name": "Owner B"}); r.Status != 201 {
+	// 5. Signup & verify Owner B (sets password on verified email step)
+	if r := doReq("10.0.0.14", "POST", "/api/auth/sign-up/email", "", pixshar.Object{"email": ownerBEmail, "name": "Owner B"}); r.Status != 201 {
 		t.Fatalf("signup B status = %d", r.Status)
 	}
 	verifyMsgB, ok := mailer.latest("verify-email", ownerBEmail)
 	if !ok {
 		t.Fatal("verification email not sent for Owner B")
 	}
-	if r := doReq("10.0.0.15", "POST", "/api/auth/verify-email", "", pixshar.Object{"token": extractToken(t, verifyMsgB.ActionURL)}); r.Status != 200 {
-		t.Fatalf("verify B status = %d", r.Status)
+	if r := doReq("10.0.0.15", "POST", "/api/auth/verify-email", "", pixshar.Object{"token": extractToken(t, verifyMsgB.ActionURL), "password": passB}); r.Status != 200 {
+		t.Fatalf("verify B status = %d body = %s", r.Status, r.Body)
 	}
 	res = doReq("10.0.0.16", "POST", "/api/auth/sign-in/email", "", pixshar.Object{"email": ownerBEmail, "password": passB})
 	if res.Status != 200 {

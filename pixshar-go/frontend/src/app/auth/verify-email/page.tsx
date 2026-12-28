@@ -3,7 +3,18 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { Alert, Box, Button, Card, Flex, Spinner, Stack, Text } from "@chakra-ui/react";
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  Field,
+  Flex,
+  Input,
+  Spinner,
+  Stack,
+  Text,
+} from "@chakra-ui/react";
 
 export default function VerifyEmailPage() {
   const t = useTranslations("auth.verifyEmail");
@@ -11,24 +22,26 @@ export default function VerifyEmailPage() {
     typeof window !== "undefined"
       ? (new URLSearchParams(window.location.search).get("token") ?? "")
       : "";
-  const [status, setStatus] = useState<"loading" | "success" | "error">(
-    token ? "loading" : "error",
+  const [status, setStatus] = useState<"checking" | "ready" | "success" | "error">(
+    token ? "checking" : "error",
   );
   const [message, setMessage] = useState(token ? "" : t("failedBody"));
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
+  // Non-mutating GET checks whether the link is still live before asking the mailbox holder for a password.
   useEffect(() => {
     if (!token) return;
-    fetch("/api/auth/verify-email", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token }),
+    fetch(`/api/auth/verify-email?token=${encodeURIComponent(token)}`, {
+      headers: { Accept: "application/json" },
     })
       .then(async (res) => {
         if (!res.ok) {
           const data = (await res.json().catch(() => ({}))) as { message?: string };
           throw new Error(data.message || t("failedBody"));
         }
-        setStatus("success");
+        setStatus("ready");
         return true;
       })
       .catch((err) => {
@@ -37,18 +50,95 @@ export default function VerifyEmailPage() {
       });
   }, [token, t]);
 
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setMessage("");
+    if (password !== confirmPassword) {
+      setMessage(t("passwordMismatch"));
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/auth/verify-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, password }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+        throw new Error(data.message || data.error || t("failedBody"));
+      }
+      setStatus("success");
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : t("failedBody"));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   return (
     <Flex minH="100vh" align="center" justify="center" px="20px" py="40px" bgImage="authCover">
       <Box w="100%" maxW="400px" animation="pxRise .5s ease both">
         <Card.Root bg="surface" borderColor="border" borderRadius="card">
           <Card.Body px="24px" py="28px">
-            {status === "loading" && (
+            {status === "checking" && (
               <Stack align="center" gap="12px" py="12px">
                 <Spinner color="accent" />
                 <Text fontSize="14px" color="fgMuted">
                   {t("verifying")}
                 </Text>
               </Stack>
+            )}
+            {status === "ready" && (
+              <form onSubmit={handleSubmit}>
+                <Stack gap="16px">
+                  <Box>
+                    <Text fontSize="19px" fontWeight="600" letterSpacing="-.02em">
+                      {t("setPasswordTitle")}
+                    </Text>
+                    <Text fontSize="13.5px" color="fgMuted" mt="4px">
+                      {t("setPasswordSubtitle")}
+                    </Text>
+                  </Box>
+                  <Field.Root required>
+                    <Field.Label fontSize="13px" fontWeight="500">
+                      {t("passwordLabel")}
+                    </Field.Label>
+                    <Input
+                      type="password"
+                      required
+                      minLength={8}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      borderRadius="control"
+                    />
+                  </Field.Root>
+                  <Field.Root required invalid={!!message}>
+                    <Field.Label fontSize="13px" fontWeight="500">
+                      {t("confirmPasswordLabel")}
+                    </Field.Label>
+                    <Input
+                      type="password"
+                      required
+                      minLength={8}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="••••••••"
+                      borderRadius="control"
+                    />
+                    <Field.ErrorText fontSize="12.5px">{message}</Field.ErrorText>
+                  </Field.Root>
+                  <Button
+                    type="submit"
+                    disabled={submitting}
+                    colorPalette="accent"
+                    borderRadius="control"
+                  >
+                    {submitting ? t("submitting") : t("submit")}
+                  </Button>
+                </Stack>
+              </form>
             )}
             {status === "success" && (
               <Stack gap="16px">

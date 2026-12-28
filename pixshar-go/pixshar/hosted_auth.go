@@ -111,9 +111,8 @@ func SignUp(r *web.Request) *web.Response {
 		return failure(err)
 	}
 	var input struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
-		Name     string `json:"name"`
+		Email string `json:"email"`
+		Name  string `json:"name"`
 	}
 	if r.JSONInto(&input) != nil {
 		return authError(400, "VALIDATION_ERROR", "Invalid sign-up payload")
@@ -121,13 +120,6 @@ func SignUp(r *web.Request) *web.Response {
 	email, ok := normalizeEmail(input.Email)
 	if !ok {
 		return authError(400, "INVALID_EMAIL", "Invalid email")
-	}
-	pwLen := textLength(input.Password)
-	if pwLen < 8 {
-		return authError(400, "PASSWORD_TOO_SHORT", "Password must be at least 8 characters")
-	}
-	if pwLen > 128 {
-		return authError(400, "PASSWORD_TOO_LONG", "Password must be at most 128 characters")
 	}
 	name := strings.TrimSpace(input.Name)
 	if textLength(name) > 100 {
@@ -140,13 +132,10 @@ func SignUp(r *web.Request) *web.Response {
 	if a.AdminEmail != "" && email == strings.ToLower(strings.TrimSpace(a.AdminEmail)) {
 		return jsonResponse(Object{"status": true, "verificationRequired": true}).WithStatus(201)
 	}
-	hash, err := a.hash(r, input.Password)
-	if err != nil {
-		return failure(err)
-	}
 
+	// Store no password before mailbox proof; the mailbox holder sets their first password on VerifyEmail POST.
 	var tokenToSend string
-	err = pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
 		var userID string
 		err := tx.QueryRow(r, `INSERT INTO "user"(id, email, "emailVerified", name, native_role, "createdAt", "updatedAt")
             VALUES ($1, $2, false, $3, 'OWNER', now(), now()) ON CONFLICT (email) DO NOTHING RETURNING id`,
@@ -164,10 +153,6 @@ func SignUp(r *web.Request) *web.Response {
 			return err
 		}
 		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(r, `INSERT INTO account(id, "userId", "accountId", "providerId", password, "createdAt", "updatedAt")
-            VALUES ($1, $2, $2, 'credential', $3, now(), now())`, ID(), userID, hash); err != nil {
 			return err
 		}
 		tokenToSend, err = a.replaceVerificationToken(r, tx, verifyEmailPrefix+userID, verifyTokenTTL)
@@ -235,20 +220,46 @@ func VerifyEmail(r *web.Request) *web.Response {
 	if !a.HostedMode {
 		return AuthDisabled(r)
 	}
-	if r.Method != "GET" && !validOrigin(r) {
+	// GET is strictly non-mutating so link previews cannot consume or complete verification.
+	if r.Method == "GET" {
+		token := strings.TrimSpace(r.URL.Query().Get("token"))
+		if len(token) != 64 {
+			return authError(400, "INVALID_TOKEN", "Invalid or expired verification link")
+		}
+		var exists bool
+		err := a.DB.QueryRow(r, `SELECT EXISTS(SELECT 1 FROM verification WHERE value=$1 AND identifier LIKE $2 AND "expiresAt">now())`,
+			hashOpaqueToken(token), verifyEmailPrefix+"%").Scan(&exists)
+		if err != nil {
+			return failure(err)
+		}
+		if !exists {
+			return authError(400, "INVALID_TOKEN", "Invalid or expired verification link")
+		}
+		if strings.Contains(r.Header.Get("Accept"), "text/html") {
+			return web.Redirect("/auth/verify-email?token=" + url.QueryEscape(token))
+		}
+		return jsonResponse(Object{"valid": true})
+	}
+	if !validOrigin(r) {
 		return problem(403, "Invalid origin")
 	}
-	token := strings.TrimSpace(r.URL.Query().Get("token"))
-	if token == "" && r.Method != "GET" {
-		var input struct {
-			Token string `json:"token"`
-		}
-		if r.JSONInto(&input) == nil {
-			token = strings.TrimSpace(input.Token)
-		}
+	var input struct {
+		Token    string `json:"token"`
+		Password string `json:"password"`
 	}
+	if r.JSONInto(&input) != nil {
+		return authError(400, "VALIDATION_ERROR", "Invalid verification payload")
+	}
+	token := strings.TrimSpace(input.Token)
 	if len(token) != 64 {
 		return authError(400, "INVALID_TOKEN", "Invalid or expired verification link")
+	}
+	pwLen := textLength(input.Password)
+	if pwLen < 8 {
+		return authError(400, "PASSWORD_TOO_SHORT", "Password must be at least 8 characters")
+	}
+	if pwLen > 128 {
+		return authError(400, "PASSWORD_TOO_LONG", "Password must be at most 128 characters")
 	}
 	digest := hashOpaqueToken(token)
 	var candidateIdentifier string
@@ -261,6 +272,10 @@ func VerifyEmail(r *web.Request) *web.Response {
 		return failure(err)
 	}
 	userID := strings.TrimPrefix(candidateIdentifier, verifyEmailPrefix)
+	hash, err := a.hash(r, input.Password)
+	if err != nil {
+		return failure(err)
+	}
 	var verified bool
 	err = pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
 		// Lock user before verification row to match issuance lock order.
@@ -280,11 +295,21 @@ func VerifyEmail(r *web.Request) *web.Response {
 		if err != nil {
 			return err
 		}
-		tag, err := tx.Exec(r, `UPDATE "user" SET "emailVerified"=true, "updatedAt"=now() WHERE id=$1`, userID)
+		tag, err := tx.Exec(r, `UPDATE account SET password=$2, "updatedAt"=now() WHERE "userId"=$1 AND "providerId"='credential'`, userID, hash)
 		if err != nil {
 			return err
 		}
-		verified = tag.RowsAffected() == 1
+		if tag.RowsAffected() == 0 {
+			if _, err := tx.Exec(r, `INSERT INTO account(id, "userId", "accountId", "providerId", password, "createdAt", "updatedAt")
+                VALUES ($1, $2, $2, 'credential', $3, now(), now())`, ID(), userID, hash); err != nil {
+				return err
+			}
+		}
+		uTag, err := tx.Exec(r, `UPDATE "user" SET "emailVerified"=true, "updatedAt"=now() WHERE id=$1`, userID)
+		if err != nil {
+			return err
+		}
+		verified = uTag.RowsAffected() == 1
 		return nil
 	})
 	if err != nil {
@@ -292,9 +317,6 @@ func VerifyEmail(r *web.Request) *web.Response {
 	}
 	if !verified {
 		return authError(400, "INVALID_TOKEN", "Invalid or expired verification link")
-	}
-	if r.Method == "GET" && strings.Contains(r.Header.Get("Accept"), "text/html") {
-		return web.Redirect("/auth/login?verified=1")
 	}
 	return jsonResponse(Object{"status": true})
 }

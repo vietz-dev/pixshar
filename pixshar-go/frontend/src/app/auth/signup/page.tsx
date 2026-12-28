@@ -11,8 +11,6 @@ export default function SignupPage() {
   const { hostedMode } = usePage<{ hostedMode?: boolean }>().props;
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -22,16 +20,12 @@ export default function SignupPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
-    if (password !== confirmPassword) {
-      setError(t("passwordMismatch"));
-      return;
-    }
     setLoading(true);
     try {
       const res = await fetch("/api/auth/sign-up/email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), email: email.trim(), password }),
+        body: JSON.stringify({ name: name.trim(), email: email.trim() }),
       });
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
@@ -168,7 +162,7 @@ export default function SignupPage() {
                       borderRadius="control"
                     />
                   </Field.Root>
-                  <Field.Root required>
+                  <Field.Root required invalid={!!error}>
                     <Field.Label fontSize="13px" fontWeight="500">
                       {t("emailLabel")}
                     </Field.Label>
@@ -177,34 +171,6 @@ export default function SignupPage() {
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      borderRadius="control"
-                    />
-                  </Field.Root>
-                  <Field.Root required>
-                    <Field.Label fontSize="13px" fontWeight="500">
-                      {t("passwordLabel")}
-                    </Field.Label>
-                    <Input
-                      type="password"
-                      required
-                      minLength={8}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
-                      borderRadius="control"
-                    />
-                  </Field.Root>
-                  <Field.Root required invalid={!!error}>
-                    <Field.Label fontSize="13px" fontWeight="500">
-                      {t("confirmPasswordLabel")}
-                    </Field.Label>
-                    <Input
-                      type="password"
-                      required
-                      minLength={8}
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="••••••••"
                       borderRadius="control"
                     />
                     <Field.ErrorText fontSize="12.5px">{error}</Field.ErrorText>
