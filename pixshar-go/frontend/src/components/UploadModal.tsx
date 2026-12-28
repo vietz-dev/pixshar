@@ -10,10 +10,9 @@ interface UploadModalProps {
   galleryName: string;
   slug: string;
   onClose: () => void;
-  onUploaded?: () => void;
 }
 
-export default function UploadModal({ galleryName, slug, onClose, onUploaded }: UploadModalProps) {
+export default function UploadModal({ galleryName, slug, onClose }: UploadModalProps) {
   const t = useTranslations("upload.modal");
   const tCommon = useTranslations("common");
   const [name, setName] = useState("");
@@ -25,14 +24,14 @@ export default function UploadModal({ galleryName, slug, onClose, onUploaded }: 
   const abortRef = useRef(false);
 
   const total = queue.length;
-  const allDone =
-    total > 0 && !uploading && !queue.some((q) => q.status === "error" || q.status === "queued");
+  const actionableCount = queue.filter((q) => q.status === "queued" || q.status === "error").length;
+  const allDone = total > 0 && !uploading && actionableCount === 0;
 
   const submitLabel =
     submitted && allDone
       ? t("uploaded")
-      : total > 0
-        ? t("uploadCount", { count: total })
+      : actionableCount > 0
+        ? t("uploadCount", { count: actionableCount })
         : t("chooseFirst");
 
   const fileMapRef = useRef<Map<string, File>>(new Map());
@@ -65,7 +64,6 @@ export default function UploadModal({ galleryName, slug, onClose, onUploaded }: 
     abortRef.current = false;
     setSubmitted(true);
     setUploading(true);
-    let anySucceeded = false;
 
     try {
       await presignedUpload({
@@ -75,7 +73,6 @@ export default function UploadModal({ galleryName, slug, onClose, onUploaded }: 
         photographerName: name.trim() || undefined,
         shouldAbort: () => abortRef.current,
         onStatus: (uid, status, progress) => {
-          if (status === "done" || status === "skipped") anySucceeded = true;
           setQueue((prev) =>
             prev.map((q) =>
               q.id === uid
@@ -101,7 +98,6 @@ export default function UploadModal({ galleryName, slug, onClose, onUploaded }: 
       );
     } finally {
       setUploading(false);
-      if (anySucceeded) onUploaded?.();
     }
   }
 
@@ -330,7 +326,7 @@ export default function UploadModal({ galleryName, slug, onClose, onUploaded }: 
               ) : (
                 <Button
                   onClick={doUpload}
-                  disabled={total === 0 || uploading}
+                  disabled={actionableCount === 0 || uploading}
                   colorPalette="accent"
                   w="100%"
                   h="42px"

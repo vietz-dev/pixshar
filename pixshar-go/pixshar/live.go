@@ -16,6 +16,7 @@ type photoSnapshot struct {
 	mu       sync.Mutex
 	refs     int
 	photos   []Object
+	status   Object
 	ready    bool
 	started  uint64
 	finished uint64
@@ -67,12 +68,19 @@ func (a *App) watchPhotos(ctx context.Context, id string, snapshot *photoSnapsho
 		if err == nil {
 			photos, err = pgx.CollectRows(rows, pgx.RowTo[Object])
 		}
+		var status Object
+		if err == nil {
+			err = a.DB.QueryRow(ctx, `SELECT jsonb_build_object('total',count(*),
+                'pending',count(*) FILTER(WHERE status IN ('PENDING','PROCESSING')),
+                'processed',count(*) FILTER(WHERE status='PROCESSED'),'failed',count(*) FILTER(WHERE status='FAILED'))
+                FROM photo WHERE "eventId"=$1`, id).Scan(&status)
+		}
 		if ctx.Err() != nil {
 			return
 		}
 		snapshot.mu.Lock()
-		if err != nil || !snapshot.ready || !reflect.DeepEqual(snapshot.photos, photos) {
-			snapshot.photos, snapshot.ready, snapshot.err = photos, true, err
+		if err != nil || !snapshot.ready || !reflect.DeepEqual(snapshot.photos, photos) || !reflect.DeepEqual(snapshot.status, status) {
+			snapshot.photos, snapshot.status, snapshot.ready, snapshot.err = photos, status, true, err
 			close(snapshot.change)
 			snapshot.change = make(chan struct{})
 		}
@@ -97,10 +105,10 @@ func (s *photoSnapshot) nextGeneration() uint64 {
 	return s.started + 1
 }
 
-func (s *photoSnapshot) get() ([]Object, <-chan struct{}, <-chan struct{}, uint64, error) {
+func (s *photoSnapshot) get() ([]Object, Object, <-chan struct{}, <-chan struct{}, uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.photos, s.change, s.refresh, s.finished, s.err
+	return s.photos, s.status, s.change, s.refresh, s.finished, s.err
 }
 
 func live(r *web.Request, id string, release func(), poll bool, step func(func(web.Event) error) (<-chan struct{}, error)) *web.Response {
@@ -219,23 +227,20 @@ func PhotoStream(r *web.Request, id string) *web.Response {
 	snapshot := From(r).acquirePhotoSnapshot(id)
 	// A query already in flight can contain photos deleted before this stream opened.
 	initial := snapshot.nextGeneration()
-	return live(r, id, func() { From(r).releasePhotoSnapshot(id, snapshot) }, true, func(send func(web.Event) error) (<-chan struct{}, error) {
-		current, err := counts(r, id)
-		if err != nil {
-			return nil, err
-		}
-		if !reflect.DeepEqual(previous, current) {
-			if err := send(web.Event{Name: "photo-status", Data: current}); err != nil {
-				return nil, err
-			}
-			previous = current
-		}
-		photos, changed, refresh, finished, err := snapshot.get()
+	// Share per-album photo and count snapshots from watchPhotos instead of polling DB per connection.
+	return live(r, id, func() { From(r).releasePhotoSnapshot(id, snapshot) }, false, func(send func(web.Event) error) (<-chan struct{}, error) {
+		photos, current, changed, refresh, finished, err := snapshot.get()
 		if err != nil {
 			return nil, err
 		}
 		if finished < initial {
 			return refresh, nil
+		}
+		if current != nil && !reflect.DeepEqual(previous, current) {
+			if err := send(web.Event{Name: "photo-status", Data: current}); err != nil {
+				return nil, err
+			}
+			previous = maps.Clone(current)
 		}
 		for _, shared := range photos {
 			photo := maps.Clone(shared)

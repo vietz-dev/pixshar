@@ -101,7 +101,7 @@ export default function UploadTray({
     };
   }, [queue, uploading]);
 
-  const { done, err, skipped, total, active, pendingSelection, pct } = stats;
+  const { done, err, queued, skipped, total, active, pendingSelection, pct } = stats;
   const pctRounded = Math.round(pct * 100);
   const remaining = total - done - err - skipped;
   const etaSec = Math.max(1, Math.ceil(remaining / 4.2));
@@ -112,7 +112,7 @@ export default function UploadTray({
   const title = active
     ? t("uploadingTitle", { done: fmt(done), total: fmt(total) })
     : pendingSelection
-      ? t("selectedTitle", { count: total })
+      ? t("selectedTitle", { count: queued })
       : err > 0
         ? t("uploadedWithFailedTitle", { done: fmt(done), failed: err })
         : t("allUploadedTitle", { total: fmt(total) });

@@ -231,8 +231,13 @@ func VerifyEmail(r *web.Request) *web.Response {
 			return authError(400, "INVALID_TOKEN", "Invalid or expired verification link")
 		}
 		var exists bool
-		err := a.DB.QueryRow(r, `SELECT EXISTS(SELECT 1 FROM verification WHERE value=$1 AND identifier LIKE $2 AND "expiresAt">now())`,
-			hashOpaqueToken(token), verifyEmailPrefix+"%").Scan(&exists)
+		err := a.DB.QueryRow(r, `SELECT EXISTS(
+            SELECT 1 FROM verification v
+            JOIN "user" u ON u.id = substring(v.identifier FROM $3::int)
+            WHERE v.value=$1 AND v.identifier LIKE $2 AND v."expiresAt">now()
+              AND u.native_role='OWNER' AND NOT u."emailVerified"
+              AND NOT EXISTS (SELECT 1 FROM account a WHERE a."userId"=u.id AND a."providerId"='credential')
+        )`, hashOpaqueToken(token), verifyEmailPrefix+"%", len(verifyEmailPrefix)+1).Scan(&exists)
 		if err != nil {
 			return failure(err)
 		}
