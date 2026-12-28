@@ -55,6 +55,32 @@ func TestHostedModeRequiresMailTransport(t *testing.T) {
 	if err := hostedSMTP.Check(); err != nil {
 		t.Fatalf("hosted mode with SMTP rejected: %v", err)
 	}
+
+	hostedPlaintextRemote := New(base.With(map[string]string{
+		"PIXSHAR_HOSTED_MODE": "true",
+		"SMTP_HOST":           "smtp.example.com",
+		"SMTP_FROM":           "noreply@example.com",
+		"SMTP_TLS":            "false",
+	}))
+	if hostedPlaintextRemote.DB != nil {
+		t.Cleanup(hostedPlaintextRemote.DB.Close)
+	}
+	if err := hostedPlaintextRemote.Check(); err == nil || !strings.Contains(err.Error(), "SMTP_TLS") {
+		t.Fatalf("expected non-local plaintext SMTP to be rejected, got %v", err)
+	}
+
+	hostedPlaintextLocal := New(base.With(map[string]string{
+		"PIXSHAR_HOSTED_MODE": "true",
+		"SMTP_HOST":           "localhost",
+		"SMTP_FROM":           "noreply@example.com",
+		"SMTP_TLS":            "false",
+	}))
+	if hostedPlaintextLocal.DB != nil {
+		t.Cleanup(hostedPlaintextLocal.DB.Close)
+	}
+	if err := hostedPlaintextLocal.Check(); err != nil {
+		t.Fatalf("local plaintext SMTP rejected: %v", err)
+	}
 }
 
 func TestNormalizeEmailAndHeaderSanitization(t *testing.T) {

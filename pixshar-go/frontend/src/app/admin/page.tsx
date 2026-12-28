@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { Badge, Box, Button, Card, Flex, Grid, Heading, Text } from "@chakra-ui/react";
+import { toaster } from "@/components/ui/toaster";
 
 interface EventItem {
   id: string;
@@ -58,8 +59,13 @@ export default function AdminPage() {
   }, [router]);
 
   async function handleSignOut() {
-    await fetch("/api/auth/sign-out", { method: "POST", credentials: "include" });
-    router.push("/auth/login");
+    try {
+      const res = await fetch("/api/auth/sign-out", { method: "POST", credentials: "include" });
+      if (!res.ok) throw new Error();
+      router.push("/auth/login");
+    } catch {
+      toaster.create({ type: "error", title: t("header.signOutFailed") });
+    }
   }
 
   function statusLabel(st: string) {

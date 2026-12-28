@@ -8,19 +8,26 @@ timestamp: 2026-07-11T00:00:00Z
 
 # Authentication
 
-All admin endpoints require a valid BetterAuth session cookie obtained via `POST /api/auth/sign-in/email`. There is exactly one admin account per installation; sign-up is disabled.
+All owner endpoints require a valid BetterAuth session cookie obtained via `POST /api/auth/sign-in/email`. By default (self-hosted mode), only seeded `ADMIN` accounts are active and public sign-up is disabled. When `PIXSHAR_HOSTED_MODE=true`, verified `OWNER` accounts can also sign in and manage only their own albums. Installation-wide maintenance endpoints (`/api/admin/backfill/*`) require `ADMIN` role.
 
 # Event Management
 
 ## GET /api/events
-Returns an array of all events with summary info (id, slug, name, status and photo counts).
+Returns an array of events owned by the signed-in user (`createdById = session.userId`) with summary info (id, slug, name, status and photo counts).
 
 ## POST /api/events
-**Body:** `{ name, slug, password, description? }`  
-Creates a new event. Slug must be unique and lowercase. Returns `409` on slug conflict.
+**Body:** `{ name, slug, password, description?, status? }`  
+Creates a new event owned by the signed-in user. `status` defaults to `READY` and also accepts `DRAFT`. Slug must be unique and lowercase. Returns `409` on slug conflict.
 
 ## GET /api/events/:id
-Returns full event details including all photos with presigned URLs for admin view. Archive status is a separate endpoint.
+Returns full event details (owner-scoped) including all photos with presigned URLs. Archive status is a separate endpoint.
+
+## PATCH /api/events/:id
+**Body:** `{ name?, slug?, description?, status?, password? }`  
+Owner-scoped update for editing share settings (slug, name, description, password) and publishing or reverting between `DRAFT` and `READY`. Password updates share the same hashing, encryption, and guest-cookie version bump as `PATCH /api/events/:id/password`.
+
+## GET /api/events/:id/qr
+Owner-scoped endpoint returning a `image/png` QR code encoding only `{APP_URL}/gallery/{slug}` (never the gallery password).
 
 ## DELETE /api/events/:id
 Deletes the event, all its photos, all S3 objects under `{eventId}/`, and all associated DB rows (cascade). This is irreversible.

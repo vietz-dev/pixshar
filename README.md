@@ -31,6 +31,10 @@ go -C pixshar-go build -o ../pixshar ./
 
 The build script generates `pixshar-go/resources/public/build` before Go compiles the embedded assets. The binary can then run without the frontend source or migration files. The worker needs writable temporary disk for image and archive processing.
 
+## Hosted opt-in mode
+
+By default (`PIXSHAR_HOSTED_MODE=false`), Pixshar runs in single-admin self-hosted mode with public sign-up and password reset disabled. Setting `PIXSHAR_HOSTED_MODE=true` enables verified album owner sign-up (`/auth/signup`), email verification, and password recovery (`/auth/forgot-password`), with strict per-owner album isolation and draft/publish share controls. Hosted mode fails closed unless a mail transport is configured: either SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, with `SMTP_TLS=true` required for non-local hosts) or `PIXSHAR_MAIL_OUTBOX_DIR` for local testing. Turning `PIXSHAR_HOSTED_MODE` back off immediately blocks owner sign-in and active owner sessions while preserving seeded admin and guest gallery access.
+
 ## Existing installations
 
 Before switching runtimes, back up PostgreSQL and the bucket and verify the backups. Stop all old writers. Keep the existing database, bucket, object keys, public domain, `BETTER_AUTH_SECRET`, `GALLERY_ENCRYPTION_KEY`, and cookie configuration. Supply a stable `APP_KEY` for the Go application. Run `pixshar:migrate`, then `pixshar:adopt-legacy-jobs --legacy-drained`, before starting Go web and worker processes against the same data. The adoption command requires the old writers to be drained; it is not a deployment command.

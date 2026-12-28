@@ -22,6 +22,7 @@
       "resetBanner": "Password updated. Sign in with your new password.",
       "resendVerification": "Resend verification email",
       "verificationSent": "Verification email sent",
+      "resendFailed": "Could not resend verification email. Please try again.",
       "loginFailed": "Login failed"
     },
     "signup": {
@@ -39,6 +40,7 @@
       "checkEmailBody": "We sent a verification link to {email}. Open it before signing in.",
       "resend": "Resend verification email",
       "resent": "Verification email sent",
+      "resendFailed": "Could not resend verification email. Please try again.",
       "haveAccount": "Already have an account?",
       "signIn": "Sign in",
       "disabledNotice": "Public account creation is disabled on this self-hosted instance.",
@@ -83,7 +85,8 @@
     "header": {
       "adminStudio": "Admin Studio",
       "myAlbums": "My Albums",
-      "signOut": "Sign out"
+      "signOut": "Sign out",
+      "signOutFailed": "Could not sign out. Please try again."
     },
     "events": {
       "title": "Events",
@@ -127,6 +130,7 @@
       "shareGallery": "Share this gallery",
       "copied": "Copied!",
       "copyLink": "Copy link",
+      "copyFailed": "Could not copy to clipboard",
       "copyInvite": "Copy invite",
       "inviteCopied": "Invite copied!",
       "inviteTemplate": "You're invited to {name}.\nOpen the gallery: {link}\nPassword: {password}",
@@ -141,7 +145,9 @@
       "publishAlbum": "Publish album",
       "publishing": "Publishing...",
       "published": "Album published",
+      "publishFailed": "Could not publish album",
       "editShare": "Edit share link",
+      "editShareLabel": "Share link slug",
       "saveShare": "Save link",
       "savingShare": "Saving...",
       "shareSaved": "Share link updated",
@@ -248,7 +254,8 @@
       "masonry": "Masonry",
       "grid": "Grid",
       "loadFailed": "Failed to load gallery",
-      "downloadButton": "Download all photos"
+      "downloadButton": "Download all photos",
+      "processingUpload": "Your upload is being processed. Photos will appear automatically."
     },
     "downloadPage": {
       "title": "Download Gallery",
@@ -320,7 +327,9 @@
       "waitingUploads": "Waiting for uploads to settle…",
       "building": "Building archive…",
       "unavailable": "Archive unavailable",
-      "noPhotos": "No photos yet"
+      "noPhotos": "No photos yet",
+      "processingPhotos": "Processing photos…",
+      "noDownloadsReady": "No downloads ready"
     },
     "panel": {
       "loadingStatus": "Loading archive status…",

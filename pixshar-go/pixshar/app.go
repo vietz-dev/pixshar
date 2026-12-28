@@ -120,8 +120,14 @@ func validateRuntime(env *config.Env) error {
 	if err != nil || len(key) != 32 {
 		return errors.New("invalid GALLERY_ENCRYPTION_KEY")
 	}
-	if env.Bool("PIXSHAR_HOSTED_MODE", false) && newMailer(env) == nil {
-		return errors.New("hosted mode requires SMTP_HOST and SMTP_FROM or PIXSHAR_MAIL_OUTBOX_DIR")
+	if env.Bool("PIXSHAR_HOSTED_MODE", false) {
+		host := strings.TrimSpace(env.String("SMTP_HOST", ""))
+		if host != "" && !env.Bool("SMTP_TLS", true) && !isLocalSMTPHost(host) {
+			return errors.New("SMTP_TLS cannot be disabled for non-local SMTP hosts")
+		}
+		if newMailer(env) == nil {
+			return errors.New("hosted mode requires SMTP_HOST and SMTP_FROM or PIXSHAR_MAIL_OUTBOX_DIR")
+		}
 	}
 	return nil
 }

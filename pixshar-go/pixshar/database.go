@@ -47,6 +47,8 @@ func (a *App) Migrate(ctx context.Context) error {
             ALTER TABLE "user" ADD COLUMN IF NOT EXISTS native_role text NOT NULL DEFAULT 'ADMIN';
             ALTER TABLE event ADD COLUMN IF NOT EXISTS native_gallery_password_version bigint NOT NULL DEFAULT 0;
             CREATE INDEX IF NOT EXISTS pixshar_event_owner_created ON event("createdById", "createdAt" DESC);
+            DELETE FROM verification a USING verification b WHERE a.identifier=b.identifier AND a.ctid<b.ctid;
+            CREATE UNIQUE INDEX IF NOT EXISTS pixshar_verification_identifier_key ON verification(identifier);
             CREATE INDEX IF NOT EXISTS pixshar_verification_lookup ON verification(value, "expiresAt");
             ALTER TABLE photo ADD COLUMN IF NOT EXISTS native_ready_at timestamp,
                 ADD COLUMN IF NOT EXISTS native_claim text,
@@ -100,8 +102,14 @@ func (a *App) Seed(ctx context.Context) error {
 		err := tx.QueryRow(ctx, `INSERT INTO "user"(id,email,"emailVerified",name,native_role,"createdAt","updatedAt")
             VALUES ($1,lower($2),true,'Admin','ADMIN',now(),now()) ON CONFLICT(email) DO NOTHING RETURNING id`, ID(), a.AdminEmail).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
-			_, err = tx.Exec(ctx, `UPDATE "user" SET native_role='ADMIN', "emailVerified"=true WHERE email=lower($1)`, a.AdminEmail)
-			return err
+			var role string
+			if err := tx.QueryRow(ctx, `SELECT native_role FROM "user" WHERE email=lower($1) FOR UPDATE`, a.AdminEmail).Scan(&role); err != nil {
+				return err
+			}
+			if role != "ADMIN" {
+				return errors.New("ADMIN_EMAIL belongs to an existing non-admin account; refusing to promote")
+			}
+			return nil
 		}
 		if err != nil {
 			return err

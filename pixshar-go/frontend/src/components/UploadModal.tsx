@@ -10,9 +10,10 @@ interface UploadModalProps {
   galleryName: string;
   slug: string;
   onClose: () => void;
+  onUploaded?: () => void;
 }
 
-export default function UploadModal({ galleryName, slug, onClose }: UploadModalProps) {
+export default function UploadModal({ galleryName, slug, onClose, onUploaded }: UploadModalProps) {
   const t = useTranslations("upload.modal");
   const tCommon = useTranslations("common");
   const [name, setName] = useState("");
@@ -20,11 +21,12 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
   const [queue, setQueue] = useState<UploadItem[]>([]);
   const [showDetails, setShowDetails] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const abortRef = useRef(false);
 
   const total = queue.length;
-  const active = queue.some((q) => q.status === "queued" || q.status === "uploading");
-  const allDone = total > 0 && !active && !queue.some((q) => q.status === "error");
+  const allDone =
+    total > 0 && !uploading && !queue.some((q) => q.status === "error" || q.status === "queued");
 
   const submitLabel =
     submitted && allDone
@@ -62,6 +64,8 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
 
     abortRef.current = false;
     setSubmitted(true);
+    setUploading(true);
+    let anySucceeded = false;
 
     try {
       await presignedUpload({
@@ -71,6 +75,7 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
         photographerName: name.trim() || undefined,
         shouldAbort: () => abortRef.current,
         onStatus: (uid, status, progress) => {
+          if (status === "done" || status === "skipped") anySucceeded = true;
           setQueue((prev) =>
             prev.map((q) =>
               q.id === uid
@@ -94,6 +99,9 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
             : q,
         ),
       );
+    } finally {
+      setUploading(false);
+      if (anySucceeded) onUploaded?.();
     }
   }
 
@@ -272,7 +280,7 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
               )}
 
               {/* Disclaimer during active upload */}
-              {active && (
+              {uploading && (
                 <Flex
                   align="center"
                   gap="8px"
@@ -321,7 +329,7 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
               ) : (
                 <Button
                   onClick={doUpload}
-                  disabled={total === 0 || active}
+                  disabled={total === 0 || uploading}
                   colorPalette="accent"
                   w="100%"
                   h="42px"

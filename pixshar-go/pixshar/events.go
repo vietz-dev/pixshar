@@ -1,6 +1,7 @@
 package pixshar
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -111,6 +112,42 @@ func EventDetail(r *web.Request, id string) *web.Response {
 	return jsonResponse(value)
 }
 
+func (a *App) prepareGalleryPassword(ctx context.Context, password string) (string, string, error) {
+	hash, err := a.hash(ctx, password)
+	if err != nil {
+		return "", "", err
+	}
+	encrypted, err := a.encrypt(password)
+	if err != nil {
+		return "", "", err
+	}
+	return hash, encrypted, nil
+}
+
+func (a *App) updateEventFields(ctx context.Context, id string, hasName bool, name string, hasSlug bool, slug string, hasDescription bool, description string, hasStatus bool, status string, hasPassword bool, password string) (Object, error) {
+	var hash, encrypted string
+	if hasPassword {
+		var err error
+		hash, encrypted, err = a.prepareGalleryPassword(ctx, password)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var value Object
+	err := a.DB.QueryRow(ctx, `UPDATE event SET
+        name = CASE WHEN $2 THEN $3 ELSE name END,
+        slug = CASE WHEN $4 THEN $5 ELSE slug END,
+        description = CASE WHEN $6 THEN NULLIF($7,'') ELSE description END,
+        status = CASE WHEN $8 THEN $9 ELSE status END,
+        "passwordHash" = CASE WHEN $10 THEN $11 ELSE "passwordHash" END,
+        password = CASE WHEN $10 THEN $12 ELSE password END,
+        native_gallery_password_version = CASE WHEN $10 THEN native_gallery_password_version + 1 ELSE native_gallery_password_version END,
+        "updatedAt" = now()
+        WHERE id=$1 RETURNING `+eventJSON,
+		id, hasName, name, hasSlug, slug, hasDescription, description, hasStatus, status, hasPassword, hash, encrypted).Scan(&value)
+	return value, err
+}
+
 func UpdateEvent(r *web.Request, id string) *web.Response {
 	fields, response := readJSONFields(r)
 	if response != nil {
@@ -157,29 +194,7 @@ func UpdateEvent(r *web.Request, id string) *web.Response {
 		return response
 	}
 	a := From(r)
-	var hash, encrypted string
-	if hasPassword {
-		var err error
-		hash, err = a.hash(r, password)
-		if err != nil {
-			return failure(err)
-		}
-		encrypted, err = a.encrypt(password)
-		if err != nil {
-			return failure(err)
-		}
-	}
-	value, err := object(r, `UPDATE event SET
-        name = CASE WHEN $2 THEN $3 ELSE name END,
-        slug = CASE WHEN $4 THEN $5 ELSE slug END,
-        description = CASE WHEN $6 THEN NULLIF($7,'') ELSE description END,
-        status = CASE WHEN $8 THEN $9 ELSE status END,
-        "passwordHash" = CASE WHEN $10 THEN $11 ELSE "passwordHash" END,
-        password = CASE WHEN $10 THEN $12 ELSE password END,
-        native_gallery_password_version = CASE WHEN $10 THEN native_gallery_password_version + 1 ELSE native_gallery_password_version END,
-        "updatedAt" = now()
-        WHERE id=$1 RETURNING `+eventJSON,
-		id, hasName, name, hasSlug, slug, hasDescription, description, hasStatus, status, hasPassword, hash, encrypted)
+	value, err := a.updateEventFields(r, id, hasName, name, hasSlug, slug, hasDescription, description, hasStatus, status, hasPassword, password)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return problem(409, "Slug already exists")
@@ -232,17 +247,7 @@ func ChangeGalleryPassword(r *web.Request, id string) *web.Response {
 	if r.JSONInto(&input) != nil || input.Password == "" || textLength(input.Password) > 128 {
 		return problem(400, "Invalid password")
 	}
-	a := From(r)
-	hash, err := a.hash(r, input.Password)
-	if err != nil {
-		return failure(err)
-	}
-	encrypted, err := a.encrypt(input.Password)
-	if err != nil {
-		return failure(err)
-	}
-	_, err = a.DB.Exec(r, `UPDATE event SET "passwordHash"=$2,password=$3,native_gallery_password_version=native_gallery_password_version+1,"updatedAt"=now() WHERE id=$1`, id, hash, encrypted)
-	if err != nil {
+	if _, err := From(r).updateEventFields(r, id, false, "", false, "", false, "", false, "", true, input.Password); err != nil {
 		return failure(err)
 	}
 	return jsonResponse(Object{"success": true})

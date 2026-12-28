@@ -8,7 +8,7 @@ timestamp: 2026-07-03T00:00:00Z
 
 # Gallery access
 
-`GET /api/gallery/{slug}/info` returns public gallery information. `POST /api/gallery/{slug}/unlock` checks the password and issues a signed per-event `gallery_{slug}` cookie. Other gallery endpoints require that cookie and reject a token for another event. The current cookie path is `/`; the signed event identifier enforces scope.
+`GET /api/gallery/{slug}/info` returns public gallery information for non-`DRAFT` galleries (`404` while an album is in `DRAFT`). `POST /api/gallery/{slug}/unlock` checks the password and issues a signed per-event `gallery_{slug}` cookie. Other gallery endpoints require that cookie, verify the event is not in `DRAFT`, and reject a token for another event. The current cookie path is `/`; the signed event identifier enforces scope.
 
 `GET /api/gallery/{slug}` returns gallery metadata and processed photos with signed S3 URLs. `GET /api/gallery/{slug}/photos/stream` streams photo updates. `GET /api/gallery/{slug}/photos/{photo}/download` provides a signed original-photo download.
 

@@ -48,13 +48,20 @@ export default function SignupPage() {
   async function handleResend() {
     setResending(true);
     setResent(false);
+    setError("");
     try {
-      await fetch("/api/auth/send-verification-email", {
+      const res = await fetch("/api/auth/send-verification-email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: email.trim() }),
       });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { message?: string };
+        throw new Error(data.message || t("resendFailed"));
+      }
       setResent(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("resendFailed"));
     } finally {
       setResending(false);
     }
@@ -127,6 +134,12 @@ export default function SignupPage() {
                     </Alert.Description>
                   </Alert.Content>
                 </Alert.Root>
+                {error && (
+                  <Alert.Root status="error" borderRadius="control">
+                    <Alert.Indicator />
+                    <Alert.Description fontSize="13px">{error}</Alert.Description>
+                  </Alert.Root>
+                )}
                 <Button
                   variant="outline"
                   onClick={handleResend}

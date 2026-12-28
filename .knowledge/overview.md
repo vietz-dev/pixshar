@@ -28,8 +28,7 @@ Pixshar is a self-hostable web application that lets a photographer (the admin) 
 # What Pixshar Is Not
 
 - It is not a social photo platform. There is no public discovery, no profiles, and no feeds.
-- It is not a multi-photographer studio tool. There is exactly one admin account per installation.
-- It is not a cloud service. Pixshar is designed to be deployed on the photographer's own server or Kubernetes cluster.
+- Self-hosted installations default to a single seeded admin with public registration disabled; hosted opt-in mode (`PIXSHAR_HOSTED_MODE=true`) enables verified multi-tenant album owners with strict per-owner isolation.
 
 # Design Principles
 

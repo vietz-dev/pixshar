@@ -60,11 +60,13 @@ func (a *App) replaceVerificationToken(ctx context.Context, tx pgx.Tx, identifie
 	if err != nil {
 		return "", err
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM verification WHERE identifier=$1`, identifier); err != nil {
-		return "", err
-	}
 	_, err = tx.Exec(ctx, `INSERT INTO verification (id, identifier, value, "expiresAt", "createdAt", "updatedAt")
-        VALUES ($1, $2, $3, now() + make_interval(secs=>$4), now(), now())`,
+        VALUES ($1, $2, $3, now() + make_interval(secs=>$4), now(), now())
+        ON CONFLICT (identifier) DO UPDATE SET
+            id = excluded.id,
+            value = excluded.value,
+            "expiresAt" = excluded."expiresAt",
+            "updatedAt" = now()`,
 		ID(), identifier, digest, ttl.Seconds())
 	return raw, err
 }
@@ -133,6 +135,10 @@ func SignUp(r *web.Request) *web.Response {
 	}
 	if name == "" {
 		name, _, _ = strings.Cut(email, "@")
+	}
+	// Reserve the configured admin email so public signup can never claim or collide with it.
+	if a.AdminEmail != "" && email == strings.ToLower(strings.TrimSpace(a.AdminEmail)) {
+		return jsonResponse(Object{"status": true, "verificationRequired": true}).WithStatus(201)
 	}
 	hash, err := a.hash(r, input.Password)
 	if err != nil {
@@ -245,18 +251,35 @@ func VerifyEmail(r *web.Request) *web.Response {
 		return authError(400, "INVALID_TOKEN", "Invalid or expired verification link")
 	}
 	digest := hashOpaqueToken(token)
+	var candidateIdentifier string
+	err := a.DB.QueryRow(r, `SELECT identifier FROM verification WHERE value=$1 AND identifier LIKE $2 AND "expiresAt">now()`,
+		digest, verifyEmailPrefix+"%").Scan(&candidateIdentifier)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return authError(400, "INVALID_TOKEN", "Invalid or expired verification link")
+	}
+	if err != nil {
+		return failure(err)
+	}
+	userID := strings.TrimPrefix(candidateIdentifier, verifyEmailPrefix)
 	var verified bool
-	err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
-		var identifier string
-		err := tx.QueryRow(r, `DELETE FROM verification WHERE value=$1 AND identifier LIKE $2 AND "expiresAt">now() RETURNING identifier`,
-			digest, verifyEmailPrefix+"%").Scan(&identifier)
+	err = pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+		// Lock user before verification row to match issuance lock order.
+		var locked string
+		if err := tx.QueryRow(r, `SELECT id FROM "user" WHERE id=$1 FOR UPDATE`, userID).Scan(&locked); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		var deleted string
+		err := tx.QueryRow(r, `DELETE FROM verification WHERE value=$1 AND identifier=$2 AND "expiresAt">now() RETURNING id`,
+			digest, candidateIdentifier).Scan(&deleted)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		userID := strings.TrimPrefix(identifier, verifyEmailPrefix)
 		tag, err := tx.Exec(r, `UPDATE "user" SET "emailVerified"=true, "updatedAt"=now() WHERE id=$1`, userID)
 		if err != nil {
 			return err
@@ -301,7 +324,8 @@ func RequestPasswordReset(r *web.Request) *web.Response {
 	err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
 		var userID string
 		err := tx.QueryRow(r, `SELECT u.id FROM "user" u JOIN account a ON a."userId"=u.id
-            WHERE u.email=$1 AND a."providerId"='credential' AND a.password IS NOT NULL LIMIT 1`, email).Scan(&userID)
+            WHERE u.email=$1 AND a."providerId"='credential' AND a.password IS NOT NULL
+            FOR UPDATE OF u LIMIT 1`, email).Scan(&userID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -351,23 +375,41 @@ func ResetPassword(r *web.Request) *web.Response {
 	if pwLen > 128 {
 		return authError(400, "PASSWORD_TOO_LONG", "Password must be at most 128 characters")
 	}
+	digest := hashOpaqueToken(token)
+	// Reject invalid or expired reset tokens before running expensive scrypt hashing.
+	var candidateIdentifier string
+	err := a.DB.QueryRow(r, `SELECT identifier FROM verification WHERE value=$1 AND identifier LIKE $2 AND "expiresAt">now()`,
+		digest, resetPasswordPrefix+"%").Scan(&candidateIdentifier)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return authError(400, "INVALID_TOKEN", "Invalid or expired reset link")
+	}
+	if err != nil {
+		return failure(err)
+	}
+	userID := strings.TrimPrefix(candidateIdentifier, resetPasswordPrefix)
 	replacement, err := a.hash(r, input.NewPassword)
 	if err != nil {
 		return failure(err)
 	}
-	digest := hashOpaqueToken(token)
 	var updated bool
 	err = pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
-		var identifier string
-		err := tx.QueryRow(r, `DELETE FROM verification WHERE value=$1 AND identifier LIKE $2 AND "expiresAt">now() RETURNING identifier`,
-			digest, resetPasswordPrefix+"%").Scan(&identifier)
+		// Lock user before verification and account rows to serialize with SignIn and issuance.
+		var locked string
+		if err := tx.QueryRow(r, `SELECT id FROM "user" WHERE id=$1 FOR UPDATE`, userID).Scan(&locked); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		var deleted string
+		err := tx.QueryRow(r, `DELETE FROM verification WHERE value=$1 AND identifier=$2 AND "expiresAt">now() RETURNING id`,
+			digest, candidateIdentifier).Scan(&deleted)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		userID := strings.TrimPrefix(identifier, resetPasswordPrefix)
 		tag, err := tx.Exec(r, `UPDATE account SET password=$2, "updatedAt"=now() WHERE "userId"=$1 AND "providerId"='credential'`, userID, replacement)
 		if err != nil {
 			return err

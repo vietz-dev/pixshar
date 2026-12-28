@@ -71,13 +71,20 @@ export default function LoginPage() {
   async function handleResendVerification() {
     if (!email.trim()) return;
     setResending(true);
+    setResent(false);
     try {
-      await fetch("/api/auth/send-verification-email", {
+      const res = await fetch("/api/auth/send-verification-email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: email.trim() }),
       });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { message?: string };
+        throw new Error(data.message || t("resendFailed"));
+      }
       setResent(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("resendFailed"));
     } finally {
       setResending(false);
     }

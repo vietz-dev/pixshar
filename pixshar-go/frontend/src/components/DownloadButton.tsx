@@ -61,9 +61,11 @@ function DownloadIcon() {
 export default function DownloadButton({
   slug,
   photoCount,
+  emptyState = "empty",
 }: {
   slug: string;
   photoCount?: number;
+  emptyState?: "empty" | "processing" | "no-downloads";
 }) {
   const t = useTranslations("download.button");
   const router = useRouter();
@@ -88,10 +90,20 @@ export default function DownloadButton({
   }, [slug, isEmpty]);
 
   if (isEmpty) {
+    const emptyLabel =
+      emptyState === "processing"
+        ? t("processingPhotos")
+        : emptyState === "no-downloads"
+          ? t("noDownloadsReady")
+          : t("noPhotos");
     return (
       <Button {...buttonBase} disabled color="fgSubtle" opacity={0.7} cursor="not-allowed">
-        <DownloadIcon />
-        {t("noPhotos")}
+        {emptyState === "processing" ? (
+          <Spinner size="sm" borderWidth="2.2px" color="currentColor" />
+        ) : (
+          <DownloadIcon />
+        )}
+        {emptyLabel}
       </Button>
     );
   }

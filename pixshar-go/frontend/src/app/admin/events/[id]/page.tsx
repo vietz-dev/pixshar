@@ -77,6 +77,7 @@ export default function EventDetailPage() {
   const [copied, setCopied] = useState(false);
   const [inviteCopied, setInviteCopied] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
+  const [qrLoaded, setQrLoaded] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [slugEditOpen, setSlugEditOpen] = useState(false);
   const [slugDraft, setSlugDraft] = useState("");
@@ -297,22 +298,30 @@ export default function EventDetailPage() {
     }
   }
 
-  function copyLink() {
+  async function copyLink() {
     if (!event) return;
-    navigator.clipboard.writeText(`${window.location.origin}/gallery/${event.slug}`);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/gallery/${event.slug}`);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      toaster.create({ type: "error", title: t("copyFailed") });
+    }
   }
 
-  function copyInvite() {
+  async function copyInvite() {
     if (!event) return;
     const link = `${window.location.origin}/gallery/${event.slug}`;
     const text = event.password
       ? t("inviteTemplate", { name: event.name, link, password: event.password })
       : t("inviteTemplateNoPassword", { name: event.name, link });
-    navigator.clipboard.writeText(text);
-    setInviteCopied(true);
-    setTimeout(() => setInviteCopied(false), 1600);
+    try {
+      await navigator.clipboard.writeText(text);
+      setInviteCopied(true);
+      setTimeout(() => setInviteCopied(false), 1600);
+    } catch {
+      toaster.create({ type: "error", title: t("copyFailed") });
+    }
   }
 
   async function handlePublishAlbum() {
@@ -324,11 +333,18 @@ export default function EventDetailPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: "READY" }),
       });
-      if (res.ok) {
-        const updated = (await res.json()) as Partial<EventDetail>;
-        setEvent((prev) => (prev ? { ...prev, status: updated.status ?? "READY" } : prev));
-        toaster.create({ type: "success", title: t("published") });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || t("publishFailed"));
       }
+      const updated = (await res.json()) as Partial<EventDetail>;
+      setEvent((prev) => (prev ? { ...prev, status: updated.status ?? "READY" } : prev));
+      toaster.create({ type: "success", title: t("published") });
+    } catch (err) {
+      toaster.create({
+        type: "error",
+        title: err instanceof Error ? err.message : t("publishFailed"),
+      });
     } finally {
       setPublishing(false);
     }
@@ -538,174 +554,189 @@ export default function EventDetailPage() {
   });
 
   return (
-    <Box minH="100vh" bg="gray.50" animation="pxFade .35s ease both">
-      <Box maxW="920px" mx="auto" px={{ base: "16px", sm: "28px" }} pt="30px" pb="48px">
-        <Button
-          onClick={() => router.push("/admin")}
-          variant="plain"
-          h="auto"
-          p="0"
-          mb="20px"
-          gap="6px"
-          fontSize="13.5px"
-          fontWeight="400"
-          color="fgMuted"
-          transition="color .15s"
-          _hover={{ color: "fg" }}
-        >
-          <svg
-            width="15"
-            height="15"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
+    <>
+      <Box
+        className="pixshar-print-hide"
+        minH="100vh"
+        bg="gray.50"
+        animation="pxFade .35s ease both"
+      >
+        <Box maxW="920px" mx="auto" px={{ base: "16px", sm: "28px" }} pt="30px" pb="48px">
+          <Button
+            onClick={() => router.push("/admin")}
+            variant="plain"
+            h="auto"
+            p="0"
+            mb="20px"
+            gap="6px"
+            fontSize="13.5px"
+            fontWeight="400"
+            color="fgMuted"
+            transition="color .15s"
+            _hover={{ color: "fg" }}
           >
-            <path d="m15 18-6-6 6-6"></path>
-          </svg>
-          {t("backToEvents")}
-        </Button>
-
-        <Flex justify="space-between" align="flex-start" gap="16px" wrap="wrap" mb="22px">
-          <Box>
-            <Flex align="center" gap="11px" wrap="wrap">
-              <Heading as="h1" fontSize="26px" fontWeight="600" letterSpacing="-.025em" m="0">
-                {event.name}
-              </Heading>
-              <Badge
-                colorPalette={EVENT_STATUS_PALETTE[event.status] ?? "gray"}
-                variant="subtle"
-                h="24px"
-                px="10px"
-                gap="5px"
-                borderRadius="pill"
-                fontSize="11.5px"
-                fontWeight="500"
-              >
-                <Box w="6px" h="6px" borderRadius="50%" bg="colorPalette.solid" />
-                {statusLabel}
-              </Badge>
-            </Flex>
-            <Text fontSize="14px" color="fgMuted" m="7px 0 0">
-              {tEvents("eventDate", { date: eventDate })}
-            </Text>
-          </Box>
-          <Flex gap="9px" wrap="wrap">
-            <DownloadButton slug={event.slug} photoCount={processedPhotos.length} />
-            <Button
-              onClick={() => window.open(`/gallery/${event.slug}`, "_blank")}
-              variant="outline"
-              h="38px"
-              px="14px"
-              gap="6px"
-              borderRadius="control"
-              borderColor="border"
-              bg="surface"
-              color="fg"
-              fontSize="13.5px"
-              fontWeight="500"
-              transition="background .15s"
-              _hover={{ bg: "bg" }}
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
             >
-              <svg
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"></path>
-                <circle cx="12" cy="12" r="3"></circle>
-              </svg>
-              {t("preview")}
-            </Button>
-            <Button
-              onClick={handleDeleteEvent}
-              variant="outline"
-              h="38px"
-              px="14px"
-              gap="6px"
-              borderRadius="control"
-              borderColor="red.200"
-              bg="surface"
-              color="danger"
-              fontSize="13.5px"
-              fontWeight="500"
-              transition="background .15s"
-              _hover={{ bg: "red.50" }}
-            >
-              <svg
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path>
-              </svg>
-              {tCommon("delete")}
-            </Button>
-          </Flex>
-        </Flex>
+              <path d="m15 18-6-6 6-6"></path>
+            </svg>
+            {t("backToEvents")}
+          </Button>
 
-        {event.status === "DRAFT" && (
-          <Alert.Root status="info" mb="16px" borderRadius="card">
-            <Alert.Indicator />
-            <Flex flex="1" align="center" justify="space-between" gap="12px" wrap="wrap">
-              <Alert.Description fontSize="13.5px">{t("draftBanner")}</Alert.Description>
+          <Flex justify="space-between" align="flex-start" gap="16px" wrap="wrap" mb="22px">
+            <Box>
+              <Flex align="center" gap="11px" wrap="wrap">
+                <Heading as="h1" fontSize="26px" fontWeight="600" letterSpacing="-.025em" m="0">
+                  {event.name}
+                </Heading>
+                <Badge
+                  colorPalette={EVENT_STATUS_PALETTE[event.status] ?? "gray"}
+                  variant="subtle"
+                  h="24px"
+                  px="10px"
+                  gap="5px"
+                  borderRadius="pill"
+                  fontSize="11.5px"
+                  fontWeight="500"
+                >
+                  <Box w="6px" h="6px" borderRadius="50%" bg="colorPalette.solid" />
+                  {statusLabel}
+                </Badge>
+              </Flex>
+              <Text fontSize="14px" color="fgMuted" m="7px 0 0">
+                {tEvents("eventDate", { date: eventDate })}
+              </Text>
+            </Box>
+            <Flex gap="9px" wrap="wrap">
+              <DownloadButton
+                slug={event.slug}
+                photoCount={processedPhotos.length}
+                emptyState={
+                  uploadStatus.pending > 0
+                    ? "processing"
+                    : uploadStatus.failed > 0
+                      ? "no-downloads"
+                      : "empty"
+                }
+              />
               <Button
-                size="sm"
-                colorPalette="accent"
+                onClick={() => window.open(`/gallery/${event.slug}`, "_blank")}
+                variant="outline"
+                h="38px"
+                px="14px"
+                gap="6px"
                 borderRadius="control"
-                disabled={publishing}
-                onClick={handlePublishAlbum}
+                borderColor="border"
+                bg="surface"
+                color="fg"
+                fontSize="13.5px"
+                fontWeight="500"
+                transition="background .15s"
+                _hover={{ bg: "bg" }}
               >
-                {publishing ? t("publishing") : t("publishAlbum")}
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"></path>
+                  <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+                {t("preview")}
+              </Button>
+              <Button
+                onClick={handleDeleteEvent}
+                variant="outline"
+                h="38px"
+                px="14px"
+                gap="6px"
+                borderRadius="control"
+                borderColor="red.200"
+                bg="surface"
+                color="danger"
+                fontSize="13.5px"
+                fontWeight="500"
+                transition="background .15s"
+                _hover={{ bg: "red.50" }}
+              >
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path>
+                </svg>
+                {tCommon("delete")}
               </Button>
             </Flex>
-          </Alert.Root>
-        )}
+          </Flex>
 
-        {/* Share link */}
-        <Card.Root
-          mb="16px"
-          bg="surface"
-          borderWidth="1px"
-          borderColor="border"
-          borderRadius="card"
-        >
-          <Card.Body px="16px" py="15px">
-            <Flex
-              align="center"
-              gap="6px"
-              mb="8px"
-              fontSize="12.5px"
-              fontWeight="500"
-              color="gray.600"
-            >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"></path>
-                <path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"></path>
-              </svg>
-              {t("shareGallery")}
-            </Flex>
-            <Flex gap="9px" align="center" wrap="wrap">
+          {event.status === "DRAFT" && (
+            <Alert.Root status="info" mb="16px" borderRadius="card">
+              <Alert.Indicator />
+              <Flex flex="1" align="center" justify="space-between" gap="12px" wrap="wrap">
+                <Alert.Description fontSize="13.5px">{t("draftBanner")}</Alert.Description>
+                <Button
+                  size="sm"
+                  colorPalette="accent"
+                  borderRadius="control"
+                  disabled={publishing}
+                  onClick={handlePublishAlbum}
+                >
+                  {publishing ? t("publishing") : t("publishAlbum")}
+                </Button>
+              </Flex>
+            </Alert.Root>
+          )}
+
+          {/* Share link */}
+          <Card.Root
+            mb="16px"
+            bg="surface"
+            borderWidth="1px"
+            borderColor="border"
+            borderRadius="card"
+          >
+            <Card.Body px="16px" py="15px">
               <Flex
-                flex="1"
+                align="center"
+                gap="6px"
+                mb="8px"
+                fontSize="12.5px"
+                fontWeight="500"
+                color="gray.600"
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"></path>
+                  <path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"></path>
+                </svg>
+                {t("shareGallery")}
+              </Flex>
+              <Flex
+                w="100%"
                 minW="0"
-                w={{ base: "100%", sm: "auto" }}
                 h="38px"
                 align="center"
                 px="12px"
+                mb="10px"
                 bg="bg"
                 borderRadius="control"
                 fontSize="13px"
@@ -717,171 +748,221 @@ export default function EventDetailPage() {
               >
                 {shareLink}
               </Flex>
-              <Button
-                onClick={copyLink}
-                variant="outline"
-                h="38px"
-                px="14px"
+              <Flex gap="9px" align="center" wrap="wrap">
+                <Button
+                  onClick={() => void copyLink()}
+                  variant="outline"
+                  h="38px"
+                  px="14px"
+                  gap="6px"
+                  borderRadius="control"
+                  borderColor="border"
+                  bg={copied ? "green.50" : "surface"}
+                  color={copied ? "success" : "fg"}
+                  fontSize="13.5px"
+                  fontWeight="500"
+                  transition="all .15s"
+                >
+                  {copied ? t("copied") : t("copyLink")}
+                </Button>
+                <Button
+                  onClick={() => void copyInvite()}
+                  variant="outline"
+                  h="38px"
+                  px="14px"
+                  gap="6px"
+                  borderRadius="control"
+                  borderColor="border"
+                  bg={inviteCopied ? "green.50" : "surface"}
+                  color={inviteCopied ? "success" : "fg"}
+                  fontSize="13.5px"
+                  fontWeight="500"
+                  transition="all .15s"
+                >
+                  {inviteCopied ? t("inviteCopied") : t("copyInvite")}
+                </Button>
+                <Button
+                  onClick={() => {
+                    setQrLoaded(false);
+                    setQrOpen(true);
+                  }}
+                  variant="outline"
+                  h="38px"
+                  px="14px"
+                  gap="6px"
+                  borderRadius="control"
+                  borderColor="border"
+                  bg="surface"
+                  color="fg"
+                  fontSize="13.5px"
+                  fontWeight="500"
+                  _hover={{ bg: "bg" }}
+                >
+                  {t("printableQr")}
+                </Button>
+                <Button
+                  onClick={() => {
+                    setSlugEditOpen((o) => !o);
+                    setSlugDraft(event.slug);
+                  }}
+                  variant="outline"
+                  h="38px"
+                  px="12px"
+                  borderRadius="control"
+                  borderColor="border"
+                  bg="surface"
+                  color="fgMuted"
+                  fontSize="13px"
+                  fontWeight="400"
+                  _hover={{ bg: "bg", color: "fg" }}
+                >
+                  {t("editShare")}
+                </Button>
+              </Flex>
+              {slugEditOpen && (
+                <chakra.form onSubmit={handleSaveSlug} mt="12px">
+                  <Field.Root>
+                    <Field.Label fontSize="12.5px" fontWeight="500" color="fgMuted" mb="6px">
+                      {t("editShareLabel")}
+                    </Field.Label>
+                    <Flex gap="8px" align="center" wrap="wrap" w="100%">
+                      <Input
+                        value={slugDraft}
+                        onChange={(e) => setSlugDraft(e.target.value)}
+                        placeholder="slug"
+                        required
+                        flex="1"
+                        minW="160px"
+                        h="38px"
+                        borderRadius="control"
+                        fontSize="13px"
+                        fontFamily="mono"
+                      />
+                      <Button
+                        type="submit"
+                        disabled={slugSaving || !slugDraft.trim()}
+                        h="38px"
+                        px="14px"
+                        borderRadius="control"
+                        colorPalette="accent"
+                        fontSize="13px"
+                      >
+                        {slugSaving ? t("savingShare") : t("saveShare")}
+                      </Button>
+                    </Flex>
+                  </Field.Root>
+                </chakra.form>
+              )}
+            </Card.Body>
+          </Card.Root>
+
+          {/* Password */}
+          <Card.Root
+            mb="16px"
+            bg="surface"
+            borderWidth="1px"
+            borderColor="border"
+            borderRadius="card"
+          >
+            <Card.Body px="16px" py="15px">
+              <Flex
+                align="center"
                 gap="6px"
-                borderRadius="control"
-                borderColor="border"
-                bg={copied ? "green.50" : "surface"}
-                color={copied ? "success" : "fg"}
-                fontSize="13.5px"
+                mb="8px"
+                fontSize="12.5px"
                 fontWeight="500"
-                transition="all .15s"
+                color="gray.600"
               >
-                {copied ? t("copied") : t("copyLink")}
-              </Button>
-              <Button
-                onClick={copyInvite}
-                variant="outline"
-                h="38px"
-                px="14px"
-                gap="6px"
-                borderRadius="control"
-                borderColor="border"
-                bg={inviteCopied ? "green.50" : "surface"}
-                color={inviteCopied ? "success" : "fg"}
-                fontSize="13.5px"
-                fontWeight="500"
-                transition="all .15s"
-              >
-                {inviteCopied ? t("inviteCopied") : t("copyInvite")}
-              </Button>
-              <Button
-                onClick={() => setQrOpen(true)}
-                variant="outline"
-                h="38px"
-                px="14px"
-                gap="6px"
-                borderRadius="control"
-                borderColor="border"
-                bg="surface"
-                color="fg"
-                fontSize="13.5px"
-                fontWeight="500"
-                _hover={{ bg: "bg" }}
-              >
-                {t("printableQr")}
-              </Button>
-              <Button
-                onClick={() => {
-                  setSlugEditOpen((o) => !o);
-                  setSlugDraft(event.slug);
-                }}
-                variant="outline"
-                h="38px"
-                px="12px"
-                borderRadius="control"
-                borderColor="border"
-                bg="surface"
-                color="fgMuted"
-                fontSize="13px"
-                fontWeight="400"
-                _hover={{ bg: "bg", color: "fg" }}
-              >
-                {t("editShare")}
-              </Button>
-            </Flex>
-            {slugEditOpen && (
-              <chakra.form
-                onSubmit={handleSaveSlug}
-                display="flex"
-                gap="8px"
-                alignItems="center"
-                flexWrap="wrap"
-                mt="10px"
-              >
-                <Input
-                  value={slugDraft}
-                  onChange={(e) => setSlugDraft(e.target.value)}
-                  placeholder="slug"
-                  required
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                </svg>
+                {t("password.label")}
+              </Flex>
+              <Flex gap="9px" align="center" wrap="wrap" mb={pwChangeOpen ? "12px" : "0"}>
+                <Flex
                   flex="1"
                   minW="160px"
                   h="38px"
+                  align="center"
+                  px="12px"
+                  bg="bg"
                   borderRadius="control"
                   fontSize="13px"
                   fontFamily="mono"
-                />
-                <Button
-                  type="submit"
-                  disabled={slugSaving || !slugDraft.trim()}
-                  h="38px"
-                  px="14px"
-                  borderRadius="control"
-                  colorPalette="accent"
-                  fontSize="13px"
+                  color="gray.700"
+                  overflow="hidden"
+                  whiteSpace="nowrap"
+                  textOverflow="ellipsis"
+                  letterSpacing={pwVisible ? undefined : "0.12em"}
                 >
-                  {slugSaving ? t("savingShare") : t("saveShare")}
-                </Button>
-              </chakra.form>
-            )}
-          </Card.Body>
-        </Card.Root>
-
-        {/* Password */}
-        <Card.Root
-          mb="16px"
-          bg="surface"
-          borderWidth="1px"
-          borderColor="border"
-          borderRadius="card"
-        >
-          <Card.Body px="16px" py="15px">
-            <Flex
-              align="center"
-              gap="6px"
-              mb="8px"
-              fontSize="12.5px"
-              fontWeight="500"
-              color="gray.600"
-            >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-              </svg>
-              {t("password.label")}
-            </Flex>
-            <Flex gap="9px" align="center" wrap="wrap" mb={pwChangeOpen ? "12px" : "0"}>
-              <Flex
-                flex="1"
-                minW="160px"
-                h="38px"
-                align="center"
-                px="12px"
-                bg="bg"
-                borderRadius="control"
-                fontSize="13px"
-                fontFamily="mono"
-                color="gray.700"
-                overflow="hidden"
-                whiteSpace="nowrap"
-                textOverflow="ellipsis"
-                letterSpacing={pwVisible ? undefined : "0.12em"}
-              >
-                {event.password == null ? (
-                  <Text as="span" color="fgSubtle" fontFamily="inherit" letterSpacing="normal">
-                    {t("password.notAvailable")}
-                  </Text>
-                ) : pwVisible ? (
-                  event.password
-                ) : (
-                  "•".repeat(Math.max(event.password.length, 8))
+                  {event.password == null ? (
+                    <Text as="span" color="fgSubtle" fontFamily="inherit" letterSpacing="normal">
+                      {t("password.notAvailable")}
+                    </Text>
+                  ) : pwVisible ? (
+                    event.password
+                  ) : (
+                    "•".repeat(Math.max(event.password.length, 8))
+                  )}
+                </Flex>
+                {event.password != null && (
+                  <Button
+                    onClick={() => setPwVisible((v) => !v)}
+                    title={pwVisible ? t("password.hide") : t("password.show")}
+                    variant="outline"
+                    h="38px"
+                    px="12px"
+                    gap="5px"
+                    borderRadius="control"
+                    borderColor="border"
+                    bg="surface"
+                    color="gray.600"
+                    fontSize="13px"
+                    fontWeight="400"
+                    _hover={{ bg: "bg" }}
+                  >
+                    {pwVisible ? (
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                      >
+                        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path>
+                        <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>
+                        <line x1="1" y1="1" x2="23" y2="23"></line>
+                      </svg>
+                    ) : (
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                      >
+                        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"></path>
+                        <circle cx="12" cy="12" r="3"></circle>
+                      </svg>
+                    )}
+                    {pwVisible ? t("password.hide") : t("password.show")}
+                  </Button>
                 )}
-              </Flex>
-              {event.password != null && (
                 <Button
-                  onClick={() => setPwVisible((v) => !v)}
-                  title={pwVisible ? t("password.hide") : t("password.show")}
+                  onClick={() => {
+                    setPwChangeOpen((o) => !o);
+                    setPwNewValue("");
+                  }}
                   variant="outline"
                   h="38px"
                   px="12px"
@@ -889,719 +970,700 @@ export default function EventDetailPage() {
                   borderRadius="control"
                   borderColor="border"
                   bg="surface"
-                  color="gray.600"
-                  fontSize="13px"
-                  fontWeight="400"
-                  _hover={{ bg: "bg" }}
-                >
-                  {pwVisible ? (
-                    <svg
-                      width="15"
-                      height="15"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                    >
-                      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path>
-                      <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>
-                      <line x1="1" y1="1" x2="23" y2="23"></line>
-                    </svg>
-                  ) : (
-                    <svg
-                      width="15"
-                      height="15"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                    >
-                      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"></path>
-                      <circle cx="12" cy="12" r="3"></circle>
-                    </svg>
-                  )}
-                  {pwVisible ? t("password.hide") : t("password.show")}
-                </Button>
-              )}
-              <Button
-                onClick={() => {
-                  setPwChangeOpen((o) => !o);
-                  setPwNewValue("");
-                }}
-                variant="outline"
-                h="38px"
-                px="12px"
-                gap="5px"
-                borderRadius="control"
-                borderColor="border"
-                bg="surface"
-                color="fg"
-                fontSize="13px"
-                fontWeight="500"
-                _hover={{ bg: "bg" }}
-              >
-                {t("password.change")}
-              </Button>
-            </Flex>
-            {pwChangeOpen && (
-              <chakra.form
-                onSubmit={handleChangePassword}
-                display="flex"
-                gap="8px"
-                alignItems="center"
-                flexWrap="wrap"
-                pt="4px"
-              >
-                <Input
-                  type="password"
-                  value={pwNewValue}
-                  onChange={(e) => setPwNewValue(e.target.value)}
-                  placeholder={t("password.newPassword")}
-                  required
-                  autoFocus
-                  flex="1"
-                  minW="180px"
-                  h="38px"
-                  borderRadius="control"
-                  fontSize="13px"
-                />
-                <Button
-                  type="submit"
-                  disabled={pwSaving || !pwNewValue.trim()}
-                  h="38px"
-                  px="16px"
-                  borderRadius="control"
-                  bg="fg"
-                  color="surface"
+                  color="fg"
                   fontSize="13px"
                   fontWeight="500"
-                  _hover={{ bg: "gray.800" }}
-                >
-                  {pwSaving ? t("password.saving") : t("password.save")}
-                </Button>
-                <Button
-                  type="button"
-                  onClick={() => setPwChangeOpen(false)}
-                  variant="outline"
-                  h="38px"
-                  px="12px"
-                  borderRadius="control"
-                  borderColor="border"
-                  bg="surface"
-                  color="gray.600"
-                  fontSize="13px"
-                  fontWeight="400"
                   _hover={{ bg: "bg" }}
                 >
-                  {tCommon("cancel")}
+                  {t("password.change")}
                 </Button>
-              </chakra.form>
-            )}
-          </Card.Body>
-        </Card.Root>
+              </Flex>
+              {pwChangeOpen && (
+                <chakra.form
+                  onSubmit={handleChangePassword}
+                  display="flex"
+                  gap="8px"
+                  alignItems="center"
+                  flexWrap="wrap"
+                  pt="4px"
+                >
+                  <Input
+                    type="password"
+                    value={pwNewValue}
+                    onChange={(e) => setPwNewValue(e.target.value)}
+                    placeholder={t("password.newPassword")}
+                    required
+                    autoFocus
+                    flex="1"
+                    minW="180px"
+                    h="38px"
+                    borderRadius="control"
+                    fontSize="13px"
+                  />
+                  <Button
+                    type="submit"
+                    disabled={pwSaving || !pwNewValue.trim()}
+                    h="38px"
+                    px="16px"
+                    borderRadius="control"
+                    bg="fg"
+                    color="surface"
+                    fontSize="13px"
+                    fontWeight="500"
+                    _hover={{ bg: "gray.800" }}
+                  >
+                    {pwSaving ? t("password.saving") : t("password.save")}
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={() => setPwChangeOpen(false)}
+                    variant="outline"
+                    h="38px"
+                    px="12px"
+                    borderRadius="control"
+                    borderColor="border"
+                    bg="surface"
+                    color="gray.600"
+                    fontSize="13px"
+                    fontWeight="400"
+                    _hover={{ bg: "bg" }}
+                  >
+                    {tCommon("cancel")}
+                  </Button>
+                </chakra.form>
+              )}
+            </Card.Body>
+          </Card.Root>
 
-        {/* Processing */}
-        {hasPending && (
-          <Alert.Root
-            colorPalette="orange"
-            variant="subtle"
-            borderWidth="1px"
-            borderColor="colorPalette.200"
-            borderRadius="card"
-            px="16px"
-            py="15px"
-            mb="16px"
-            alignItems="stretch"
-            flexDirection="column"
-            gap="11px"
-          >
-            <Flex align="center" gap="10px">
-              <chakra.svg
-                width="17px"
-                height="17px"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-                color="colorPalette.solid"
-                animation="pxSpin 1s linear infinite"
-              >
-                <path d="M21 12a9 9 0 1 1-6.2-8.5"></path>
-              </chakra.svg>
-              <Alert.Title fontSize="13.5px" fontWeight="500" color="colorPalette.700">
-                {t("processing.banner", { processed: uploadStatus.processed, total })}
-              </Alert.Title>
-            </Flex>
-            <Progress.Root value={progressPct} colorPalette="orange">
-              <Progress.Track h="7px" borderRadius="pill" bg="colorPalette.200">
-                <Progress.Range borderRadius="pill" transition="width .6s ease" />
-              </Progress.Track>
-            </Progress.Root>
-          </Alert.Root>
-        )}
-
-        {/* Failed processing */}
-        {uploadStatus.failed > 0 && (
-          <Alert.Root
-            colorPalette="red"
-            variant="subtle"
-            borderWidth="1px"
-            borderColor="colorPalette.200"
-            borderRadius="card"
-            px="16px"
-            py="13px"
-            mb="16px"
-            gap="12px"
-            flexWrap="wrap"
-            justifyContent="space-between"
-            alignItems="center"
-          >
-            <Alert.Title fontSize="13.5px" fontWeight="500" color="colorPalette.700">
-              {t("processing.failed", { count: uploadStatus.failed })}
-            </Alert.Title>
-            <Button
-              onClick={handleRetryFailed}
-              disabled={retryingFailed}
-              variant="outline"
-              h="32px"
-              px="13px"
-              borderRadius="7px"
+          {/* Processing */}
+          {hasPending && (
+            <Alert.Root
+              colorPalette="orange"
+              variant="subtle"
+              borderWidth="1px"
               borderColor="colorPalette.200"
-              bg="surface"
-              color="danger"
-              fontSize="12.5px"
-              fontWeight="500"
+              borderRadius="card"
+              px="16px"
+              py="15px"
+              mb="16px"
+              alignItems="stretch"
+              flexDirection="column"
+              gap="11px"
             >
-              {retryingFailed ? t("processing.retrying") : t("processing.retryFailed")}
-            </Button>
-          </Alert.Root>
-        )}
+              <Flex align="center" gap="10px">
+                <chakra.svg
+                  width="17px"
+                  height="17px"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  color="colorPalette.solid"
+                  animation="pxSpin 1s linear infinite"
+                >
+                  <path d="M21 12a9 9 0 1 1-6.2-8.5"></path>
+                </chakra.svg>
+                <Alert.Title fontSize="13.5px" fontWeight="500" color="colorPalette.700">
+                  {t("processing.banner", { processed: uploadStatus.processed, total })}
+                </Alert.Title>
+              </Flex>
+              <Progress.Root value={progressPct} colorPalette="orange">
+                <Progress.Track h="7px" borderRadius="pill" bg="colorPalette.200">
+                  <Progress.Range borderRadius="pill" transition="width .6s ease" />
+                </Progress.Track>
+              </Progress.Root>
+            </Alert.Root>
+          )}
 
-        {/* Photographer name (optional) */}
-        <Field.Root mb="10px">
-          <Field.Label fontSize="13px" fontWeight="500" color="gray.600" mb="6px">
-            {t("upload.photographerNameLabel")}
-          </Field.Label>
-          <Input
-            value={uploaderName}
-            onChange={(e) => setUploaderName(e.target.value)}
-            placeholder={t("upload.photographerNamePlaceholder")}
-            h="38px"
-            borderRadius="control"
-            fontSize="14px"
-            bg="surface"
-          />
-        </Field.Root>
-
-        {/* Upload zone */}
-        <Box
-          onClick={() => fileInputRef.current?.click()}
-          borderWidth="1.5px"
-          borderStyle="dashed"
-          borderColor="gray.300"
-          borderRadius="card"
-          bg="surface"
-          px="20px"
-          py="30px"
-          mb="16px"
-          textAlign="center"
-          cursor="pointer"
-          transition="border-color .15s, background .15s"
-          _hover={{ borderColor: "accent", bg: "accent.subtle" }}
-        >
-          <chakra.input
-            type="file"
-            accept="image/*"
-            multiple
-            ref={fileInputRef}
-            onChange={(e) => handleUpload(e.target.files)}
-            display="none"
-          />
-          <Flex
-            w="42px"
-            h="42px"
-            borderRadius="11px"
-            bg="accent.subtle"
-            color="accent"
-            align="center"
-            justify="center"
-            mx="auto"
-            mb="12px"
-          >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+          {/* Failed processing */}
+          {uploadStatus.failed > 0 && (
+            <Alert.Root
+              colorPalette="red"
+              variant="subtle"
+              borderWidth="1px"
+              borderColor="colorPalette.200"
+              borderRadius="card"
+              px="16px"
+              py="13px"
+              mb="16px"
+              gap="12px"
+              flexWrap="wrap"
+              justifyContent="space-between"
+              alignItems="center"
             >
-              <path d="M12 17V3m0 0L7 8m5-5 5 5"></path>
-              <path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"></path>
-            </svg>
-          </Flex>
-          <Text fontSize="14.5px" fontWeight="500" mb="3px">
-            {t("upload.dropzoneMain")}{" "}
-            <Text as="span" color="accent">
-              {t("upload.browse")}
-            </Text>
-          </Text>
-          <Text fontSize="12.5px" color="fgSubtle">
-            {t("upload.hint")}
-          </Text>
-        </Box>
-
-        {/* Upload tray */}
-        {queue.length > 0 && (
-          <UploadTray
-            queue={queue}
-            showDetails={showUpDetails}
-            onToggleDetails={() => setShowUpDetails((s) => !s)}
-            onClear={handleClearUpload}
-            onCancel={handleCancelUpload}
-            onRetry={handleRetryUpload}
-            size="large"
-          />
-        )}
-
-        {/* Download archive */}
-        <Flex align="center" justify="space-between" m="6px 0 14px">
-          <Heading as="h2" fontSize="16px" fontWeight="600" m="0">
-            {t("downloadArchive")}
-          </Heading>
-        </Flex>
-        <DownloadPanel eventId={event.id} slug={event.slug} />
-
-        {/* Photos header + bulk-select toolbar */}
-        <Flex align="center" justify="space-between" gap="10px" wrap="wrap" m="6px 0 14px">
-          <Heading as="h2" fontSize="16px" fontWeight="600" m="0">
-            {t("photos")}
-          </Heading>
-
-          {selectionMode ? (
-            <Flex align="center" gap="7px" wrap="wrap">
-              {/* Selected count */}
-              <Text fontSize="13px" color="gray.600" fontWeight="500" minW="90px">
-                {selectedIds.size > 0
-                  ? t("bulkSelect.selected", { count: selectedIds.size })
-                  : t("bulkSelect.noneSelected")}
-              </Text>
-
-              {/* Select all / Deselect all */}
+              <Alert.Title fontSize="13.5px" fontWeight="500" color="colorPalette.700">
+                {t("processing.failed", { count: uploadStatus.failed })}
+              </Alert.Title>
               <Button
-                onClick={
-                  selectedIds.size === filteredPhotos.length
-                    ? () => setSelectedIds(new Set())
-                    : handleSelectAll
-                }
+                onClick={handleRetryFailed}
+                disabled={retryingFailed}
                 variant="outline"
                 h="32px"
-                px="11px"
+                px="13px"
                 borderRadius="7px"
-                borderColor="border"
-                bg="surface"
-                color="fg"
-                fontSize="12.5px"
-                fontWeight="500"
-                _hover={{ bg: "bg" }}
-              >
-                {selectedIds.size === filteredPhotos.length
-                  ? t("bulkSelect.deselectAll")
-                  : t("bulkSelect.selectAll")}
-              </Button>
-
-              {/* Set photographer */}
-              <Button
-                onClick={() => {
-                  setBulkRenameName("");
-                  setBulkRenameOpen(true);
-                }}
-                disabled={selectedIds.size === 0}
-                variant="outline"
-                h="32px"
-                px="11px"
-                borderRadius="7px"
-                borderColor="border"
-                bg="surface"
-                color="fg"
-                fontSize="12.5px"
-                fontWeight="500"
-                _hover={{ bg: "bg" }}
-                _disabled={{ bg: "bg", color: "fgSubtle", cursor: "not-allowed" }}
-              >
-                {t("bulkRename.button")}
-              </Button>
-
-              {/* Delete selected */}
-              <Button
-                onClick={() => setBulkDeleteOpen(true)}
-                disabled={selectedIds.size === 0}
-                variant="outline"
-                h="32px"
-                px="11px"
-                borderRadius="7px"
-                borderColor="red.200"
+                borderColor="colorPalette.200"
                 bg="surface"
                 color="danger"
                 fontSize="12.5px"
                 fontWeight="500"
-                _hover={{ bg: "red.50" }}
-                _disabled={{ borderColor: "border", color: "fgSubtle", cursor: "not-allowed" }}
               >
-                {t("bulkDelete.button")}
-                {selectedIds.size > 0 ? ` (${selectedIds.size})` : ""}
+                {retryingFailed ? t("processing.retrying") : t("processing.retryFailed")}
               </Button>
+            </Alert.Root>
+          )}
 
-              {/* Cancel */}
-              <Button
-                onClick={exitSelection}
-                variant="outline"
-                h="32px"
-                px="11px"
-                borderRadius="7px"
-                borderColor="border"
-                bg="bg"
-                color="gray.600"
-                fontSize="12.5px"
-                fontWeight="500"
-                _hover={{ bg: "border" }}
+          {/* Photographer name (optional) */}
+          <Field.Root mb="10px">
+            <Field.Label fontSize="13px" fontWeight="500" color="gray.600" mb="6px">
+              {t("upload.photographerNameLabel")}
+            </Field.Label>
+            <Input
+              value={uploaderName}
+              onChange={(e) => setUploaderName(e.target.value)}
+              placeholder={t("upload.photographerNamePlaceholder")}
+              h="38px"
+              borderRadius="control"
+              fontSize="14px"
+              bg="surface"
+            />
+          </Field.Root>
+
+          {/* Upload zone */}
+          <Box
+            onClick={() => fileInputRef.current?.click()}
+            borderWidth="1.5px"
+            borderStyle="dashed"
+            borderColor="gray.300"
+            borderRadius="card"
+            bg="surface"
+            px="20px"
+            py="30px"
+            mb="16px"
+            textAlign="center"
+            cursor="pointer"
+            transition="border-color .15s, background .15s"
+            _hover={{ borderColor: "accent", bg: "accent.subtle" }}
+          >
+            <chakra.input
+              type="file"
+              accept="image/*"
+              multiple
+              ref={fileInputRef}
+              onChange={(e) => handleUpload(e.target.files)}
+              display="none"
+            />
+            <Flex
+              w="42px"
+              h="42px"
+              borderRadius="11px"
+              bg="accent.subtle"
+              color="accent"
+              align="center"
+              justify="center"
+              mx="auto"
+              mb="12px"
+            >
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
               >
-                {t("bulkSelect.cancel")}
-              </Button>
+                <path d="M12 17V3m0 0L7 8m5-5 5 5"></path>
+                <path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"></path>
+              </svg>
             </Flex>
-          ) : (
-            <Flex align="center" gap="10px">
-              <Text fontSize="13px" color="fgMuted">
-                {t("totalPhotos", { count: event.photos.length })}
+            <Text fontSize="14.5px" fontWeight="500" mb="3px">
+              {t("upload.dropzoneMain")}{" "}
+              <Text as="span" color="accent">
+                {t("upload.browse")}
               </Text>
-              {event.photos.some((p) => p.status === "PROCESSED") && (
+            </Text>
+            <Text fontSize="12.5px" color="fgSubtle">
+              {t("upload.hint")}
+            </Text>
+          </Box>
+
+          {/* Upload tray */}
+          {queue.length > 0 && (
+            <UploadTray
+              queue={queue}
+              showDetails={showUpDetails}
+              onToggleDetails={() => setShowUpDetails((s) => !s)}
+              onClear={handleClearUpload}
+              onCancel={handleCancelUpload}
+              onRetry={handleRetryUpload}
+              size="large"
+            />
+          )}
+
+          {/* Download archive */}
+          <Flex align="center" justify="space-between" m="6px 0 14px">
+            <Heading as="h2" fontSize="16px" fontWeight="600" m="0">
+              {t("downloadArchive")}
+            </Heading>
+          </Flex>
+          <DownloadPanel eventId={event.id} slug={event.slug} />
+
+          {/* Photos header + bulk-select toolbar */}
+          <Flex align="center" justify="space-between" gap="10px" wrap="wrap" m="6px 0 14px">
+            <Heading as="h2" fontSize="16px" fontWeight="600" m="0">
+              {t("photos")}
+            </Heading>
+
+            {selectionMode ? (
+              <Flex align="center" gap="7px" wrap="wrap">
+                {/* Selected count */}
+                <Text fontSize="13px" color="gray.600" fontWeight="500" minW="90px">
+                  {selectedIds.size > 0
+                    ? t("bulkSelect.selected", { count: selectedIds.size })
+                    : t("bulkSelect.noneSelected")}
+                </Text>
+
+                {/* Select all / Deselect all */}
                 <Button
-                  onClick={() => setSelectionMode(true)}
+                  onClick={
+                    selectedIds.size === filteredPhotos.length
+                      ? () => setSelectedIds(new Set())
+                      : handleSelectAll
+                  }
                   variant="outline"
-                  h="30px"
+                  h="32px"
                   px="11px"
                   borderRadius="7px"
                   borderColor="border"
                   bg="surface"
-                  color="gray.600"
+                  color="fg"
                   fontSize="12.5px"
                   fontWeight="500"
                   _hover={{ bg: "bg" }}
                 >
-                  {t("bulkSelect.select")}
+                  {selectedIds.size === filteredPhotos.length
+                    ? t("bulkSelect.deselectAll")
+                    : t("bulkSelect.selectAll")}
                 </Button>
+
+                {/* Set photographer */}
+                <Button
+                  onClick={() => {
+                    setBulkRenameName("");
+                    setBulkRenameOpen(true);
+                  }}
+                  disabled={selectedIds.size === 0}
+                  variant="outline"
+                  h="32px"
+                  px="11px"
+                  borderRadius="7px"
+                  borderColor="border"
+                  bg="surface"
+                  color="fg"
+                  fontSize="12.5px"
+                  fontWeight="500"
+                  _hover={{ bg: "bg" }}
+                  _disabled={{ bg: "bg", color: "fgSubtle", cursor: "not-allowed" }}
+                >
+                  {t("bulkRename.button")}
+                </Button>
+
+                {/* Delete selected */}
+                <Button
+                  onClick={() => setBulkDeleteOpen(true)}
+                  disabled={selectedIds.size === 0}
+                  variant="outline"
+                  h="32px"
+                  px="11px"
+                  borderRadius="7px"
+                  borderColor="red.200"
+                  bg="surface"
+                  color="danger"
+                  fontSize="12.5px"
+                  fontWeight="500"
+                  _hover={{ bg: "red.50" }}
+                  _disabled={{ borderColor: "border", color: "fgSubtle", cursor: "not-allowed" }}
+                >
+                  {t("bulkDelete.button")}
+                  {selectedIds.size > 0 ? ` (${selectedIds.size})` : ""}
+                </Button>
+
+                {/* Cancel */}
+                <Button
+                  onClick={exitSelection}
+                  variant="outline"
+                  h="32px"
+                  px="11px"
+                  borderRadius="7px"
+                  borderColor="border"
+                  bg="bg"
+                  color="gray.600"
+                  fontSize="12.5px"
+                  fontWeight="500"
+                  _hover={{ bg: "border" }}
+                >
+                  {t("bulkSelect.cancel")}
+                </Button>
+              </Flex>
+            ) : (
+              <Flex align="center" gap="10px">
+                <Text fontSize="13px" color="fgMuted">
+                  {t("totalPhotos", { count: event.photos.length })}
+                </Text>
+                {event.photos.some((p) => p.status === "PROCESSED") && (
+                  <Button
+                    onClick={() => setSelectionMode(true)}
+                    variant="outline"
+                    h="30px"
+                    px="11px"
+                    borderRadius="7px"
+                    borderColor="border"
+                    bg="surface"
+                    color="gray.600"
+                    fontSize="12.5px"
+                    fontWeight="500"
+                    _hover={{ bg: "bg" }}
+                  >
+                    {t("bulkSelect.select")}
+                  </Button>
+                )}
+              </Flex>
+            )}
+          </Flex>
+
+          {/* Photographer filter chips */}
+          {(photographers.length > 0 || anonymousCount > 0) && (
+            <Flex gap="6px" wrap="wrap" mb="14px">
+              {/* All */}
+              <FilterChip
+                active={!activePhotographer && !showAnonymous}
+                onClick={() => {
+                  setActivePhotographer(null);
+                  setShowAnonymous(false);
+                }}
+              >
+                {t("photoFilter.all")}
+                <FilterChipCount>{processedPhotos.length}</FilterChipCount>
+              </FilterChip>
+
+              {/* Named photographers */}
+              {photographers.map((name) => {
+                const active = activePhotographer === name && !showAnonymous;
+                return (
+                  <FilterChip
+                    key={name}
+                    active={active}
+                    onClick={() => {
+                      setShowAnonymous(false);
+                      setActivePhotographer(active ? null : name);
+                    }}
+                  >
+                    {name}
+                    <FilterChipCount>{photographerCounts.get(name)}</FilterChipCount>
+                  </FilterChip>
+                );
+              })}
+
+              {/* Anonymous (no name set) — admin only */}
+              {anonymousCount > 0 && (
+                <FilterChip
+                  active={showAnonymous}
+                  bg={showAnonymous ? "fgMuted" : undefined}
+                  borderColor={showAnonymous ? "fgMuted" : undefined}
+                  color={showAnonymous ? "surface" : "fgMuted"}
+                  onClick={() => {
+                    setActivePhotographer(null);
+                    setShowAnonymous(!showAnonymous);
+                  }}
+                >
+                  {tCommon("anonymous")}
+                  <FilterChipCount>{anonymousCount}</FilterChipCount>
+                </FilterChip>
               )}
             </Flex>
           )}
-        </Flex>
 
-        {/* Photographer filter chips */}
-        {(photographers.length > 0 || anonymousCount > 0) && (
-          <Flex gap="6px" wrap="wrap" mb="14px">
-            {/* All */}
-            <FilterChip
-              active={!activePhotographer && !showAnonymous}
-              onClick={() => {
-                setActivePhotographer(null);
-                setShowAnonymous(false);
-              }}
-            >
-              {t("photoFilter.all")}
-              <FilterChipCount>{processedPhotos.length}</FilterChipCount>
-            </FilterChip>
-
-            {/* Named photographers */}
-            {photographers.map((name) => {
-              const active = activePhotographer === name && !showAnonymous;
-              return (
-                <FilterChip
-                  key={name}
-                  active={active}
-                  onClick={() => {
-                    setShowAnonymous(false);
-                    setActivePhotographer(active ? null : name);
-                  }}
-                >
-                  {name}
-                  <FilterChipCount>{photographerCounts.get(name)}</FilterChipCount>
-                </FilterChip>
-              );
-            })}
-
-            {/* Anonymous (no name set) — admin only */}
-            {anonymousCount > 0 && (
-              <FilterChip
-                active={showAnonymous}
-                bg={showAnonymous ? "fgMuted" : undefined}
-                borderColor={showAnonymous ? "fgMuted" : undefined}
-                color={showAnonymous ? "surface" : "fgMuted"}
-                onClick={() => {
-                  setActivePhotographer(null);
-                  setShowAnonymous(!showAnonymous);
-                }}
-              >
-                {tCommon("anonymous")}
-                <FilterChipCount>{anonymousCount}</FilterChipCount>
-              </FilterChip>
-            )}
-          </Flex>
-        )}
-
-        <PhotoGrid
-          photos={gridPhotos}
-          layout="uniform"
-          onPhotoClick={(_, i) => {
-            if (selectionMode) return;
-            setLbIndex(i);
-            setLbOpen(true);
-          }}
-          onDelete={selectionMode ? undefined : (photoId) => setDeleteTarget(photoId)}
-          selectable={selectionMode}
-          selectedIds={selectedIds}
-          onToggleSelect={handleToggleSelect}
-        />
-
-        {/* Lightbox */}
-        {lbOpen && (
-          <Lightbox
-            photos={filteredPhotos.map((p) => ({
-              id: p.id,
-              url: p.displayUrl,
-              photographerName: p.photographerName,
-              placeholderDataUrl: p.placeholderDataUrl ?? null,
-            }))}
-            index={lbIndex}
-            onClose={() => setLbOpen(false)}
-            onNext={() => setLbIndex((i) => (i + 1) % filteredPhotos.length)}
-            onPrev={() =>
-              setLbIndex((i) => (i - 1 + filteredPhotos.length) % filteredPhotos.length)
-            }
-            onDownload={async (photoId) => {
-              const res = await fetch(`/api/events/${id}/photos/${photoId}/download`, {
-                credentials: "include",
-              });
-              const data = await res.json();
-              if (!res.ok) throw new Error(data.error || "Download failed");
-              return data.url;
+          <PhotoGrid
+            photos={gridPhotos}
+            layout="uniform"
+            onPhotoClick={(_, i) => {
+              if (selectionMode) return;
+              setLbIndex(i);
+              setLbOpen(true);
             }}
-            onDelete={(photoId) => setDeleteTarget(photoId)}
+            onDelete={selectionMode ? undefined : (photoId) => setDeleteTarget(photoId)}
+            selectable={selectionMode}
+            selectedIds={selectedIds}
+            onToggleSelect={handleToggleSelect}
           />
-        )}
 
-        {error && (
-          <Text fontSize="13px" color="danger" mt="12px">
-            {error}
-          </Text>
-        )}
+          {/* Lightbox */}
+          {lbOpen && (
+            <Lightbox
+              photos={filteredPhotos.map((p) => ({
+                id: p.id,
+                url: p.displayUrl,
+                photographerName: p.photographerName,
+                placeholderDataUrl: p.placeholderDataUrl ?? null,
+              }))}
+              index={lbIndex}
+              onClose={() => setLbOpen(false)}
+              onNext={() => setLbIndex((i) => (i + 1) % filteredPhotos.length)}
+              onPrev={() =>
+                setLbIndex((i) => (i - 1 + filteredPhotos.length) % filteredPhotos.length)
+              }
+              onDownload={async (photoId) => {
+                const res = await fetch(`/api/events/${id}/photos/${photoId}/download`, {
+                  credentials: "include",
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || "Download failed");
+                return data.url;
+              }}
+              onDelete={(photoId) => setDeleteTarget(photoId)}
+            />
+          )}
 
-        {/* Delete single photo confirmation dialog */}
-        <AlertDialog
-          open={deleteTarget !== null}
-          title={t("deletePhoto.title")}
-          description={t("deletePhoto.description")}
-          cancelLabel={tCommon("cancel")}
-          confirmLabel={t("deletePhoto.deleteButton")}
-          destructive
-          onCancel={() => setDeleteTarget(null)}
-          onConfirm={() => {
-            if (deleteTarget) {
-              handleDeletePhoto(deleteTarget);
-              setDeleteTarget(null);
-            }
-          }}
-        />
+          {error && (
+            <Text fontSize="13px" color="danger" mt="12px">
+              {error}
+            </Text>
+          )}
 
-        {/* Bulk delete confirmation dialog */}
-        <AlertDialog
-          open={bulkDeleteOpen}
-          title={t("bulkDelete.title", { count: selectedIds.size })}
-          description={t("bulkDelete.description", { count: selectedIds.size })}
-          cancelLabel={tCommon("cancel")}
-          confirmLabel={bulkDeleting ? "…" : t("bulkDelete.confirm", { count: selectedIds.size })}
-          destructive
-          onCancel={() => setBulkDeleteOpen(false)}
-          onConfirm={handleBulkDelete}
-        />
+          {/* Delete single photo confirmation dialog */}
+          <AlertDialog
+            open={deleteTarget !== null}
+            title={t("deletePhoto.title")}
+            description={t("deletePhoto.description")}
+            cancelLabel={tCommon("cancel")}
+            confirmLabel={t("deletePhoto.deleteButton")}
+            destructive
+            onCancel={() => setDeleteTarget(null)}
+            onConfirm={() => {
+              if (deleteTarget) {
+                handleDeletePhoto(deleteTarget);
+                setDeleteTarget(null);
+              }
+            }}
+          />
 
-        {/* Bulk rename dialog */}
-        <Dialog.Root
-          open={bulkRenameOpen}
-          placement="center"
-          size="xs"
-          onOpenChange={(e) => {
-            if (!e.open) setBulkRenameOpen(false);
-          }}
-        >
-          <Portal>
-            <Dialog.Backdrop bg="rgba(9,9,11,.5)" backdropFilter="blur(3px)" />
-            <Dialog.Positioner p="24px">
-              <Dialog.Content
-                maxW="400px"
-                bg="surface"
-                borderWidth="1px"
-                borderColor="border"
-                borderRadius="14px"
-                boxShadow="0 20px 50px -12px rgba(0,0,0,.35)"
-              >
-                <chakra.form onSubmit={handleBulkRename}>
-                  <Dialog.Header pt="24px" px="24px" pb="0" display="block">
-                    <Dialog.Title
-                      fontSize="17px"
-                      fontWeight="600"
-                      letterSpacing="-.01em"
-                      color="fg"
-                      mb="6px"
-                    >
-                      {t("bulkRename.title")}
-                    </Dialog.Title>
-                    <Dialog.Description fontSize="14px" color="fgMuted" lineHeight="1.5">
-                      {t("bulkRename.description", { count: selectedIds.size })}
-                    </Dialog.Description>
-                  </Dialog.Header>
-                  <Dialog.Body px="24px" pt="18px" pb="0">
-                    <Field.Root>
-                      <Field.Label fontSize="13px" fontWeight="500" color="gray.700" mb="7px">
-                        {t("bulkRename.label")}
-                      </Field.Label>
-                      <Input
-                        autoFocus
-                        value={bulkRenameName}
-                        onChange={(e) => setBulkRenameName(e.target.value)}
-                        placeholder={t("bulkRename.placeholder")}
-                        h="40px"
-                        borderRadius="control"
-                        fontSize="14px"
-                      />
-                    </Field.Root>
-                  </Dialog.Body>
-                  <Dialog.Footer px="24px" pt="20px" pb="20px" gap="10px">
-                    <Dialog.ActionTrigger asChild>
+          {/* Bulk delete confirmation dialog */}
+          <AlertDialog
+            open={bulkDeleteOpen}
+            title={t("bulkDelete.title", { count: selectedIds.size })}
+            description={t("bulkDelete.description", { count: selectedIds.size })}
+            cancelLabel={tCommon("cancel")}
+            confirmLabel={bulkDeleting ? "…" : t("bulkDelete.confirm", { count: selectedIds.size })}
+            destructive
+            onCancel={() => setBulkDeleteOpen(false)}
+            onConfirm={handleBulkDelete}
+          />
+
+          {/* Bulk rename dialog */}
+          <Dialog.Root
+            open={bulkRenameOpen}
+            placement="center"
+            size="xs"
+            onOpenChange={(e) => {
+              if (!e.open) setBulkRenameOpen(false);
+            }}
+          >
+            <Portal>
+              <Dialog.Backdrop bg="rgba(9,9,11,.5)" backdropFilter="blur(3px)" />
+              <Dialog.Positioner p="24px">
+                <Dialog.Content
+                  maxW="400px"
+                  bg="surface"
+                  borderWidth="1px"
+                  borderColor="border"
+                  borderRadius="14px"
+                  boxShadow="0 20px 50px -12px rgba(0,0,0,.35)"
+                >
+                  <chakra.form onSubmit={handleBulkRename}>
+                    <Dialog.Header pt="24px" px="24px" pb="0" display="block">
+                      <Dialog.Title
+                        fontSize="17px"
+                        fontWeight="600"
+                        letterSpacing="-.01em"
+                        color="fg"
+                        mb="6px"
+                      >
+                        {t("bulkRename.title")}
+                      </Dialog.Title>
+                      <Dialog.Description fontSize="14px" color="fgMuted" lineHeight="1.5">
+                        {t("bulkRename.description", { count: selectedIds.size })}
+                      </Dialog.Description>
+                    </Dialog.Header>
+                    <Dialog.Body px="24px" pt="18px" pb="0">
+                      <Field.Root>
+                        <Field.Label fontSize="13px" fontWeight="500" color="gray.700" mb="7px">
+                          {t("bulkRename.label")}
+                        </Field.Label>
+                        <Input
+                          autoFocus
+                          value={bulkRenameName}
+                          onChange={(e) => setBulkRenameName(e.target.value)}
+                          placeholder={t("bulkRename.placeholder")}
+                          h="40px"
+                          borderRadius="control"
+                          fontSize="14px"
+                        />
+                      </Field.Root>
+                    </Dialog.Body>
+                    <Dialog.Footer px="24px" pt="20px" pb="20px" gap="10px">
+                      <Dialog.ActionTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          h="36px"
+                          px="14px"
+                          borderRadius="control"
+                          borderColor="border"
+                          bg="surface"
+                          color="gray.600"
+                          fontSize="14px"
+                          fontWeight="500"
+                          _hover={{ bg: "bg" }}
+                        >
+                          {tCommon("cancel")}
+                        </Button>
+                      </Dialog.ActionTrigger>
                       <Button
-                        type="button"
-                        variant="outline"
+                        type="submit"
+                        disabled={bulkRenaming}
                         h="36px"
-                        px="14px"
+                        px="16px"
                         borderRadius="control"
-                        borderColor="border"
-                        bg="surface"
-                        color="gray.600"
+                        bg="fg"
+                        color="surface"
                         fontSize="14px"
                         fontWeight="500"
-                        _hover={{ bg: "bg" }}
+                        _hover={{ bg: "gray.800" }}
                       >
-                        {tCommon("cancel")}
+                        {bulkRenaming ? "…" : t("bulkRename.apply")}
+                      </Button>
+                    </Dialog.Footer>
+                  </chakra.form>
+                </Dialog.Content>
+              </Dialog.Positioner>
+            </Portal>
+          </Dialog.Root>
+
+          <Dialog.Root
+            open={qrOpen}
+            onOpenChange={(e) => {
+              if (!e.open) setQrOpen(false);
+            }}
+            placement="center"
+            size="sm"
+          >
+            <Portal>
+              <Dialog.Backdrop bg="rgba(9,9,11,.5)" backdropFilter="blur(3px)" />
+              <Dialog.Positioner p="16px">
+                <Dialog.Content
+                  maxW="400px"
+                  bg="surface"
+                  borderRadius="16px"
+                  boxShadow="0 24px 60px -16px rgba(0,0,0,.4)"
+                  overflow="hidden"
+                >
+                  <Dialog.Header px="22px" pt="20px" pb="0" justifyContent="space-between">
+                    <Box>
+                      <Dialog.Title fontSize="17px" fontWeight="600">
+                        {t("qrTitle")}
+                      </Dialog.Title>
+                      <Dialog.Description fontSize="13px" color="fgMuted" mt="3px">
+                        {t("qrSubtitle", { name: event.name })}
+                      </Dialog.Description>
+                    </Box>
+                  </Dialog.Header>
+                  <Dialog.Body px="22px" py="18px" textAlign="center">
+                    <Box
+                      display="inline-block"
+                      p="12px"
+                      bg="white"
+                      borderWidth="1px"
+                      borderColor="border"
+                      borderRadius="card"
+                    >
+                      <chakra.img
+                        src={`/api/events/${event.id}/qr?slug=${encodeURIComponent(event.slug)}`}
+                        alt={t("qrTitle")}
+                        w="220px"
+                        h="220px"
+                        display="block"
+                        onLoad={() => setQrLoaded(true)}
+                      />
+                    </Box>
+                    <Text
+                      fontSize="12.5px"
+                      fontFamily="mono"
+                      color="fgMuted"
+                      mt="12px"
+                      wordBreak="break-all"
+                    >
+                      {shareLink}
+                    </Text>
+                    <Text fontSize="12.5px" color="fgSubtle" mt="8px">
+                      {t("qrNoPasswordNote")}
+                    </Text>
+                  </Dialog.Body>
+                  <Dialog.Footer px="22px" pb="20px" pt="4px" gap="8px" flexWrap="wrap">
+                    <Dialog.ActionTrigger asChild>
+                      <Button variant="outline" size="sm" borderRadius="control">
+                        {tCommon("close")}
                       </Button>
                     </Dialog.ActionTrigger>
+                    <Button asChild variant="outline" size="sm" borderRadius="control">
+                      <a
+                        href={`/api/events/${event.id}/qr?slug=${encodeURIComponent(event.slug)}`}
+                        download={`${event.slug}-qr.png`}
+                      >
+                        {t("downloadQr")}
+                      </a>
+                    </Button>
                     <Button
-                      type="submit"
-                      disabled={bulkRenaming}
-                      h="36px"
-                      px="16px"
+                      size="sm"
+                      colorPalette="accent"
                       borderRadius="control"
-                      bg="fg"
-                      color="surface"
-                      fontSize="14px"
-                      fontWeight="500"
-                      _hover={{ bg: "gray.800" }}
+                      disabled={!qrLoaded}
+                      onClick={() => window.print()}
                     >
-                      {bulkRenaming ? "…" : t("bulkRename.apply")}
+                      {t("printQr")}
                     </Button>
                   </Dialog.Footer>
-                </chakra.form>
-              </Dialog.Content>
-            </Dialog.Positioner>
-          </Portal>
-        </Dialog.Root>
-
-        <Dialog.Root
-          open={qrOpen}
-          onOpenChange={(e) => {
-            if (!e.open) setQrOpen(false);
-          }}
-          placement="center"
-          size="sm"
-        >
-          <Portal>
-            <Dialog.Backdrop bg="rgba(9,9,11,.5)" backdropFilter="blur(3px)" />
-            <Dialog.Positioner p="16px">
-              <Dialog.Content
-                maxW="400px"
-                bg="surface"
-                borderRadius="16px"
-                boxShadow="0 24px 60px -16px rgba(0,0,0,.4)"
-                overflow="hidden"
-              >
-                <Dialog.Header px="22px" pt="20px" pb="0" justifyContent="space-between">
-                  <Box>
-                    <Dialog.Title fontSize="17px" fontWeight="600">
-                      {t("qrTitle")}
-                    </Dialog.Title>
-                    <Dialog.Description fontSize="13px" color="fgMuted" mt="3px">
-                      {t("qrSubtitle", { name: event.name })}
-                    </Dialog.Description>
-                  </Box>
-                </Dialog.Header>
-                <Dialog.Body px="22px" py="18px" textAlign="center">
-                  <Box
-                    display="inline-block"
-                    p="12px"
-                    bg="white"
-                    borderWidth="1px"
-                    borderColor="border"
-                    borderRadius="card"
-                  >
-                    <chakra.img
-                      src={`/api/events/${event.id}/qr?slug=${encodeURIComponent(event.slug)}`}
-                      alt={t("qrTitle")}
-                      w="220px"
-                      h="220px"
-                      display="block"
-                    />
-                  </Box>
-                  <Text
-                    fontSize="12.5px"
-                    fontFamily="mono"
-                    color="fgMuted"
-                    mt="12px"
-                    wordBreak="break-all"
-                  >
-                    {shareLink}
-                  </Text>
-                  <Text fontSize="12.5px" color="fgSubtle" mt="8px">
-                    {t("qrNoPasswordNote")}
-                  </Text>
-                </Dialog.Body>
-                <Dialog.Footer px="22px" pb="20px" pt="4px" gap="8px" flexWrap="wrap">
-                  <Dialog.ActionTrigger asChild>
-                    <Button variant="outline" size="sm" borderRadius="control">
-                      {tCommon("close")}
-                    </Button>
-                  </Dialog.ActionTrigger>
-                  <Button asChild variant="outline" size="sm" borderRadius="control">
-                    <a
-                      href={`/api/events/${event.id}/qr?slug=${encodeURIComponent(event.slug)}`}
-                      download={`${event.slug}-qr.png`}
-                    >
-                      {t("downloadQr")}
-                    </a>
-                  </Button>
-                  <Button
-                    size="sm"
-                    colorPalette="accent"
-                    borderRadius="control"
-                    onClick={() => window.print()}
-                  >
-                    {t("printQr")}
-                  </Button>
-                </Dialog.Footer>
-              </Dialog.Content>
-            </Dialog.Positioner>
-          </Portal>
-        </Dialog.Root>
+                </Dialog.Content>
+              </Dialog.Positioner>
+            </Portal>
+          </Dialog.Root>
+        </Box>
       </Box>
-    </Box>
+
+      {/* Print-only QR handout: contains only the album title, public gallery QR and link, never passwords or photos. */}
+      <Box id="pixshar-qr-print-sheet">
+        <Heading as="h1" fontSize="24px" fontWeight="600" mb="8px">
+          {event.name}
+        </Heading>
+        <Text fontSize="14px" color="fgMuted" mb="20px">
+          {t("qrSubtitle", { name: event.name })}
+        </Text>
+        <chakra.img
+          src={`/api/events/${event.id}/qr?slug=${encodeURIComponent(event.slug)}`}
+          alt={t("qrTitle")}
+          w="280px"
+          h="280px"
+          display="block"
+          mx="auto"
+        />
+        <Text fontSize="14px" fontFamily="mono" mt="16px" wordBreak="break-all">
+          {shareLink}
+        </Text>
+        <Text fontSize="12.5px" color="fgMuted" mt="8px">
+          {t("qrNoPasswordNote")}
+        </Text>
+      </Box>
+    </>
   );
 }

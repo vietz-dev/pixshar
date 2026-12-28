@@ -63,7 +63,15 @@ func sanitizeHeader(value string) (string, error) {
 	return value, nil
 }
 
+func isLocalSMTPHost(host string) bool {
+	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	return h == "localhost" || h == "127.0.0.1" || h == "::1" || strings.HasSuffix(h, ".localhost")
+}
+
 func (m smtpMailer) Send(ctx context.Context, msg MailMessage) error {
+	if !m.useTLS && !isLocalSMTPHost(m.host) {
+		return errors.New("SMTP_TLS cannot be disabled for non-local SMTP hosts")
+	}
 	from, err := sanitizeHeader(m.from)
 	if err != nil {
 		return err
@@ -156,12 +164,16 @@ func newMailer(env *config.Env) Mailer {
 		return nil
 	}
 	port := env.Int("SMTP_PORT", 587)
+	useTLS := env.Bool("SMTP_TLS", true)
+	if !useTLS && !isLocalSMTPHost(host) {
+		return nil
+	}
 	return smtpMailer{
 		host:     host,
 		port:     port,
 		username: env.String("SMTP_USERNAME", ""),
 		password: env.String("SMTP_PASSWORD", ""),
 		from:     from,
-		useTLS:   env.Bool("SMTP_TLS", true),
+		useTLS:   useTLS,
 	}
 }
