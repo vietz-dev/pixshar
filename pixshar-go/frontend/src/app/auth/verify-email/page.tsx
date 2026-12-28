@@ -29,6 +29,7 @@ export default function VerifyEmailPage() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [linkInvalid, setLinkInvalid] = useState(false);
 
   // Non-mutating GET checks whether the link is still live before asking the mailbox holder for a password.
   useEffect(() => {
@@ -53,6 +54,7 @@ export default function VerifyEmailPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setMessage("");
+    setLinkInvalid(false);
     if (password !== confirmPassword) {
       setMessage(t("passwordMismatch"));
       return;
@@ -65,7 +67,14 @@ export default function VerifyEmailPage() {
         body: JSON.stringify({ token, password }),
       });
       if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+        const data = (await res.json().catch(() => ({}))) as {
+          message?: string;
+          error?: string;
+          code?: string;
+        };
+        if (data.code === "INVALID_TOKEN") {
+          setLinkInvalid(true);
+        }
         throw new Error(data.message || data.error || t("failedBody"));
       }
       setStatus("success");
@@ -137,7 +146,7 @@ export default function VerifyEmailPage() {
                   >
                     {submitting ? t("submitting") : t("submit")}
                   </Button>
-                  {message && (
+                  {linkInvalid && (
                     <Link href="/auth/signup">
                       <Button w="100%" variant="outline" borderRadius="control">
                         {t("requestNewLink")}

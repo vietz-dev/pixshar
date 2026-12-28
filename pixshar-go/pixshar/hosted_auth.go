@@ -199,11 +199,14 @@ func SendVerificationEmail(r *web.Request) *web.Response {
 		err := tx.QueryRow(r, `SELECT u.id, u.native_role, u."emailVerified",
             EXISTS(SELECT 1 FROM account a WHERE a."userId"=u.id AND a."providerId"='credential')
             FROM "user" u WHERE u.email=$1 FOR UPDATE OF u`, email).Scan(&userID, &role, &verified, &hasCredential)
-		if errors.Is(err, pgx.ErrNoRows) || role != "OWNER" || verified || hasCredential {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
+		}
+		if role != "OWNER" || verified || hasCredential {
+			return nil
 		}
 		tokenToSend, err = a.replaceVerificationToken(r, tx, verifyEmailPrefix+userID, verifyTokenTTL)
 		return err

@@ -362,12 +362,16 @@ func SignIn(r *web.Request) *web.Response {
 		var currentVerified bool
 		err := tx.QueryRow(r, `SELECT a.password, u."emailVerified", u.native_role FROM "user" u JOIN account a ON a."userId"=u.id
             WHERE u.id=$1 AND a."providerId"='credential' AND a.password IS NOT NULL FOR UPDATE OF u, a`, id).Scan(&currentHash, &currentVerified, &currentRole)
-		if errors.Is(err, pgx.ErrNoRows) || currentHash != hash || (!a.HostedMode && currentRole != "ADMIN") {
+		if errors.Is(err, pgx.ErrNoRows) {
 			fenceErr = authError(401, "INVALID_EMAIL_OR_PASSWORD", "Invalid email or password")
 			return nil
 		}
 		if err != nil {
 			return err
+		}
+		if currentHash != hash || (!a.HostedMode && currentRole != "ADMIN") {
+			fenceErr = authError(401, "INVALID_EMAIL_OR_PASSWORD", "Invalid email or password")
+			return nil
 		}
 		if a.HostedMode && currentRole != "ADMIN" && !currentVerified {
 			fenceErr = authError(403, "EMAIL_NOT_VERIFIED", "Please verify your email address before signing in")
