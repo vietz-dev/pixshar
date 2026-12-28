@@ -58,12 +58,20 @@ function DownloadIcon() {
   );
 }
 
-export default function DownloadButton({ slug }: { slug: string }) {
+export default function DownloadButton({
+  slug,
+  photoCount,
+}: {
+  slug: string;
+  photoCount?: number;
+}) {
   const t = useTranslations("download.button");
   const router = useRouter();
   const [state, setState] = useState<DownloadState | null>(null);
+  const isEmpty = photoCount === 0;
 
   useEffect(() => {
+    if (isEmpty) return;
     const es = new EventSource(`/api/gallery/${slug}/download/stream`, { withCredentials: true });
     es.addEventListener("download-status", (e) => {
       const data = JSON.parse(e.data);
@@ -75,9 +83,18 @@ export default function DownloadButton({ slug }: { slug: string }) {
       }
     });
     // Auto-reconnect on transient drops; we still close on terminal status above.
-    es.onerror = () => {};
+    es.addEventListener("error", () => {});
     return () => es.close();
-  }, [slug]);
+  }, [slug, isEmpty]);
+
+  if (isEmpty) {
+    return (
+      <Button {...buttonBase} disabled color="fgSubtle" opacity={0.7} cursor="not-allowed">
+        <DownloadIcon />
+        {t("noPhotos")}
+      </Button>
+    );
+  }
 
   if (!state) {
     return (

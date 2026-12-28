@@ -45,40 +45,45 @@ export default function GalleryViewPage() {
   const CACHE_TTL = 30 * 60 * 1000;
   const cacheKey = `gallery_cache_${slug}`;
 
-  const fetchGallery = useCallback(() => {
-    try {
-      const raw = sessionStorage.getItem(cacheKey);
-      if (raw) {
-        const { data, ts } = JSON.parse(raw) as { data: GalleryData; ts: number };
-        if (Date.now() - ts < CACHE_TTL) {
-          setGallery(data);
-          setLoading(false);
-          return;
+  const fetchGallery = useCallback(
+    (force = false) => {
+      if (!force) {
+        try {
+          const raw = sessionStorage.getItem(cacheKey);
+          if (raw) {
+            const { data, ts } = JSON.parse(raw) as { data: GalleryData; ts: number };
+            if (Date.now() - ts < CACHE_TTL) {
+              setGallery(data);
+              setLoading(false);
+              return;
+            }
+          }
+        } catch {
+          // ignore sessionStorage errors
         }
       }
-    } catch {
-      // ignore sessionStorage errors
-    }
 
-    fetch(`/api/gallery/${slug}`, { credentials: "include" })
-      .then((res) => {
-        if (!res.ok) throw new Error(t("loadFailed"));
-        return res.json();
-      })
-      .then((data: GalleryData) => {
-        setGallery(data);
-        setLoading(false);
-        try {
-          sessionStorage.setItem(cacheKey, JSON.stringify({ data, ts: Date.now() }));
-        } catch {
-          // ignore sessionStorage quota errors
-        }
-      })
-      .catch((err) => {
-        setError(err.message);
-        setLoading(false);
-      });
-  }, [slug, t, cacheKey]);
+      fetch(`/api/gallery/${slug}`, { credentials: "include" })
+        .then((res) => {
+          if (!res.ok) throw new Error(t("loadFailed"));
+          return res.json();
+        })
+        .then((data: GalleryData) => {
+          setGallery(data);
+          setLoading(false);
+          try {
+            sessionStorage.setItem(cacheKey, JSON.stringify({ data, ts: Date.now() }));
+          } catch {
+            // ignore sessionStorage quota errors
+          }
+        })
+        .catch((err) => {
+          setError(err.message);
+          setLoading(false);
+        });
+    },
+    [slug, t, cacheKey],
+  );
 
   useEffect(() => {
     fetchGallery();
@@ -195,7 +200,7 @@ export default function GalleryViewPage() {
           w="100%"
           maxW="1100px"
           mx="auto"
-          px="28px"
+          px={{ base: "16px", sm: "28px" }}
           pb="26px"
           justify="space-between"
           align="flex-end"
@@ -272,7 +277,7 @@ export default function GalleryViewPage() {
         backdropFilter="blur(10px)"
         borderBottomWidth="1px"
         borderBottomColor="border"
-        px="28px"
+        px={{ base: "16px", sm: "28px" }}
         py="11px"
       >
         {/* Row 1: count + controls */}
@@ -281,7 +286,7 @@ export default function GalleryViewPage() {
             {photoCountLabel}
           </Text>
           <HStack gap="10px">
-            <DownloadButton slug={slug} />
+            <DownloadButton slug={slug} photoCount={processedPhotos.length} />
             {!isMobile && (
               <HStack gap="7px">
                 <Text fontSize="12.5px" color="fgSubtle">
@@ -359,7 +364,7 @@ export default function GalleryViewPage() {
       </Box>
 
       {/* Photos */}
-      <Box maxW="1100px" mx="auto" px="24px" pt="20px" pb="44px">
+      <Box maxW="1100px" mx="auto" px={{ base: "16px", sm: "24px" }} pt="20px" pb="44px">
         <PhotoGrid
           photos={filteredPhotos.map((p) => ({
             id: p.id,
@@ -408,7 +413,7 @@ export default function GalleryViewPage() {
           slug={slug}
           onClose={() => {
             setUploadModalOpen(false);
-            fetchGallery();
+            fetchGallery(true);
           }}
         />
       )}

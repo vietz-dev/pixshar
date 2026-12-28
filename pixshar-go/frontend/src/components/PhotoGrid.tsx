@@ -95,6 +95,8 @@ export default function PhotoGrid({
   const [containerWidth, setContainerWidth] = useState(800);
   const [scrollMargin, setScrollMargin] = useState(0);
 
+  const hasPhotos = photos.length > 0;
+
   useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -106,7 +108,7 @@ export default function PhotoGrid({
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [hasPhotos]);
 
   const { cols, itemW, rowH } = getLayoutParams(layout, containerWidth);
 
@@ -122,11 +124,11 @@ export default function PhotoGrid({
     scrollMargin,
   });
 
-  // Re-estimate all row sizes when the layout type or column count changes
+  // Re-estimate all row sizes when the layout type, column count, or empty→non-empty state changes
   useEffect(() => {
     virtualizer.measure();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layout, cols]);
+  }, [layout, cols, hasPhotos]);
 
   const commonHover = {
     transform: "translateY(-3px)",

@@ -12,6 +12,10 @@ import (
 func Web(r *routing.Router, _ *config.Config) {
 	r.Get("/", func(*web.Request) *web.Response { return web.Redirect("/admin") })
 	r.Get("/auth/login", page("Login", ""))
+	r.Get("/auth/signup", page("Signup", ""))
+	r.Get("/auth/verify-email", page("VerifyEmail", ""))
+	r.Get("/auth/forgot-password", page("ForgotPassword", ""))
+	r.Get("/auth/reset-password", page("ResetPassword", ""))
 	r.Get("/admin", page("Events", ""))
 	r.Get("/admin/tools", page("Tools", ""))
 	r.Get("/admin/events/new", page("NewEvent", ""))

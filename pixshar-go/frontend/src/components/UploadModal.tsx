@@ -22,7 +22,6 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
   const [submitted, setSubmitted] = useState(false);
   const abortRef = useRef(false);
 
-  const nameOk = name.trim().length > 0;
   const total = queue.length;
   const active = queue.some((q) => q.status === "queued" || q.status === "uploading");
   const allDone = total > 0 && !active && !queue.some((q) => q.status === "error");
@@ -52,24 +51,24 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
     setQueue((prev) => [...prev, ...newItems]);
   }
 
-  async function doUpload() {
-    if (!nameOk || total === 0) return;
-    abortRef.current = false;
-    setSubmitted(true);
-
-    const uploadItems = queue
+  async function runUploadItems(itemsToRun: UploadItem[]) {
+    const uploadItems = itemsToRun
       .map((it) => {
         const file = fileMapRef.current.get(it.id);
         return file ? { uid: it.id, file } : null;
       })
       .filter((x): x is { uid: string; file: File } => x !== null);
+    if (uploadItems.length === 0) return;
+
+    abortRef.current = false;
+    setSubmitted(true);
 
     try {
       await presignedUpload({
         items: uploadItems,
         initUrl: `/api/gallery/${slug}/upload/init`,
         completeUrl: `/api/gallery/${slug}/upload/complete`,
-        photographerName: name.trim(),
+        photographerName: name.trim() || undefined,
         shouldAbort: () => abortRef.current,
         onStatus: (uid, status, progress) => {
           setQueue((prev) =>
@@ -87,14 +86,21 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
         },
       });
     } catch {
+      const targetIds = new Set(uploadItems.map((it) => it.uid));
       setQueue((prev) =>
         prev.map((q) =>
-          q.status === "queued" || q.status === "uploading"
+          targetIds.has(q.id) && (q.status === "queued" || q.status === "uploading")
             ? { ...q, status: "error" as const, progress: 0 }
             : q,
         ),
       );
     }
+  }
+
+  async function doUpload() {
+    const pendingItems = queue.filter((q) => q.status === "queued" || q.status === "error");
+    if (pendingItems.length === 0) return;
+    await runUploadItems(pendingItems);
   }
 
   function handleCancel() {
@@ -108,14 +114,14 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
   }
 
   function handleRetry() {
+    const failedItems = queue.filter((q) => q.status === "error");
+    if (failedItems.length === 0) return;
     setQueue((prev) =>
       prev.map((q) =>
         q.status === "error" ? { ...q, status: "queued" as const, progress: 0 } : q,
       ),
     );
-    setSubmitted(false);
-    // Retry after state updates
-    setTimeout(() => doUpload(), 0);
+    void runUploadItems(failedItems);
   }
 
   return (
@@ -175,10 +181,9 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
             </Dialog.Header>
 
             <Dialog.Body pt="18px" px="22px" pb="22px">
-              <Field.Root required mb="16px">
+              <Field.Root mb="16px">
                 <Field.Label fontSize="13px" fontWeight="500">
                   {t("nameLabel")}
-                  <Field.RequiredIndicator />
                 </Field.Label>
                 <Input
                   value={name}
@@ -316,7 +321,7 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
               ) : (
                 <Button
                   onClick={doUpload}
-                  disabled={!nameOk || total === 0}
+                  disabled={total === 0 || active}
                   colorPalette="accent"
                   w="100%"
                   h="42px"

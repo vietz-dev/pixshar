@@ -18,6 +18,7 @@ interface EventItem {
 
 /** Event status → Chakra colorPalette. Also consumed by the event detail page. */
 export const EVENT_STATUS_PALETTE: Record<string, string> = {
+  DRAFT: "gray",
   READY: "green",
   PROCESSING: "orange",
 };
@@ -30,25 +31,39 @@ export default function AdminPage() {
   const tCommon = useTranslations("common");
   const [events, setEvents] = useState<EventItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState<{ name?: string | null; email?: string; role?: string } | null>(
+    null,
+  );
   const router = useRouter();
 
   useEffect(() => {
-    fetch("/api/events", { credentials: "include" })
-      .then((res) => {
+    Promise.all([
+      fetch("/api/events", { credentials: "include" }).then((res) => {
         if (res.status === 401) {
           router.push("/auth/login");
           return null;
         }
         return res.json();
-      })
-      .then((data) => {
-        if (data) setEvents(data);
+      }),
+      fetch("/api/auth/get-session?disableRefresh=true", { credentials: "include" })
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null),
+    ])
+      .then(([eventsData, sessionData]) => {
+        if (eventsData) setEvents(eventsData);
+        if (sessionData?.user) setUser(sessionData.user);
         setLoading(false);
       })
       .catch(() => setLoading(false));
   }, [router]);
 
+  async function handleSignOut() {
+    await fetch("/api/auth/sign-out", { method: "POST", credentials: "include" });
+    router.push("/auth/login");
+  }
+
   function statusLabel(st: string) {
+    if (st === "DRAFT") return t("events.status.draft");
     return st === "READY" ? t("events.status.ready") : t("events.status.processing");
   }
 
@@ -82,11 +97,12 @@ export default function AdminPage() {
         backdropFilter="blur(10px)"
         borderBottomWidth="1px"
         borderColor="border"
-        px="28px"
+        px={{ base: "16px", sm: "28px" }}
         py="14px"
         align="center"
         justify="space-between"
-        gap="16px"
+        gap="12px"
+        wrap="wrap"
       >
         <Flex align="center" gap="10px">
           <Flex
@@ -117,9 +133,9 @@ export default function AdminPage() {
             Pixshar
           </Text>
         </Flex>
-        <Flex align="center" gap="14px">
-          <Text fontSize="13px" color="fgMuted">
-            {t("header.adminStudio")}
+        <Flex align="center" gap="10px">
+          <Text fontSize="13px" color="fgMuted" display={{ base: "none", sm: "block" }}>
+            {user?.role === "ADMIN" ? t("header.adminStudio") : t("header.myAlbums")}
           </Text>
           <Flex
             w="32px"
@@ -132,12 +148,27 @@ export default function AdminPage() {
             fontSize="13px"
             fontWeight="600"
           >
-            A
+            {(user?.name || user?.email || "A").slice(0, 1).toUpperCase()}
           </Flex>
+          <Button
+            onClick={handleSignOut}
+            variant="outline"
+            h="32px"
+            px="10px"
+            fontSize="12.5px"
+            fontWeight="400"
+            color="fgMuted"
+            bg="surface"
+            borderColor="border"
+            borderRadius="control"
+            _hover={{ bg: "bg", color: "fg" }}
+          >
+            {t("header.signOut")}
+          </Button>
         </Flex>
       </Flex>
 
-      <Box maxW="1040px" mx="auto" px="28px" pt="34px" pb="48px">
+      <Box maxW="1040px" mx="auto" px={{ base: "16px", sm: "28px" }} pt="34px" pb="48px">
         <Flex justify="space-between" align="flex-end" gap="16px" wrap="wrap" mb="26px">
           <Box>
             <Heading as="h1" fontSize="27px" fontWeight="600" letterSpacing="-.025em" m="0">
@@ -147,23 +178,25 @@ export default function AdminPage() {
               {eventCountLabel}
             </Text>
           </Box>
-          <Flex gap="10px" align="center">
-            <Link href="/admin/tools">
-              <Button
-                variant="outline"
-                h="40px"
-                px="10px"
-                fontSize="13px"
-                fontWeight="400"
-                color="fgMuted"
-                bg="surface"
-                borderColor="border"
-                borderRadius="control"
-                _hover={{ bg: "bg" }}
-              >
-                Tools
-              </Button>
-            </Link>
+          <Flex gap="10px" align="center" wrap="wrap">
+            {user?.role === "ADMIN" && (
+              <Link href="/admin/tools">
+                <Button
+                  variant="outline"
+                  h="40px"
+                  px="10px"
+                  fontSize="13px"
+                  fontWeight="400"
+                  color="fgMuted"
+                  bg="surface"
+                  borderColor="border"
+                  borderRadius="control"
+                  _hover={{ bg: "bg" }}
+                >
+                  Tools
+                </Button>
+              </Link>
+            )}
             <Link href="/admin/events/new">
               <Button
                 colorPalette="accent"
@@ -192,7 +225,7 @@ export default function AdminPage() {
           </Flex>
         </Flex>
 
-        <Grid templateColumns="repeat(auto-fill, minmax(280px, 1fr))" gap="20px">
+        <Grid templateColumns="repeat(auto-fill, minmax(min(280px, 100%), 1fr))" gap="20px">
           {events.map((ev, i) => (
             <Card.Root
               key={ev.id}

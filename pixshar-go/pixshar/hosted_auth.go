@@ -1,0 +1,395 @@
+package pixshar
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/mail"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"go.laravel.com/web"
+)
+
+const (
+	verifyEmailPrefix   = "verify-email:"
+	resetPasswordPrefix = "reset-password:"
+	verifyTokenTTL      = 24 * time.Hour
+	resetTokenTTL       = time.Hour
+)
+
+func generateOpaqueToken() (raw string, digest string, err error) {
+	var buf [32]byte
+	if _, err = rand.Read(buf[:]); err != nil {
+		return "", "", err
+	}
+	raw = hex.EncodeToString(buf[:])
+	sum := sha256.Sum256([]byte(raw))
+	digest = hex.EncodeToString(sum[:])
+	return raw, digest, nil
+}
+
+func hashOpaqueToken(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+func normalizeEmail(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(strings.ToLower(raw))
+	if trimmed == "" || len(trimmed) > 254 {
+		return "", false
+	}
+	addr, err := mail.ParseAddress(trimmed)
+	if err != nil || addr.Address != trimmed || !strings.Contains(trimmed, "@") {
+		return "", false
+	}
+	local, domain, ok := strings.Cut(trimmed, "@")
+	if !ok || local == "" || domain == "" || !strings.Contains(domain, ".") {
+		return "", false
+	}
+	return trimmed, true
+}
+
+func (a *App) replaceVerificationToken(ctx context.Context, tx pgx.Tx, identifier string, ttl time.Duration) (string, error) {
+	raw, digest, err := generateOpaqueToken()
+	if err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM verification WHERE identifier=$1`, identifier); err != nil {
+		return "", err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO verification (id, identifier, value, "expiresAt", "createdAt", "updatedAt")
+        VALUES ($1, $2, $3, now() + make_interval(secs=>$4), now(), now())`,
+		ID(), identifier, digest, ttl.Seconds())
+	return raw, err
+}
+
+func (a *App) sendVerificationMail(ctx context.Context, email, token string) error {
+	if a.Mail == nil {
+		return errors.New("mail transport is not configured")
+	}
+	link := a.Origin + "/auth/verify-email?token=" + url.QueryEscape(token)
+	return a.Mail.Send(ctx, MailMessage{
+		To:        email,
+		Subject:   "Verify your Pixshar email",
+		ActionURL: link,
+		Kind:      "verify-email",
+		Text:      fmt.Sprintf("Confirm your email address to activate your Pixshar account:\n\n%s\n\nThis link expires in 24 hours.", link),
+	})
+}
+
+func (a *App) sendPasswordResetMail(ctx context.Context, email, token string) error {
+	if a.Mail == nil {
+		return errors.New("mail transport is not configured")
+	}
+	link := a.Origin + "/auth/reset-password?token=" + url.QueryEscape(token)
+	return a.Mail.Send(ctx, MailMessage{
+		To:        email,
+		Subject:   "Reset your Pixshar password",
+		ActionURL: link,
+		Kind:      "reset-password",
+		Text:      fmt.Sprintf("Use this single-use link to set a new Pixshar password:\n\n%s\n\nThis link expires in 1 hour. If you did not request it, you can ignore this message.", link),
+	})
+}
+
+func SignUp(r *web.Request) *web.Response {
+	a := From(r)
+	if !a.HostedMode {
+		return SignUpDisabled(r)
+	}
+	if !validOrigin(r) {
+		return problem(403, "Invalid origin")
+	}
+	if err := a.Check(); err != nil {
+		return failure(err)
+	}
+	var input struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+		Name     string `json:"name"`
+	}
+	if r.JSONInto(&input) != nil {
+		return authError(400, "VALIDATION_ERROR", "Invalid sign-up payload")
+	}
+	email, ok := normalizeEmail(input.Email)
+	if !ok {
+		return authError(400, "INVALID_EMAIL", "Invalid email")
+	}
+	pwLen := textLength(input.Password)
+	if pwLen < 8 {
+		return authError(400, "PASSWORD_TOO_SHORT", "Password must be at least 8 characters")
+	}
+	if pwLen > 128 {
+		return authError(400, "PASSWORD_TOO_LONG", "Password must be at most 128 characters")
+	}
+	name := strings.TrimSpace(input.Name)
+	if textLength(name) > 100 {
+		return authError(400, "VALIDATION_ERROR", "Name must be at most 100 characters")
+	}
+	if name == "" {
+		name, _, _ = strings.Cut(email, "@")
+	}
+	hash, err := a.hash(r, input.Password)
+	if err != nil {
+		return failure(err)
+	}
+
+	var tokenToSend string
+	err = pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+		var userID string
+		err := tx.QueryRow(r, `INSERT INTO "user"(id, email, "emailVerified", name, native_role, "createdAt", "updatedAt")
+            VALUES ($1, $2, false, $3, 'OWNER', now(), now()) ON CONFLICT (email) DO NOTHING RETURNING id`,
+			ID(), email, name).Scan(&userID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			var existingID string
+			var verified bool
+			if err := tx.QueryRow(r, `SELECT id, "emailVerified" FROM "user" WHERE email=$1 FOR UPDATE`, email).Scan(&existingID, &verified); err != nil {
+				return err
+			}
+			if verified {
+				return nil
+			}
+			tokenToSend, err = a.replaceVerificationToken(r, tx, verifyEmailPrefix+existingID, verifyTokenTTL)
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r, `INSERT INTO account(id, "userId", "accountId", "providerId", password, "createdAt", "updatedAt")
+            VALUES ($1, $2, $2, 'credential', $3, now(), now())`, ID(), userID, hash); err != nil {
+			return err
+		}
+		tokenToSend, err = a.replaceVerificationToken(r, tx, verifyEmailPrefix+userID, verifyTokenTTL)
+		return err
+	})
+	if err != nil {
+		return failure(err)
+	}
+	if tokenToSend != "" {
+		if err := a.sendVerificationMail(r, email, tokenToSend); err != nil {
+			return failure(err)
+		}
+	}
+	return jsonResponse(Object{"status": true, "verificationRequired": true}).WithStatus(201)
+}
+
+func SendVerificationEmail(r *web.Request) *web.Response {
+	a := From(r)
+	if !a.HostedMode {
+		return AuthDisabled(r)
+	}
+	if !validOrigin(r) {
+		return problem(403, "Invalid origin")
+	}
+	if err := a.Check(); err != nil {
+		return failure(err)
+	}
+	var input struct {
+		Email string `json:"email"`
+	}
+	if r.JSONInto(&input) != nil {
+		return authError(400, "VALIDATION_ERROR", "Invalid request payload")
+	}
+	email, ok := normalizeEmail(input.Email)
+	if !ok {
+		return authError(400, "INVALID_EMAIL", "Invalid email")
+	}
+	var tokenToSend string
+	err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+		var userID string
+		var verified bool
+		err := tx.QueryRow(r, `SELECT id, "emailVerified" FROM "user" WHERE email=$1 FOR UPDATE`, email).Scan(&userID, &verified)
+		if errors.Is(err, pgx.ErrNoRows) || verified {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		tokenToSend, err = a.replaceVerificationToken(r, tx, verifyEmailPrefix+userID, verifyTokenTTL)
+		return err
+	})
+	if err != nil {
+		return failure(err)
+	}
+	if tokenToSend != "" {
+		if err := a.sendVerificationMail(r, email, tokenToSend); err != nil {
+			return failure(err)
+		}
+	}
+	return jsonResponse(Object{"status": true})
+}
+
+func VerifyEmail(r *web.Request) *web.Response {
+	a := From(r)
+	if !a.HostedMode {
+		return AuthDisabled(r)
+	}
+	if r.Method != "GET" && !validOrigin(r) {
+		return problem(403, "Invalid origin")
+	}
+	token := strings.TrimSpace(r.URL.Query().Get("token"))
+	if token == "" && r.Method != "GET" {
+		var input struct {
+			Token string `json:"token"`
+		}
+		if r.JSONInto(&input) == nil {
+			token = strings.TrimSpace(input.Token)
+		}
+	}
+	if len(token) != 64 {
+		return authError(400, "INVALID_TOKEN", "Invalid or expired verification link")
+	}
+	digest := hashOpaqueToken(token)
+	var verified bool
+	err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+		var identifier string
+		err := tx.QueryRow(r, `DELETE FROM verification WHERE value=$1 AND identifier LIKE $2 AND "expiresAt">now() RETURNING identifier`,
+			digest, verifyEmailPrefix+"%").Scan(&identifier)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		userID := strings.TrimPrefix(identifier, verifyEmailPrefix)
+		tag, err := tx.Exec(r, `UPDATE "user" SET "emailVerified"=true, "updatedAt"=now() WHERE id=$1`, userID)
+		if err != nil {
+			return err
+		}
+		verified = tag.RowsAffected() == 1
+		return nil
+	})
+	if err != nil {
+		return failure(err)
+	}
+	if !verified {
+		return authError(400, "INVALID_TOKEN", "Invalid or expired verification link")
+	}
+	if r.Method == "GET" && strings.Contains(r.Header.Get("Accept"), "text/html") {
+		return web.Redirect("/auth/login?verified=1")
+	}
+	return jsonResponse(Object{"status": true})
+}
+
+func RequestPasswordReset(r *web.Request) *web.Response {
+	a := From(r)
+	if !a.HostedMode {
+		return AuthDisabled(r)
+	}
+	if !validOrigin(r) {
+		return problem(403, "Invalid origin")
+	}
+	if err := a.Check(); err != nil {
+		return failure(err)
+	}
+	var input struct {
+		Email string `json:"email"`
+	}
+	if r.JSONInto(&input) != nil {
+		return authError(400, "VALIDATION_ERROR", "Invalid request payload")
+	}
+	email, ok := normalizeEmail(input.Email)
+	if !ok {
+		return authError(400, "INVALID_EMAIL", "Invalid email")
+	}
+	var tokenToSend string
+	err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+		var userID string
+		err := tx.QueryRow(r, `SELECT u.id FROM "user" u JOIN account a ON a."userId"=u.id
+            WHERE u.email=$1 AND a."providerId"='credential' AND a.password IS NOT NULL LIMIT 1`, email).Scan(&userID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		tokenToSend, err = a.replaceVerificationToken(r, tx, resetPasswordPrefix+userID, resetTokenTTL)
+		return err
+	})
+	if err != nil {
+		return failure(err)
+	}
+	if tokenToSend != "" {
+		if err := a.sendPasswordResetMail(r, email, tokenToSend); err != nil {
+			return failure(err)
+		}
+	}
+	return jsonResponse(Object{"status": true})
+}
+
+func ResetPassword(r *web.Request) *web.Response {
+	a := From(r)
+	if !a.HostedMode {
+		return AuthDisabled(r)
+	}
+	if !validOrigin(r) {
+		return problem(403, "Invalid origin")
+	}
+	if err := a.Check(); err != nil {
+		return failure(err)
+	}
+	var input struct {
+		Token       string `json:"token"`
+		NewPassword string `json:"newPassword"`
+	}
+	if r.JSONInto(&input) != nil {
+		return authError(400, "VALIDATION_ERROR", "Invalid reset payload")
+	}
+	token := strings.TrimSpace(input.Token)
+	if len(token) != 64 {
+		return authError(400, "INVALID_TOKEN", "Invalid or expired reset link")
+	}
+	pwLen := textLength(input.NewPassword)
+	if pwLen < 8 {
+		return authError(400, "PASSWORD_TOO_SHORT", "Password must be at least 8 characters")
+	}
+	if pwLen > 128 {
+		return authError(400, "PASSWORD_TOO_LONG", "Password must be at most 128 characters")
+	}
+	replacement, err := a.hash(r, input.NewPassword)
+	if err != nil {
+		return failure(err)
+	}
+	digest := hashOpaqueToken(token)
+	var updated bool
+	err = pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+		var identifier string
+		err := tx.QueryRow(r, `DELETE FROM verification WHERE value=$1 AND identifier LIKE $2 AND "expiresAt">now() RETURNING identifier`,
+			digest, resetPasswordPrefix+"%").Scan(&identifier)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		userID := strings.TrimPrefix(identifier, resetPasswordPrefix)
+		tag, err := tx.Exec(r, `UPDATE account SET password=$2, "updatedAt"=now() WHERE "userId"=$1 AND "providerId"='credential'`, userID, replacement)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return nil
+		}
+		if _, err := tx.Exec(r, `UPDATE "user" SET "emailVerified"=true, "updatedAt"=now() WHERE id=$1`, userID); err != nil {
+			return err
+		}
+		// Revoke all active sessions so compromised sessions cannot survive password recovery.
+		if _, err := tx.Exec(r, `DELETE FROM session WHERE "userId"=$1`, userID); err != nil {
+			return err
+		}
+		updated = true
+		return nil
+	})
+	if err != nil {
+		return failure(err)
+	}
+	if !updated {
+		return authError(400, "INVALID_TOKEN", "Invalid or expired reset link")
+	}
+	return jsonResponse(Object{"status": true})
+}

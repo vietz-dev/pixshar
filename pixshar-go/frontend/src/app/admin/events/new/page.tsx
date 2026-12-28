@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { usePage } from "@inertiajs/react";
 import { useTranslations } from "next-intl";
 import {
   Box,
@@ -25,16 +26,38 @@ function slugify(name: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+function generateGalleryPassword(): string {
+  const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
+  const bytes = new Uint8Array(12);
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  const raw = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+  return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+}
+
 export default function NewEventPage() {
   const t = useTranslations("admin.newEvent");
+  const { appOrigin } = usePage<{ appOrigin?: string }>().props;
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [slugEdited, setSlugEdited] = useState(false);
   const [description, setDescription] = useState("");
-  const [password, setPassword] = useState("");
+  const [password, setPassword] = useState(() => generateGalleryPassword());
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState<"READY" | "DRAFT" | null>(null);
   const router = useRouter();
+
+  const shareHost = (() => {
+    const raw = (typeof window !== "undefined" ? window.location.origin : "") || appOrigin || "";
+    try {
+      return raw ? `${new URL(raw).host}/gallery/` : "/gallery/";
+    } catch {
+      return "/gallery/";
+    }
+  })();
 
   function handleNameChange(value: string) {
     setName(value);
@@ -48,17 +71,16 @@ export default function NewEventPage() {
     setSlugEdited(true);
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function submitWithStatus(status: "READY" | "DRAFT") {
     setError("");
-    setLoading(true);
+    setSubmitting(status);
 
     try {
       const res = await fetch("/api/events", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ name, slug, description, password }),
+        body: JSON.stringify({ name, slug, description, password, status }),
       });
 
       if (!res.ok) {
@@ -70,13 +92,18 @@ export default function NewEventPage() {
       router.push(`/admin/events/${event.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("createFailed"));
-      setLoading(false);
+      setSubmitting(null);
     }
+  }
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    void submitWithStatus("READY");
   }
 
   return (
     <Box minH="100vh" bg="gray.50" animation="pxFade .35s ease both">
-      <Box maxW="620px" mx="auto" px="28px" pt="30px" pb="48px">
+      <Box maxW="620px" mx="auto" px={{ base: "16px", sm: "28px" }} pt="30px" pb="48px">
         <Button
           onClick={() => router.push("/admin")}
           variant="plain"
@@ -141,11 +168,15 @@ export default function NewEventPage() {
                       px="11px"
                       bg="bg"
                       color="fgMuted"
-                      fontSize="13px"
+                      fontSize="12.5px"
                       fontFamily="mono"
                       borderRadius="control"
+                      maxW="55%"
+                      overflow="hidden"
+                      textOverflow="ellipsis"
+                      whiteSpace="nowrap"
                     >
-                      pixshar.app/gallery/
+                      {shareHost}
                     </InputAddon>
                     <Input
                       value={slug}
@@ -186,16 +217,35 @@ export default function NewEventPage() {
                   <Field.Label fontSize="13.5px" fontWeight="500" mb="7px">
                     {t("passwordLabel")}
                   </Field.Label>
-                  <Input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder={t("passwordPlaceholder")}
-                    h="40px"
-                    fontSize="14px"
-                    fontFamily="mono"
-                    borderRadius="control"
-                  />
+                  <Flex gap="8px" w="100%">
+                    <Input
+                      type="text"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={t("passwordPlaceholder")}
+                      h="40px"
+                      fontSize="14px"
+                      fontFamily="mono"
+                      borderRadius="control"
+                      flex="1"
+                      minW="0"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      h="40px"
+                      px="12px"
+                      borderRadius="control"
+                      borderColor="border"
+                      bg="surface"
+                      color="fg"
+                      fontSize="13px"
+                      flexShrink={0}
+                      onClick={() => setPassword(generateGalleryPassword())}
+                    >
+                      {t("generatePassword")}
+                    </Button>
+                  </Flex>
                   <Field.ErrorText fontSize="13px" mt="12px">
                     {error}
                   </Field.ErrorText>
@@ -204,7 +254,7 @@ export default function NewEventPage() {
             </form>
           </Card.Body>
         </Card.Root>
-        <Flex justify="flex-end" gap="10px" mt="20px">
+        <Flex justify="flex-end" gap="10px" mt="20px" wrap="wrap">
           <Button
             onClick={() => router.push("/admin")}
             variant="outline"
@@ -222,8 +272,25 @@ export default function NewEventPage() {
             {t("cancelButton")}
           </Button>
           <Button
+            onClick={() => void submitWithStatus("DRAFT")}
+            disabled={submitting !== null}
+            variant="outline"
+            h="40px"
+            px="16px"
+            borderRadius="control"
+            bg="surface"
+            borderColor="border"
+            color="fg"
+            fontSize="14px"
+            fontWeight="500"
+            transition="background .15s"
+            _hover={{ bg: "bg" }}
+          >
+            {submitting === "DRAFT" ? t("savingDraft") : t("saveDraft")}
+          </Button>
+          <Button
             onClick={handleSubmit}
-            disabled={loading}
+            disabled={submitting !== null}
             colorPalette="accent"
             h="40px"
             px="18px"
@@ -232,7 +299,7 @@ export default function NewEventPage() {
             fontWeight="500"
             boxShadow="0 1px 2px rgba(0,0,0,.08)"
           >
-            {loading ? t("creating") : t("createButton")}
+            {submitting === "READY" ? t("creating") : t("createButton")}
           </Button>
         </Flex>
       </Box>

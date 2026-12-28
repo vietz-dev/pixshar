@@ -154,24 +154,25 @@ func (a *App) clearIdentity(r *web.Request, response *web.Response) *web.Respons
 }
 
 type adminSession struct {
-	ID, Token                  string
+	ID, Token, Role            string
 	User, Session              Object
 	Fresh, Short, Due, Renewed bool
+	EmailVerified              bool
 	Expires                    time.Time
 }
 
-const userJSON = `to_jsonb(u) || jsonb_build_object('createdAt', to_char(u."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt',to_char(u."updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
+const userJSON = `to_jsonb(u) - ARRAY['native_role'] || jsonb_build_object('role', u.native_role, 'createdAt', to_char(u."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt',to_char(u."updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
 const sessionJSON = `to_jsonb(s) || jsonb_build_object('createdAt', to_char(s."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt', to_char(s."updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'expiresAt',to_char(s."expiresAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
 
 func (a *App) session(ctx context.Context, token string) (adminSession, error) {
 	s := adminSession{Token: token}
 	err := a.DB.QueryRow(ctx, `
-        SELECT u.id, `+userJSON+`, `+sessionJSON+`,s."expiresAt",
+        SELECT u.id, u.native_role, u."emailVerified", `+userJSON+`, `+sessionJSON+`,s."expiresAt",
         s."createdAt" > now() - interval '24 hours',
         s."expiresAt"-s."createdAt" <= interval '24 hours',
         s."expiresAt" <= now() + interval '6 days'
         FROM session s JOIN "user" u ON u.id=s."userId"
-        WHERE s.token=$1 AND s."expiresAt">now()`, token).Scan(&s.ID, &s.User, &s.Session, &s.Expires, &s.Fresh, &s.Short, &s.Due)
+        WHERE s.token=$1 AND s."expiresAt">now()`, token).Scan(&s.ID, &s.Role, &s.EmailVerified, &s.User, &s.Session, &s.Expires, &s.Fresh, &s.Short, &s.Due)
 	return s, err
 }
 
@@ -218,6 +219,15 @@ func Admin(next func(*web.Request, adminSession) *web.Response) web.Handler {
 		}
 		return next(r, s)
 	}
+}
+
+func SuperAdmin(next func(*web.Request, adminSession) *web.Response) web.Handler {
+	return Admin(func(r *web.Request, s adminSession) *web.Response {
+		if s.Role != "ADMIN" {
+			return problem(403, "Forbidden")
+		}
+		return next(r, s)
+	})
 }
 
 func Owner(next func(*web.Request, string) *web.Response) web.Handler {
@@ -311,14 +321,18 @@ func SignIn(r *web.Request) *web.Response {
 		return authError(400, "INVALID_EMAIL", "Invalid email")
 	}
 	var id string
+	var verified bool
 	hash := dummyHash
-	err = a.DB.QueryRow(r, `SELECT u.id,a.password FROM "user" u JOIN account a ON a."userId"=u.id
-        WHERE u.email=$1 AND a."providerId"='credential' AND a.password IS NOT NULL`, strings.ToLower(input.Email)).Scan(&id, &hash)
+	err = a.DB.QueryRow(r, `SELECT u.id,a.password,u."emailVerified" FROM "user" u JOIN account a ON a."userId"=u.id
+        WHERE u.email=$1 AND a."providerId"='credential' AND a.password IS NOT NULL`, strings.ToLower(strings.TrimSpace(input.Email))).Scan(&id, &hash, &verified)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return failure(err)
 	}
 	if !a.verify(r, input.Password, hash) || id == "" {
 		return authError(401, "INVALID_EMAIL_OR_PASSWORD", "Invalid email or password")
+	}
+	if a.HostedMode && !verified {
+		return authError(403, "EMAIL_NOT_VERIFIED", "Please verify your email address before signing in")
 	}
 	if input.CallbackURL != nil && !a.validCallback(*input.CallbackURL) {
 		return authError(403, "INVALID_CALLBACK_URL", "Invalid callbackURL")
@@ -453,7 +467,7 @@ func (a *App) guestID(r *web.Request, slug string) (string, error) {
 		return "", pgx.ErrNoRows
 	}
 	var id string
-	err = a.DB.QueryRow(r, "SELECT id FROM event WHERE slug=$1 AND id=$2 AND native_gallery_password_version=$3", slug, claims.EventID, claims.Version).Scan(&id)
+	err = a.DB.QueryRow(r, "SELECT id FROM event WHERE slug=$1 AND id=$2 AND native_gallery_password_version=$3 AND status<>'DRAFT'", slug, claims.EventID, claims.Version).Scan(&id)
 	return id, err
 }
 

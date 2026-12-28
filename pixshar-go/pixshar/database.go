@@ -44,7 +44,10 @@ func (a *App) Migrate(ctx context.Context) error {
 			}
 		}
 		_, err := tx.Exec(ctx, `
+            ALTER TABLE "user" ADD COLUMN IF NOT EXISTS native_role text NOT NULL DEFAULT 'ADMIN';
             ALTER TABLE event ADD COLUMN IF NOT EXISTS native_gallery_password_version bigint NOT NULL DEFAULT 0;
+            CREATE INDEX IF NOT EXISTS pixshar_event_owner_created ON event("createdById", "createdAt" DESC);
+            CREATE INDEX IF NOT EXISTS pixshar_verification_lookup ON verification(value, "expiresAt");
             ALTER TABLE photo ADD COLUMN IF NOT EXISTS native_ready_at timestamp,
                 ADD COLUMN IF NOT EXISTS native_claim text,
                 ADD COLUMN IF NOT EXISTS native_lease_until timestamp,
@@ -94,10 +97,11 @@ func (a *App) Seed(ctx context.Context) error {
 	}
 	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
 		var id string
-		err := tx.QueryRow(ctx, `INSERT INTO "user"(id,email,"emailVerified",name,"createdAt","updatedAt")
-            VALUES ($1,lower($2),true,'Admin',now(),now()) ON CONFLICT(email) DO NOTHING RETURNING id`, ID(), a.AdminEmail).Scan(&id)
+		err := tx.QueryRow(ctx, `INSERT INTO "user"(id,email,"emailVerified",name,native_role,"createdAt","updatedAt")
+            VALUES ($1,lower($2),true,'Admin','ADMIN',now(),now()) ON CONFLICT(email) DO NOTHING RETURNING id`, ID(), a.AdminEmail).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			_, err = tx.Exec(ctx, `UPDATE "user" SET native_role='ADMIN', "emailVerified"=true WHERE email=lower($1)`, a.AdminEmail)
+			return err
 		}
 		if err != nil {
 			return err

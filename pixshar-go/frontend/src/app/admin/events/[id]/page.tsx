@@ -75,6 +75,12 @@ export default function EventDetailPage() {
   const [lbIndex, setLbIndex] = useState(0);
   const [lbOpen, setLbOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [inviteCopied, setInviteCopied] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [slugEditOpen, setSlugEditOpen] = useState(false);
+  const [slugDraft, setSlugDraft] = useState("");
+  const [slugSaving, setSlugSaving] = useState(false);
   const [pwVisible, setPwVisible] = useState(false);
   const [pwChangeOpen, setPwChangeOpen] = useState(false);
   const [pwNewValue, setPwNewValue] = useState("");
@@ -266,6 +272,7 @@ export default function EventDetailPage() {
   }
 
   async function handleDeleteEvent() {
+    if (!window.confirm(t("deleteEvent.description"))) return;
     const res = await fetch(`/api/events/${id}`, {
       method: "DELETE",
       credentials: "include",
@@ -295,6 +302,65 @@ export default function EventDetailPage() {
     navigator.clipboard.writeText(`${window.location.origin}/gallery/${event.slug}`);
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
+  }
+
+  function copyInvite() {
+    if (!event) return;
+    const link = `${window.location.origin}/gallery/${event.slug}`;
+    const text = event.password
+      ? t("inviteTemplate", { name: event.name, link, password: event.password })
+      : t("inviteTemplateNoPassword", { name: event.name, link });
+    navigator.clipboard.writeText(text);
+    setInviteCopied(true);
+    setTimeout(() => setInviteCopied(false), 1600);
+  }
+
+  async function handlePublishAlbum() {
+    setPublishing(true);
+    try {
+      const res = await fetch(`/api/events/${id}`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "READY" }),
+      });
+      if (res.ok) {
+        const updated = (await res.json()) as Partial<EventDetail>;
+        setEvent((prev) => (prev ? { ...prev, status: updated.status ?? "READY" } : prev));
+        toaster.create({ type: "success", title: t("published") });
+      }
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  async function handleSaveSlug(e: React.FormEvent) {
+    e.preventDefault();
+    const cleaned = slugDraft
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    if (!cleaned) return;
+    setSlugSaving(true);
+    try {
+      const res = await fetch(`/api/events/${id}`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug: cleaned }),
+      });
+      if (res.ok) {
+        const updated = (await res.json()) as Partial<EventDetail>;
+        setEvent((prev) => (prev ? { ...prev, slug: updated.slug ?? cleaned } : prev));
+        setSlugEditOpen(false);
+        toaster.create({ type: "success", title: t("shareSaved") });
+      } else {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        toaster.create({ type: "error", title: data.error || t("shareFailed") });
+      }
+    } finally {
+      setSlugSaving(false);
+    }
   }
 
   async function handleChangePassword(e: React.FormEvent) {
@@ -443,7 +509,12 @@ export default function EventDetailPage() {
     );
   if (!event) return null;
 
-  const statusLabel = event.status === "READY" ? t("status.ready") : t("status.processing");
+  const statusLabel =
+    event.status === "DRAFT"
+      ? t("status.draft")
+      : event.status === "READY"
+        ? t("status.ready")
+        : t("status.processing");
   const hasPending = uploadStatus.pending > 0;
   const shareLink = `${typeof window !== "undefined" ? window.location.origin : ""}/gallery/${event.slug}`;
 
@@ -468,7 +539,7 @@ export default function EventDetailPage() {
 
   return (
     <Box minH="100vh" bg="gray.50" animation="pxFade .35s ease both">
-      <Box maxW="920px" mx="auto" px="28px" pt="30px" pb="48px">
+      <Box maxW="920px" mx="auto" px={{ base: "16px", sm: "28px" }} pt="30px" pb="48px">
         <Button
           onClick={() => router.push("/admin")}
           variant="plain"
@@ -519,8 +590,8 @@ export default function EventDetailPage() {
               {tEvents("eventDate", { date: eventDate })}
             </Text>
           </Box>
-          <Flex gap="9px">
-            <DownloadButton slug={event.slug} />
+          <Flex gap="9px" wrap="wrap">
+            <DownloadButton slug={event.slug} photoCount={processedPhotos.length} />
             <Button
               onClick={() => window.open(`/gallery/${event.slug}`, "_blank")}
               variant="outline"
@@ -579,6 +650,24 @@ export default function EventDetailPage() {
           </Flex>
         </Flex>
 
+        {event.status === "DRAFT" && (
+          <Alert.Root status="info" mb="16px" borderRadius="card">
+            <Alert.Indicator />
+            <Flex flex="1" align="center" justify="space-between" gap="12px" wrap="wrap">
+              <Alert.Description fontSize="13.5px">{t("draftBanner")}</Alert.Description>
+              <Button
+                size="sm"
+                colorPalette="accent"
+                borderRadius="control"
+                disabled={publishing}
+                onClick={handlePublishAlbum}
+              >
+                {publishing ? t("publishing") : t("publishAlbum")}
+              </Button>
+            </Flex>
+          </Alert.Root>
+        )}
+
         {/* Share link */}
         <Card.Root
           mb="16px"
@@ -612,7 +701,8 @@ export default function EventDetailPage() {
             <Flex gap="9px" align="center" wrap="wrap">
               <Flex
                 flex="1"
-                minW="200px"
+                minW="0"
+                w={{ base: "100%", sm: "auto" }}
                 h="38px"
                 align="center"
                 px="12px"
@@ -643,7 +733,91 @@ export default function EventDetailPage() {
               >
                 {copied ? t("copied") : t("copyLink")}
               </Button>
+              <Button
+                onClick={copyInvite}
+                variant="outline"
+                h="38px"
+                px="14px"
+                gap="6px"
+                borderRadius="control"
+                borderColor="border"
+                bg={inviteCopied ? "green.50" : "surface"}
+                color={inviteCopied ? "success" : "fg"}
+                fontSize="13.5px"
+                fontWeight="500"
+                transition="all .15s"
+              >
+                {inviteCopied ? t("inviteCopied") : t("copyInvite")}
+              </Button>
+              <Button
+                onClick={() => setQrOpen(true)}
+                variant="outline"
+                h="38px"
+                px="14px"
+                gap="6px"
+                borderRadius="control"
+                borderColor="border"
+                bg="surface"
+                color="fg"
+                fontSize="13.5px"
+                fontWeight="500"
+                _hover={{ bg: "bg" }}
+              >
+                {t("printableQr")}
+              </Button>
+              <Button
+                onClick={() => {
+                  setSlugEditOpen((o) => !o);
+                  setSlugDraft(event.slug);
+                }}
+                variant="outline"
+                h="38px"
+                px="12px"
+                borderRadius="control"
+                borderColor="border"
+                bg="surface"
+                color="fgMuted"
+                fontSize="13px"
+                fontWeight="400"
+                _hover={{ bg: "bg", color: "fg" }}
+              >
+                {t("editShare")}
+              </Button>
             </Flex>
+            {slugEditOpen && (
+              <chakra.form
+                onSubmit={handleSaveSlug}
+                display="flex"
+                gap="8px"
+                alignItems="center"
+                flexWrap="wrap"
+                mt="10px"
+              >
+                <Input
+                  value={slugDraft}
+                  onChange={(e) => setSlugDraft(e.target.value)}
+                  placeholder="slug"
+                  required
+                  flex="1"
+                  minW="160px"
+                  h="38px"
+                  borderRadius="control"
+                  fontSize="13px"
+                  fontFamily="mono"
+                />
+                <Button
+                  type="submit"
+                  disabled={slugSaving || !slugDraft.trim()}
+                  h="38px"
+                  px="14px"
+                  borderRadius="control"
+                  colorPalette="accent"
+                  fontSize="13px"
+                >
+                  {slugSaving ? t("savingShare") : t("saveShare")}
+                </Button>
+              </chakra.form>
+            )}
           </Card.Body>
         </Card.Root>
 
@@ -1337,6 +1511,92 @@ export default function EventDetailPage() {
                     </Button>
                   </Dialog.Footer>
                 </chakra.form>
+              </Dialog.Content>
+            </Dialog.Positioner>
+          </Portal>
+        </Dialog.Root>
+
+        <Dialog.Root
+          open={qrOpen}
+          onOpenChange={(e) => {
+            if (!e.open) setQrOpen(false);
+          }}
+          placement="center"
+          size="sm"
+        >
+          <Portal>
+            <Dialog.Backdrop bg="rgba(9,9,11,.5)" backdropFilter="blur(3px)" />
+            <Dialog.Positioner p="16px">
+              <Dialog.Content
+                maxW="400px"
+                bg="surface"
+                borderRadius="16px"
+                boxShadow="0 24px 60px -16px rgba(0,0,0,.4)"
+                overflow="hidden"
+              >
+                <Dialog.Header px="22px" pt="20px" pb="0" justifyContent="space-between">
+                  <Box>
+                    <Dialog.Title fontSize="17px" fontWeight="600">
+                      {t("qrTitle")}
+                    </Dialog.Title>
+                    <Dialog.Description fontSize="13px" color="fgMuted" mt="3px">
+                      {t("qrSubtitle", { name: event.name })}
+                    </Dialog.Description>
+                  </Box>
+                </Dialog.Header>
+                <Dialog.Body px="22px" py="18px" textAlign="center">
+                  <Box
+                    display="inline-block"
+                    p="12px"
+                    bg="white"
+                    borderWidth="1px"
+                    borderColor="border"
+                    borderRadius="card"
+                  >
+                    <chakra.img
+                      src={`/api/events/${event.id}/qr?slug=${encodeURIComponent(event.slug)}`}
+                      alt={t("qrTitle")}
+                      w="220px"
+                      h="220px"
+                      display="block"
+                    />
+                  </Box>
+                  <Text
+                    fontSize="12.5px"
+                    fontFamily="mono"
+                    color="fgMuted"
+                    mt="12px"
+                    wordBreak="break-all"
+                  >
+                    {shareLink}
+                  </Text>
+                  <Text fontSize="12.5px" color="fgSubtle" mt="8px">
+                    {t("qrNoPasswordNote")}
+                  </Text>
+                </Dialog.Body>
+                <Dialog.Footer px="22px" pb="20px" pt="4px" gap="8px" flexWrap="wrap">
+                  <Dialog.ActionTrigger asChild>
+                    <Button variant="outline" size="sm" borderRadius="control">
+                      {tCommon("close")}
+                    </Button>
+                  </Dialog.ActionTrigger>
+                  <Button asChild variant="outline" size="sm" borderRadius="control">
+                    <a
+                      href={`/api/events/${event.id}/qr?slug=${encodeURIComponent(event.slug)}`}
+                      download={`${event.slug}-qr.png`}
+                    >
+                      {t("downloadQr")}
+                    </a>
+                  </Button>
+                  <Button
+                    size="sm"
+                    colorPalette="accent"
+                    borderRadius="control"
+                    onClick={() => window.print()}
+                  >
+                    {t("printQr")}
+                  </Button>
+                </Dialog.Footer>
               </Dialog.Content>
             </Dialog.Positioner>
           </Portal>
