@@ -82,13 +82,18 @@ describe("Approved Fly readiness: changing a gallery password", () => {
       });
       expect(changed.status).toBe(200);
       await uploadAndProcessPhoto(admin, event);
-      let remainingPhoto = "";
+      let remainingPhoto = initialPhotoStream.slice(
+        initialPhotoStream.indexOf("\n\n", initialPhotoStream.indexOf("event: photo-status")) + 2,
+      );
       while (true) {
         const next = await reader.read();
         if (next.done) break;
         remainingPhoto += photoDecoder.decode(next.value, { stream: true });
       }
-      expect(remainingPhoto).not.toContain("event: photo-new");
+      const remainingEvents = remainingPhoto.split(/\r?\n\r?\n/);
+      for (const frame of remainingEvents) {
+        expect(frame).not.toMatch(/^event: photo-(new|status)\s*$/m);
+      }
       const archiveEnd = await archiveReader.read();
       expect(archiveEnd.done).toBe(true);
     } finally {

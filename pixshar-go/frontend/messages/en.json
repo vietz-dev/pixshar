@@ -59,6 +59,7 @@
       "failedBody": "This verification link is invalid or has expired.",
       "requestNewLink": "Request a new verification link",
       "retryCheck": "Try again",
+      "checkFailed": "We couldn't check your link. Please try again.",
       "backToSignIn": "Back to sign in"
     },
     "forgotPassword": {

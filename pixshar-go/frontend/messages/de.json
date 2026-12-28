@@ -59,6 +59,7 @@
       "failedBody": "Dieser Bestätigungslink ist ungültig oder abgelaufen.",
       "requestNewLink": "Neuen Bestätigungslink anfordern",
       "retryCheck": "Erneut versuchen",
+      "checkFailed": "Der Link konnte nicht geprüft werden. Bitte versuche es erneut.",
       "backToSignIn": "Zurück zum Login"
     },
     "forgotPassword": {

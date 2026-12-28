@@ -45,15 +45,22 @@ export default function VerifyEmailPage() {
             error?: string;
             code?: string;
           };
-          setLinkInvalid(data.code === "INVALID_TOKEN");
-          throw new Error(data.message || data.error || t("failedBody"));
+          if (data.code === "INVALID_TOKEN") {
+            setLinkInvalid(true);
+            setMessage(data.message || data.error || t("failedBody"));
+            setStatus("error");
+            return;
+          }
+          throw new Error("Verification check failed");
         }
+        setMessage("");
+        setLinkInvalid(false);
         setStatus("ready");
         return true;
       })
-      .catch((err) => {
+      .catch(() => {
         setStatus("error");
-        setMessage(err instanceof Error ? err.message : t("failedBody"));
+        setMessage(t("checkFailed"));
       });
   }, [token, t, checkAttempt]);
 

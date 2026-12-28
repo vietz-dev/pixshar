@@ -58,6 +58,7 @@ export default function GalleryViewPage() {
   const [activePhotographer, setActivePhotographer] = useState<string | null>(null);
   const streamedPhotosRef = useRef<Map<string, { photo: GalleryPhoto; seq: number }>>(new Map());
   const fetchGenRef = useRef(0);
+  const authorizedGenRef = useRef(0);
   const eventSeqRef = useRef(0);
   const lastStatusSeqRef = useRef(0);
   const revokedRef = useRef(false);
@@ -77,8 +78,9 @@ export default function GalleryViewPage() {
       }
       fetch(`/api/gallery/${slug}`, { credentials: "include" })
         .then((res) => {
-          if (revokedRef.current || gen !== fetchGenRef.current) return null;
+          if (revokedRef.current) return null;
           if (res.status === 401 || res.status === 403 || res.status === 404) {
+            if (gen < authorizedGenRef.current) return null;
             revokedRef.current = true;
             fetchGenRef.current += 1;
             streamedPhotosRef.current.clear();
@@ -92,7 +94,9 @@ export default function GalleryViewPage() {
           return res.json() as Promise<GalleryData>;
         })
         .then((data) => {
-          if (!data || revokedRef.current || gen !== fetchGenRef.current) return;
+          if (!data || revokedRef.current) return;
+          authorizedGenRef.current = Math.max(authorizedGenRef.current, gen);
+          if (gen !== fetchGenRef.current) return;
           // Retain photos received from photo-new after this HTTP request started so an older snapshot cannot clobber them.
           const incomingIds = new Set(data.photos.map((p) => p.id));
           const newerStreamed: GalleryPhoto[] = [];
