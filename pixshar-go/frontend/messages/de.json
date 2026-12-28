@@ -58,6 +58,7 @@
       "failedTitle": "Bestätigung fehlgeschlagen",
       "failedBody": "Dieser Bestätigungslink ist ungültig oder abgelaufen.",
       "requestNewLink": "Neuen Bestätigungslink anfordern",
+      "retryCheck": "Erneut versuchen",
       "backToSignIn": "Zurück zum Login"
     },
     "forgotPassword": {
@@ -297,6 +298,7 @@
       "chooseTap": "Fotos auswählen",
       "chooseDrag": "oder hierher ziehen",
       "staying": "Bitte bleib auf dieser Seite, bis der Upload abgeschlossen ist.",
+      "uploading": "Wird hochgeladen…",
       "uploaded": "Hochgeladen — vielen Dank!",
       "uploadCount": "{count, plural, one {# Foto hochladen} other {# Fotos hochladen}}",
       "chooseFirst": "Fotos zum Hochladen auswählen"

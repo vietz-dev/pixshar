@@ -58,6 +58,7 @@
       "failedTitle": "Verification failed",
       "failedBody": "This verification link is invalid or has expired.",
       "requestNewLink": "Request a new verification link",
+      "retryCheck": "Try again",
       "backToSignIn": "Back to sign in"
     },
     "forgotPassword": {
@@ -297,6 +298,7 @@
       "chooseTap": "Tap to choose photos",
       "chooseDrag": "or drag them here",
       "staying": "Please stay on this page until your upload finishes.",
+      "uploading": "Uploading…",
       "uploaded": "Uploaded — thank you!",
       "uploadCount": "{count, plural, one {Upload # photo} other {Upload # photos}}",
       "chooseFirst": "Choose photos to upload"

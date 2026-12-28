@@ -29,7 +29,8 @@ export default function VerifyEmailPage() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [linkInvalid, setLinkInvalid] = useState(false);
+  const [linkInvalid, setLinkInvalid] = useState(!token);
+  const [checkAttempt, setCheckAttempt] = useState(0);
 
   // Non-mutating GET checks whether the link is still live before asking the mailbox holder for a password.
   useEffect(() => {
@@ -39,8 +40,13 @@ export default function VerifyEmailPage() {
     })
       .then(async (res) => {
         if (!res.ok) {
-          const data = (await res.json().catch(() => ({}))) as { message?: string };
-          throw new Error(data.message || t("failedBody"));
+          const data = (await res.json().catch(() => ({}))) as {
+            message?: string;
+            error?: string;
+            code?: string;
+          };
+          setLinkInvalid(data.code === "INVALID_TOKEN");
+          throw new Error(data.message || data.error || t("failedBody"));
         }
         setStatus("ready");
         return true;
@@ -49,7 +55,7 @@ export default function VerifyEmailPage() {
         setStatus("error");
         setMessage(err instanceof Error ? err.message : t("failedBody"));
       });
-  }, [token, t]);
+  }, [token, t, checkAttempt]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -181,11 +187,25 @@ export default function VerifyEmailPage() {
                     <Alert.Description fontSize="13px">{message}</Alert.Description>
                   </Alert.Content>
                 </Alert.Root>
-                <Link href="/auth/signup">
-                  <Button w="100%" colorPalette="accent" borderRadius="control">
-                    {t("requestNewLink")}
+                {linkInvalid ? (
+                  <Link href="/auth/signup">
+                    <Button w="100%" colorPalette="accent" borderRadius="control">
+                      {t("requestNewLink")}
+                    </Button>
+                  </Link>
+                ) : (
+                  <Button
+                    w="100%"
+                    colorPalette="accent"
+                    borderRadius="control"
+                    onClick={() => {
+                      setStatus("checking");
+                      setCheckAttempt((attempt) => attempt + 1);
+                    }}
+                  >
+                    {t("retryCheck")}
                   </Button>
-                </Link>
+                )}
                 <Link href="/auth/login">
                   <Button w="100%" variant="outline" borderRadius="control">
                     {t("backToSignIn")}

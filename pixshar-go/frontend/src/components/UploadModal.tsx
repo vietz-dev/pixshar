@@ -27,8 +27,9 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
   const actionableCount = queue.filter((q) => q.status === "queued" || q.status === "error").length;
   const allDone = total > 0 && !uploading && actionableCount === 0;
 
-  const submitLabel =
-    submitted && allDone
+  const submitLabel = uploading
+    ? t("uploading")
+    : submitted && allDone
       ? t("uploaded")
       : actionableCount > 0
         ? t("uploadCount", { count: actionableCount })

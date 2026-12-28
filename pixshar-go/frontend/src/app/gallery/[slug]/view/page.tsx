@@ -56,18 +56,19 @@ export default function GalleryViewPage() {
     failed: 0,
   });
   const [activePhotographer, setActivePhotographer] = useState<string | null>(null);
-  const streamedPhotosRef = useRef<Map<string, { photo: GalleryPhoto; receivedAt: number }>>(
-    new Map(),
-  );
+  const streamedPhotosRef = useRef<Map<string, { photo: GalleryPhoto; seq: number }>>(new Map());
   const fetchGenRef = useRef(0);
-  const lastStatusAtRef = useRef(0);
+  const eventSeqRef = useRef(0);
+  const lastStatusSeqRef = useRef(0);
+  const revokedRef = useRef(false);
 
   const cacheKey = `gallery_cache_${slug}`;
 
   const fetchGallery = useCallback(
     (background = false) => {
+      if (revokedRef.current) return;
       const gen = ++fetchGenRef.current;
-      const requestStartedAt = Date.now();
+      const requestStartSeq = eventSeqRef.current;
       // Always verify authorization with the server before rendering gallery media; remove any legacy cache entry.
       try {
         sessionStorage.removeItem(cacheKey);
@@ -76,7 +77,14 @@ export default function GalleryViewPage() {
       }
       fetch(`/api/gallery/${slug}`, { credentials: "include" })
         .then((res) => {
+          if (revokedRef.current || gen !== fetchGenRef.current) return null;
           if (res.status === 401 || res.status === 403 || res.status === 404) {
+            revokedRef.current = true;
+            fetchGenRef.current += 1;
+            streamedPhotosRef.current.clear();
+            setGallery(null);
+            setPhotoCounts({ total: 0, pending: 0, processed: 0, failed: 0 });
+            setLoading(false);
             router.replace(`/gallery/${slug}`);
             return null;
           }
@@ -84,12 +92,12 @@ export default function GalleryViewPage() {
           return res.json() as Promise<GalleryData>;
         })
         .then((data) => {
-          if (!data || gen !== fetchGenRef.current) return;
+          if (!data || revokedRef.current || gen !== fetchGenRef.current) return;
           // Retain photos received from photo-new after this HTTP request started so an older snapshot cannot clobber them.
           const incomingIds = new Set(data.photos.map((p) => p.id));
           const newerStreamed: GalleryPhoto[] = [];
           for (const entry of streamedPhotosRef.current.values()) {
-            if (entry.receivedAt >= requestStartedAt && !incomingIds.has(entry.photo.id)) {
+            if (entry.seq > requestStartSeq && !incomingIds.has(entry.photo.id)) {
               newerStreamed.push(entry.photo);
             }
           }
@@ -99,14 +107,14 @@ export default function GalleryViewPage() {
               : data;
           setError("");
           setGallery(merged);
-          if (data.photoCounts && requestStartedAt >= lastStatusAtRef.current) {
+          if (data.photoCounts && lastStatusSeqRef.current <= requestStartSeq) {
             setPhotoCounts(data.photoCounts);
           }
           setLoading(false);
           return true;
         })
         .catch((err) => {
-          if (gen !== fetchGenRef.current) return;
+          if (revokedRef.current || gen !== fetchGenRef.current) return;
           if (!background) {
             setError(err instanceof Error ? err.message : t("loadFailed"));
           }
@@ -117,6 +125,7 @@ export default function GalleryViewPage() {
   );
 
   useEffect(() => {
+    revokedRef.current = false;
     fetchGallery();
   }, [fetchGallery]);
 
@@ -130,18 +139,20 @@ export default function GalleryViewPage() {
   // Live feed: new photos and server-confirmed processing counts appear without a refresh.
   const galleryLoaded = !!gallery;
   useEffect(() => {
-    if (!galleryLoaded) return;
+    if (!galleryLoaded || revokedRef.current) return;
     const es = new EventSource(`/api/gallery/${slug}/photos/stream`, { withCredentials: true });
     // Reconcile on connect and reconnect so photos processed during a gap are never missed.
     es.addEventListener("open", () => {
       fetchGallery(true);
     });
     es.addEventListener("photo-status", (e) => {
+      if (revokedRef.current) return;
       const next = JSON.parse(e.data) as PhotoCounts;
-      lastStatusAtRef.current = Date.now();
+      lastStatusSeqRef.current = ++eventSeqRef.current;
       setPhotoCounts(next);
     });
     es.addEventListener("photo-new", (e) => {
+      if (revokedRef.current) return;
       const p = JSON.parse(e.data) as {
         id: string;
         thumbUrl: string;
@@ -149,21 +160,25 @@ export default function GalleryViewPage() {
         photographerName: string | null;
         placeholderDataUrl: string | null;
       };
+      const photo: GalleryPhoto = {
+        id: p.id,
+        photographerName: p.photographerName,
+        thumbUrl: p.thumbUrl,
+        displayUrl: p.displayUrl,
+        status: "PROCESSED",
+        placeholderDataUrl: p.placeholderDataUrl ?? null,
+      };
+      const seq = ++eventSeqRef.current;
+      streamedPhotosRef.current.set(p.id, { photo, seq });
       setGallery((prev) => {
         if (!prev || prev.photos.some((x) => x.id === p.id)) return prev;
-        const photo: GalleryPhoto = {
-          id: p.id,
-          photographerName: p.photographerName,
-          thumbUrl: p.thumbUrl,
-          displayUrl: p.displayUrl,
-          status: "PROCESSED",
-          placeholderDataUrl: p.placeholderDataUrl ?? null,
-        };
-        streamedPhotosRef.current.set(p.id, { photo, receivedAt: Date.now() });
         return { ...prev, photos: [photo, ...prev.photos] };
       });
     });
-    es.addEventListener("error", () => {});
+    es.addEventListener("error", () => {
+      // Revalidate authorization on stream failure without blanking transient network errors.
+      fetchGallery(true);
+    });
     return () => es.close();
   }, [slug, galleryLoaded, fetchGallery]);
 
