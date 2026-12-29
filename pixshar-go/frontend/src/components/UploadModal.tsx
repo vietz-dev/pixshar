@@ -227,7 +227,10 @@ export default function UploadModal({
                 </Field.Label>
                 <Input
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    if (e.target.value.trim()) setNamePolicyChanged(false);
+                  }}
                   borderRadius="control"
                 />
                 <Field.HelperText>

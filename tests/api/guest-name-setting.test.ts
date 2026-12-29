@@ -95,12 +95,13 @@ it("The guest name from the upload that finishes credits a retried photo", async
       expect(response.status).toBe(200);
       return (await response.json()).photos[0];
     };
-    const abandoned = await init("");
-    const retried = await init("Alex");
+    const abandoned = await init("Alex");
+    const retried = await init("Another name");
     expect(retried.id).toBe(abandoned.id);
+    expect(retried.uploadUrl).not.toBe(abandoned.uploadUrl);
     expect(
       (
-        await fetch(retried.uploadUrl, {
+        await fetch(abandoned.uploadUrl, {
           method: "PUT",
           headers: { "Content-Type": "image/jpeg" },
           body: bytes,
@@ -110,7 +111,10 @@ it("The guest name from the upload that finishes credits a retried photo", async
     const complete = await fetch(`${API}/api/gallery/${event.slug}/upload/complete`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
-      body: JSON.stringify({ photoIds: [retried.id] }),
+      body: JSON.stringify({
+        photoIds: [retried.id],
+        uploadTokens: { [retried.id]: abandoned.uploadToken },
+      }),
     });
     expect(complete.status).toBe(202);
     await expect

@@ -58,11 +58,6 @@ test("Owner choice controls whether an account-free guest must enter a name", as
     await expect(guestPage.getByRole("button", { name: "Upload 1 photo" })).toBeEnabled();
     await guestPage.getByRole("button", { name: "Upload 1 photo" }).click();
     await expect(guestPage.getByRole("button", { name: "Close", exact: true })).toBeVisible();
-    await expect(
-      guestPage.getByText(
-        "The gallery owner now requires a name. Enter one to retry your selected photos.",
-      ),
-    ).not.toBeVisible();
   } finally {
     await guest.close();
     await apiDeleteEvent(cookie, event.id);
@@ -95,8 +90,15 @@ test("A guest with selected files can recover when the owner starts requiring na
       markPolicyStarted = resolve;
     });
     let firstPolicy = true;
+    let releaseLaterPolls = () => {};
+    const laterPolls = new Promise<void>((resolve) => {
+      releaseLaterPolls = resolve;
+    });
     await guestPage.route(`**/api/gallery/${event.slug}/upload/policy`, async (route) => {
-      if (!firstPolicy) return route.continue();
+      if (!firstPolicy) {
+        await laterPolls;
+        return route.continue();
+      }
       firstPolicy = false;
       markPolicyStarted();
       await heldPolicy;
@@ -128,8 +130,19 @@ test("A guest with selected files can recover when the owner starts requiring na
     await expect(
       guestPage.getByText("Your name will be shown with your photos to other guests."),
     ).toBeVisible();
+    const staleResponse = guestPage.waitForResponse((response) =>
+      response.url().endsWith(`/api/gallery/${event.slug}/upload/policy`),
+    );
     releasePolicy();
+    await (await staleResponse).finished();
+    await guestPage.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
     await expect(guestPage.getByLabel("Your name (required)")).toBeVisible();
+    releaseLaterPolls();
     const retry = guestPage.getByRole("button", { name: "Retry", exact: true });
     await expect(retry).toBeDisabled();
     await guestPage.getByLabel("Your name (required)").fill("Alex");

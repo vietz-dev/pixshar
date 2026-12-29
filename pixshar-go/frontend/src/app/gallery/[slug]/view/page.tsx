@@ -118,6 +118,7 @@ export default function GalleryViewPage() {
             merged.guestNameRequired = policyRef.current;
           } else {
             policyRef.current = merged.guestNameRequired;
+            policySeqRef.current += 1;
           }
           setGallery(merged);
           if (data.photoCounts && lastStatusSeqRef.current <= requestStartSeq) {
@@ -198,27 +199,40 @@ export default function GalleryViewPage() {
   useEffect(() => {
     if (!uploadModalOpen) return;
     let active = true;
+    let timer: number;
+    let controller: AbortController;
     const refreshPolicy = () => {
-      const seq = ++policySeqRef.current;
-      fetch(`/api/gallery/${slug}/upload/policy`, { credentials: "include", cache: "no-store" })
+      const seq = policySeqRef.current;
+      controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 10000);
+      fetch(`/api/gallery/${slug}/upload/policy`, {
+        credentials: "include",
+        cache: "no-store",
+        signal: controller.signal,
+      })
         .then((response) => {
           if (!response.ok) throw new Error("Policy unavailable");
           return response.json() as Promise<{ guestNameRequired: boolean }>;
         })
         .then((policy) => {
           if (!active || revokedRef.current || seq !== policySeqRef.current) return;
+          policySeqRef.current += 1;
           policyRef.current = policy.guestNameRequired;
           setGallery((prev) =>
             prev ? { ...prev, guestNameRequired: policy.guestNameRequired } : prev,
           );
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          window.clearTimeout(timeout);
+          if (active) timer = window.setTimeout(refreshPolicy, 2000);
+        });
     };
     refreshPolicy();
-    const timer = window.setInterval(refreshPolicy, 2000);
     return () => {
       active = false;
-      window.clearInterval(timer);
+      controller.abort();
+      window.clearTimeout(timer);
     };
   }, [slug, uploadModalOpen]);
 
