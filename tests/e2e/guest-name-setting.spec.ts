@@ -73,7 +73,7 @@ test("A guest with selected files can recover when the owner starts requiring na
     slug: uniqueSlug("policy-change"),
     password: "gallery-pass-123",
   });
-  const guest = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const guest = await browser.newContext({ viewport: { width: 320, height: 568 } });
   let releasePolicy = () => {};
   let releaseLaterPolls = () => {};
   try {
@@ -107,6 +107,9 @@ test("A guest with selected files can recover when the owner starts requiring na
     await policyStarted;
     await guestPage.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.jpg");
     await expect(guestPage.getByRole("button", { name: "Upload 1 photo" })).toBeEnabled();
+    const selectedTitle = guestPage.getByText("1 photo selected");
+    await expect(selectedTitle).toBeVisible();
+    expect((await selectedTitle.boundingBox())!.width).toBeGreaterThan(100);
     const openGallery = await guest.newPage();
     await openGallery.goto(`${WEB}/gallery/${event.slug}/view`);
     await expect(openGallery.getByRole("button", { name: "Upload your photos" })).toBeVisible();
@@ -142,6 +145,9 @@ test("A guest with selected files can recover when the owner starts requiring na
     );
     await expect(guestPage.getByLabel("Your name (required)")).toBeVisible();
     releaseLaterPolls();
+    const failureTitle = guestPage.getByText("0 uploaded · 1 failed");
+    await expect(failureTitle).toBeVisible();
+    expect((await failureTitle.boundingBox())!.width).toBeGreaterThan(100);
     const retry = guestPage.getByRole("button", { name: "Retry", exact: true });
     await expect(retry).toBeDisabled();
     await guestPage.getByLabel("Your name (required)").fill("Alex");

@@ -189,7 +189,7 @@ export default function UploadTray({
       mb="22px"
       boxShadow="0 1px 3px rgba(0,0,0,.04)"
     >
-      <Flex align="center" gap={gap} px={padX} py={padY}>
+      <Flex align="center" gap={gap} px={padX} py={padY} flexWrap={{ base: "wrap", sm: "nowrap" }}>
         {/* Ring */}
         <ProgressCircle.Root
           value={pctRounded}
@@ -231,7 +231,7 @@ export default function UploadTray({
           </AbsoluteCenter>
         </ProgressCircle.Root>
 
-        <Box flex="1" minW="0">
+        <Box flex="1" minW="0" flexBasis={{ base: `calc(100% - ${ringSize}px - ${gap})`, sm: "0" }}>
           <Text fontSize={titleSize} fontWeight="600" letterSpacing="-.01em">
             {title}
           </Text>
