@@ -106,7 +106,10 @@ export default function EventDetailPage() {
   const [activePhotographer, setActivePhotographer] = useState<string | null>(null);
   const [showAnonymous, setShowAnonymous] = useState(false);
 
+  const savedNamePolicyRef = useRef<{ version: number; value: boolean } | null>(null);
+
   const fetchEvent = useCallback(() => {
+    const policyVersion = savedNamePolicyRef.current?.version ?? 0;
     fetch(`/api/events/${id}`, { credentials: "include" })
       .then((res) => {
         if (res.status === 401) {
@@ -116,7 +119,14 @@ export default function EventDetailPage() {
         return res.json();
       })
       .then((data) => {
-        if (data) setEvent(data);
+        if (data) {
+          const saved = savedNamePolicyRef.current;
+          setEvent(
+            saved && saved.version > policyVersion
+              ? { ...data, guestNameRequired: saved.value }
+              : data,
+          );
+        }
         setLoading(false);
       })
       .catch(() => setLoading(false));
@@ -364,6 +374,10 @@ export default function EventDetailPage() {
       });
       if (!res.ok) throw new Error(t("guestNameSaveFailed"));
       const updated = (await res.json()) as EventDetail;
+      savedNamePolicyRef.current = {
+        version: (savedNamePolicyRef.current?.version ?? 0) + 1,
+        value: updated.guestNameRequired,
+      };
       setEvent((prev) => (prev ? { ...prev, guestNameRequired: updated.guestNameRequired } : prev));
       toaster.create({ type: "success", title: t("guestNameSaved") });
     } catch {

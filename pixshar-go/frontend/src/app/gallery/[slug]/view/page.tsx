@@ -50,6 +50,7 @@ export default function GalleryViewPage() {
   const [lbIndex, setLbIndex] = useState(0);
   const [lbOpen, setLbOpen] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const refreshPolicyRef = useRef<() => void>(() => {});
   const [photoCounts, setPhotoCounts] = useState<PhotoCounts>({
     total: 0,
     pending: 0,
@@ -201,7 +202,10 @@ export default function GalleryViewPage() {
     let active = true;
     let timer: number;
     let controller: AbortController;
+    let inFlight = false;
+    let urgent = false;
     const refreshPolicy = () => {
+      inFlight = true;
       const seq = policySeqRef.current;
       controller = new AbortController();
       const timeout = window.setTimeout(() => controller.abort(), 10000);
@@ -225,12 +229,28 @@ export default function GalleryViewPage() {
         .catch(() => {})
         .finally(() => {
           window.clearTimeout(timeout);
-          if (active) timer = window.setTimeout(refreshPolicy, 2000);
+          inFlight = false;
+          if (active) {
+            if (urgent) {
+              urgent = false;
+              refreshPolicy();
+            } else {
+              timer = window.setTimeout(refreshPolicy, 2000);
+            }
+          }
         });
+    };
+    refreshPolicyRef.current = () => {
+      if (inFlight) urgent = true;
+      else {
+        window.clearTimeout(timer);
+        refreshPolicy();
+      }
     };
     refreshPolicy();
     return () => {
       active = false;
+      refreshPolicyRef.current = () => {};
       controller.abort();
       window.clearTimeout(timer);
     };
@@ -542,10 +562,14 @@ export default function GalleryViewPage() {
           galleryName={gallery.name}
           slug={slug}
           nameRequired={gallery.guestNameRequired}
-          onNameRequired={() => {
-            policySeqRef.current += 1;
-            policyRef.current = true;
-            setGallery((prev) => (prev ? { ...prev, guestNameRequired: true } : prev));
+          getPolicyVersion={() => policySeqRef.current}
+          onNameRequired={(version) => {
+            if (version === policySeqRef.current) {
+              policySeqRef.current += 1;
+              policyRef.current = true;
+              setGallery((prev) => (prev ? { ...prev, guestNameRequired: true } : prev));
+            }
+            refreshPolicyRef.current();
           }}
           onClose={() => {
             setUploadModalOpen(false);

@@ -21,7 +21,8 @@ interface UploadModalProps {
   galleryName: string;
   slug: string;
   nameRequired: boolean;
-  onNameRequired: () => void;
+  getPolicyVersion: () => number;
+  onNameRequired: (version: number) => void;
   onClose: () => void;
 }
 
@@ -29,6 +30,7 @@ export default function UploadModal({
   galleryName,
   slug,
   nameRequired,
+  getPolicyVersion,
   onNameRequired,
   onClose,
 }: UploadModalProps) {
@@ -90,6 +92,7 @@ export default function UploadModal({
     setSubmitted(true);
     setUploading(true);
 
+    const policyVersion = getPolicyVersion();
     try {
       await presignedUpload({
         items: uploadItems,
@@ -114,7 +117,7 @@ export default function UploadModal({
       });
     } catch (error) {
       if (error instanceof GuestNameRequiredError) {
-        onNameRequired();
+        onNameRequired(policyVersion);
         setNamePolicyChanged(true);
       }
       const targetIds = new Set(uploadItems.map((it) => it.uid));
@@ -215,12 +218,16 @@ export default function UploadModal({
             </Dialog.Header>
 
             <Dialog.Body pt="18px" px="22px" pb="22px">
-              {namePolicyChanged && nameRequired && actionableCount > 0 && !uploading && (
-                <Alert.Root colorPalette="orange" variant="subtle" mb="4">
-                  <Alert.Indicator />
-                  <Alert.Description>{t("namePolicyChanged")}</Alert.Description>
-                </Alert.Root>
-              )}
+              {namePolicyChanged &&
+                nameRequired &&
+                !name.trim() &&
+                actionableCount > 0 &&
+                !uploading && (
+                  <Alert.Root colorPalette="orange" variant="subtle" mb="4">
+                    <Alert.Indicator />
+                    <Alert.Description>{t("namePolicyChanged")}</Alert.Description>
+                  </Alert.Root>
+                )}
               <Field.Root mb="16px" required={nameRequired}>
                 <Field.Label fontSize="13px" fontWeight="500">
                   {t(nameRequired ? "nameRequiredLabel" : "nameLabel")}

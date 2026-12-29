@@ -235,7 +235,12 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ photoIds: uploadedIds, uploadTokens }),
+        body: JSON.stringify({
+          photoIds: uploadedIds,
+          ...(uploadedIds.length === 1 && uploadTokens[uploadedIds[0]]
+            ? { uploadTokens: { [uploadedIds[0]]: uploadTokens[uploadedIds[0]] } }
+            : {}),
+        }),
       }).catch(() => {});
     }
   }

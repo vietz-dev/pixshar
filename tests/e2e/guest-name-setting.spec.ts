@@ -74,13 +74,14 @@ test("A guest with selected files can recover when the owner starts requiring na
     password: "gallery-pass-123",
   });
   const guest = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  let releasePolicy = () => {};
+  let releaseLaterPolls = () => {};
   try {
     await page.goto(`${WEB}/admin/events/${event.id}`);
     const guestPage = await guest.newPage();
     await guestPage.goto(`${WEB}/gallery/${event.slug}`);
     await guestPage.locator('input[type="password"]').fill("gallery-pass-123");
     await guestPage.getByRole("button", { name: "Unlock gallery" }).click();
-    let releasePolicy = () => {};
     let markPolicyStarted = () => {};
     const heldPolicy = new Promise<void>((resolve) => {
       releasePolicy = resolve;
@@ -89,7 +90,6 @@ test("A guest with selected files can recover when the owner starts requiring na
       markPolicyStarted = resolve;
     });
     let firstPolicy = true;
-    let releaseLaterPolls = () => {};
     const laterPolls = new Promise<void>((resolve) => {
       releaseLaterPolls = resolve;
     });
@@ -145,6 +145,11 @@ test("A guest with selected files can recover when the owner starts requiring na
     const retry = guestPage.getByRole("button", { name: "Retry", exact: true });
     await expect(retry).toBeDisabled();
     await guestPage.getByLabel("Your name (required)").fill("Alex");
+    await expect(
+      guestPage.getByText(
+        "The gallery owner now requires a name. Enter one to retry your selected photos.",
+      ),
+    ).not.toBeVisible();
     await expect(retry).toBeEnabled();
     await retry.click();
     await expect(guestPage.getByRole("button", { name: "Close", exact: true })).toBeVisible();
@@ -154,6 +159,220 @@ test("A guest with selected files can recover when the owner starts requiring na
       ),
     ).not.toBeVisible();
   } finally {
+    releasePolicy();
+    releaseLaterPolls();
+    await guest.close();
+    await apiDeleteEvent(cookie, event.id);
+  }
+});
+
+test("A delayed name rejection cannot undo a newer optional policy", async ({ page, browser }) => {
+  const cookie = await apiSignIn();
+  const event = await apiCreateEvent(cookie, {
+    name: "Hannah and Jonas",
+    slug: uniqueSlug("policy-waived"),
+    password: "gallery-pass-123",
+  });
+  const guest = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  let releasePoll = () => {};
+  let releaseRejection = () => {};
+  try {
+    await page.goto(`${WEB}/admin/events/${event.id}`);
+    const guestPage = await guest.newPage();
+    await guestPage.goto(`${WEB}/gallery/${event.slug}`);
+    await guestPage.locator('input[type="password"]').fill("gallery-pass-123");
+    await guestPage.getByRole("button", { name: "Unlock gallery" }).click();
+    await guestPage.getByRole("button", { name: "Upload your photos" }).click();
+    await guestPage.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.jpg");
+    await expect(guestPage.getByRole("button", { name: "Upload 1 photo" })).toBeEnabled();
+    const heldPoll = new Promise<void>((resolve) => {
+      releasePoll = resolve;
+    });
+    await guestPage.route(`**/api/gallery/${event.slug}/upload/policy`, async (route) => {
+      await heldPoll;
+      await route.continue();
+    });
+    await page.getByText("Require guests to enter their name").click();
+    await expect(
+      page.getByRole("checkbox", { name: "Require guests to enter their name" }),
+    ).toBeChecked();
+    let markRejected = () => {};
+    const heldRejection = new Promise<void>((resolve) => {
+      releaseRejection = resolve;
+    });
+    const rejectionStarted = new Promise<void>((resolve) => {
+      markRejected = resolve;
+    });
+    await guestPage.route(`**/api/gallery/${event.slug}/upload/init`, async (route) => {
+      const response = await route.fetch();
+      expect(response.status()).toBe(400);
+      markRejected();
+      await heldRejection;
+      await route.fulfill({ response });
+    });
+    await guestPage.getByRole("button", { name: "Upload 1 photo" }).click();
+    await rejectionStarted;
+    await page.getByText("Require guests to enter their name").click();
+    await expect(
+      page.getByRole("checkbox", { name: "Require guests to enter their name" }),
+    ).not.toBeChecked();
+    const freshPolicy = guestPage.waitForResponse((response) =>
+      response.url().endsWith(`/api/gallery/${event.slug}/upload/policy`),
+    );
+    releasePoll();
+    await (await freshPolicy).finished();
+    await guestPage.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    const rejection = guestPage.waitForResponse((response) =>
+      response.url().endsWith(`/api/gallery/${event.slug}/upload/init`),
+    );
+    releaseRejection();
+    await (await rejection).finished();
+    await guestPage.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await expect(guestPage.getByLabel("Your name (optional)")).toBeVisible();
+    await expect(guestPage.getByRole("button", { name: "Retry", exact: true })).toBeEnabled();
+  } finally {
+    releasePoll();
+    releaseRejection();
+    await guest.close();
+    await apiDeleteEvent(cookie, event.id);
+  }
+});
+
+test("A delayed photo refresh cannot undo the owner's saved guest policy", async ({
+  page,
+  browser,
+}) => {
+  const cookie = await apiSignIn();
+  const event = await apiCreateEvent(cookie, {
+    name: "Hannah and Jonas",
+    slug: uniqueSlug("owner-policy"),
+    password: "gallery-pass-123",
+  });
+  const guest = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  let releaseRefresh = () => {};
+  try {
+    await page.goto(`${WEB}/admin/events/${event.id}`);
+    const setting = page.getByRole("checkbox", { name: "Require guests to enter their name" });
+    await expect(setting).not.toBeChecked();
+    let markRefresh = () => {};
+    const heldRefresh = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    const refreshStarted = new Promise<void>((resolve) => {
+      markRefresh = resolve;
+    });
+    await page.route(`**/api/events/${event.id}`, async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      const response = await route.fetch();
+      markRefresh();
+      await heldRefresh;
+      await route.fulfill({ response });
+    });
+    const guestPage = await guest.newPage();
+    await guestPage.goto(`${WEB}/gallery/${event.slug}`);
+    await guestPage.locator('input[type="password"]').fill("gallery-pass-123");
+    await guestPage.getByRole("button", { name: "Unlock gallery" }).click();
+    await guestPage.getByRole("button", { name: "Upload your photos" }).click();
+    await guestPage.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.jpg");
+    await guestPage.getByRole("button", { name: "Upload 1 photo" }).click();
+    await refreshStarted;
+    await page.getByText("Require guests to enter their name").click();
+    await expect(setting).toBeChecked();
+    const refreshed = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/api/events/${event.id}`) && response.request().method() === "GET",
+    );
+    releaseRefresh();
+    await (await refreshed).finished();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await expect(setting).toBeChecked();
+  } finally {
+    releaseRefresh();
+    await guest.close();
+    await apiDeleteEvent(cookie, event.id);
+  }
+});
+
+test("A name entered during a rejected upload does not trigger a stale prompt", async ({
+  page,
+  browser,
+}) => {
+  const cookie = await apiSignIn();
+  const event = await apiCreateEvent(cookie, {
+    name: "Hannah and Jonas",
+    slug: uniqueSlug("name-in-flight"),
+    password: "gallery-pass-123",
+  });
+  const guest = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  let releasePoll = () => {};
+  let releaseRejection = () => {};
+  try {
+    await page.goto(`${WEB}/admin/events/${event.id}`);
+    const guestPage = await guest.newPage();
+    await guestPage.goto(`${WEB}/gallery/${event.slug}`);
+    await guestPage.locator('input[type="password"]').fill("gallery-pass-123");
+    await guestPage.getByRole("button", { name: "Unlock gallery" }).click();
+    await guestPage.getByRole("button", { name: "Upload your photos" }).click();
+    await guestPage.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.jpg");
+    await expect(guestPage.getByRole("button", { name: "Upload 1 photo" })).toBeEnabled();
+    const heldPoll = new Promise<void>((resolve) => {
+      releasePoll = resolve;
+    });
+    await guestPage.route(`**/api/gallery/${event.slug}/upload/policy`, async (route) => {
+      await heldPoll;
+      await route.continue();
+    });
+    await page.getByText("Require guests to enter their name").click();
+    await expect(
+      page.getByRole("checkbox", { name: "Require guests to enter their name" }),
+    ).toBeChecked();
+    let markRejected = () => {};
+    const heldRejection = new Promise<void>((resolve) => {
+      releaseRejection = resolve;
+    });
+    const rejectionStarted = new Promise<void>((resolve) => {
+      markRejected = resolve;
+    });
+    await guestPage.route(`**/api/gallery/${event.slug}/upload/init`, async (route) => {
+      const response = await route.fetch();
+      expect(response.status()).toBe(400);
+      markRejected();
+      await heldRejection;
+      await route.fulfill({ response });
+    });
+    await guestPage.getByRole("button", { name: "Upload 1 photo" }).click();
+    await rejectionStarted;
+    await guestPage.getByLabel("Your name (optional)").fill("Alex");
+    releasePoll();
+    const rejection = guestPage.waitForResponse((response) =>
+      response.url().endsWith(`/api/gallery/${event.slug}/upload/init`),
+    );
+    releaseRejection();
+    await (await rejection).finished();
+    await expect(guestPage.getByRole("button", { name: "Retry", exact: true })).toBeEnabled();
+    await expect(
+      guestPage.getByText(
+        "The gallery owner now requires a name. Enter one to retry your selected photos.",
+      ),
+    ).not.toBeVisible();
+  } finally {
+    releasePoll();
+    releaseRejection();
     await guest.close();
     await apiDeleteEvent(cookie, event.id);
   }

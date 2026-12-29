@@ -317,7 +317,11 @@ func validStagingKey(event, photo, ext, key string) bool {
 }
 
 type photoSelection struct {
-	IDs          []string          `json:"photoIds"`
+	IDs []string `json:"photoIds"`
+}
+
+type completionSelection struct {
+	photoSelection
 	UploadTokens map[string]string `json:"uploadTokens"`
 }
 
@@ -329,16 +333,20 @@ func (s photoSelection) valid(limit int) bool {
 		if len(id) < 1 || len(id) > 64 {
 			return false
 		}
-		if token := s.UploadTokens[id]; token != "" {
-			if len(token) != sha256.Size*2 {
-				return false
-			}
-			if _, err := hex.DecodeString(token); err != nil {
-				return false
-			}
-		}
 	}
-	return len(s.UploadTokens) <= len(s.IDs)
+	return true
+}
+
+func (s completionSelection) validToken(id string) bool {
+	token := s.UploadTokens[id]
+	if token == "" {
+		return true
+	}
+	if len(token) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(token)
+	return err == nil
 }
 
 type uploadCompletion struct {
@@ -349,7 +357,7 @@ type uploadCompletion struct {
 
 func CompleteUpload(actor string) func(*web.Request, string) *web.Response {
 	return func(r *web.Request, event string) *web.Response {
-		var selection photoSelection
+		var selection completionSelection
 		if r.JSONInto(&selection) != nil || !selection.valid(200) {
 			return problem(400, "Invalid photo IDs")
 		}
@@ -360,6 +368,9 @@ func CompleteUpload(actor string) func(*web.Request, string) *web.Response {
 		a := From(r)
 		slices.Sort(selection.IDs)
 		ids := slices.Compact(selection.IDs)
+		if guest != "" && len(ids) == 1 && !selection.validToken(ids[0]) {
+			return problem(400, "Invalid upload token")
+		}
 		if len(ids) > 1 {
 			if err := a.completeBatch(r, event, ids, guest); err != nil {
 				return uploadFailure(err)

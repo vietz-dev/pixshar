@@ -47,6 +47,14 @@ it("Owner choice requires a nonblank guest name only for the selected gallery", 
     expect((await save(true)).status).toBe(200);
     expect(await policy(first.slug, cookie)).toEqual({ guestNameRequired: true });
     expect(await policy(second.slug, otherCookie)).toEqual({ guestNameRequired: false });
+    expect((await fetch(`${API}/api/gallery/${first.slug}/upload/policy`)).status).toBe(401);
+    expect(
+      (
+        await fetch(`${API}/api/gallery/${first.slug}/upload/policy`, {
+          headers: { Cookie: otherCookie },
+        })
+      ).status,
+    ).toBe(401);
     const rejected = await init(first.slug, cookie, "  ");
     expect(rejected.status).toBe(400);
     expect(await rejected.json()).toEqual({
@@ -95,13 +103,14 @@ it("The guest name from the upload that finishes credits a retried photo", async
       expect(response.status).toBe(200);
       return (await response.json()).photos[0];
     };
-    const abandoned = await init("Alex");
+    const abandoned = await init("");
+    const transferred = await init("Alex");
     const retried = await init("Another name");
     expect(retried.id).toBe(abandoned.id);
-    expect(new URL(retried.uploadUrl).pathname).not.toBe(new URL(abandoned.uploadUrl).pathname);
+    expect(new URL(retried.uploadUrl).pathname).not.toBe(new URL(transferred.uploadUrl).pathname);
     expect(
       (
-        await fetch(abandoned.uploadUrl, {
+        await fetch(transferred.uploadUrl, {
           method: "PUT",
           headers: { "Content-Type": "image/jpeg" },
           body: bytes,
@@ -113,7 +122,7 @@ it("The guest name from the upload that finishes credits a retried photo", async
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({
         photoIds: [retried.id],
-        uploadTokens: { [retried.id]: abandoned.uploadToken },
+        uploadTokens: { [retried.id]: transferred.uploadToken },
       }),
     });
     expect(complete.status).toBe(202);
@@ -123,11 +132,15 @@ it("The guest name from the upload that finishes credits a retried photo", async
           const response = await fetch(`${API}/api/gallery/${event.slug}`, {
             headers: { Cookie: cookie },
           });
-          return (await response.json()).photos[0]?.photographerName;
+          return (await response.json()).photos.length;
         },
-        { timeout: 30000 },
+        { timeout: 20000 },
       )
-      .toBe("Alex");
+      .toBe(1);
+    const published = await fetch(`${API}/api/gallery/${event.slug}`, {
+      headers: { Cookie: cookie },
+    });
+    expect((await published.json()).photos[0].photographerName).toBe("Alex");
     expect((await init("Another name")).duplicate).toBe(true);
     const gallery = await fetch(`${API}/api/gallery/${event.slug}`, {
       headers: { Cookie: cookie },
