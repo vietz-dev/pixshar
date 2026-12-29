@@ -98,7 +98,7 @@ it("The guest name from the upload that finishes credits a retried photo", async
     const abandoned = await init("Alex");
     const retried = await init("Another name");
     expect(retried.id).toBe(abandoned.id);
-    expect(retried.uploadUrl).not.toBe(abandoned.uploadUrl);
+    expect(new URL(retried.uploadUrl).pathname).not.toBe(new URL(abandoned.uploadUrl).pathname);
     expect(
       (
         await fetch(abandoned.uploadUrl, {
