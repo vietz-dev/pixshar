@@ -10,10 +10,8 @@ import {
   Card,
   Field,
   Flex,
-  Group,
   Heading,
   Input,
-  InputAddon,
   Stack,
   Text,
   Textarea,
@@ -163,32 +161,25 @@ export default function NewEventPage() {
                   <Field.Label fontSize="13.5px" fontWeight="500" mb="7px">
                     {t("shareLinkLabel")}
                   </Field.Label>
-                  <Group attached w="100%">
-                    <InputAddon
-                      px="11px"
-                      bg="bg"
-                      color="fgMuted"
-                      fontSize="12.5px"
-                      fontFamily="mono"
-                      borderRadius="control"
-                      maxW="55%"
-                      overflow="hidden"
-                      textOverflow="ellipsis"
-                      whiteSpace="nowrap"
-                    >
-                      {shareHost}
-                    </InputAddon>
-                    <Input
-                      value={slug}
-                      onChange={(e) => handleSlugChange(e.target.value)}
-                      placeholder={t("slugPlaceholder")}
-                      pattern="[a-z0-9-]+"
-                      h="40px"
-                      fontSize="13px"
-                      fontFamily="mono"
-                      borderRadius="control"
-                    />
-                  </Group>
+                  <Text
+                    fontSize="12.5px"
+                    fontFamily="mono"
+                    color="fgMuted"
+                    overflowWrap="anywhere"
+                    mb="6px"
+                  >
+                    {shareHost}
+                  </Text>
+                  <Input
+                    value={slug}
+                    onChange={(e) => handleSlugChange(e.target.value)}
+                    placeholder={t("slugPlaceholder")}
+                    pattern="[a-z0-9-]+"
+                    h="40px"
+                    fontSize="13px"
+                    fontFamily="mono"
+                    borderRadius="control"
+                  />
                   <Field.HelperText fontSize="12.5px" color="fgSubtle" mt="6px">
                     {t("slugHint")}
                   </Field.HelperText>

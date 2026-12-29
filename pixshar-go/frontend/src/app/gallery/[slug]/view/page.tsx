@@ -443,21 +443,23 @@ export default function GalleryViewPage() {
             </Alert.Description>
           </Alert.Root>
         )}
-        <PhotoGrid
-          photos={filteredPhotos.map((p) => ({
-            id: p.id,
-            thumbUrl: p.thumbUrl,
-            displayUrl: p.displayUrl,
-            photographerName: p.photographerName,
-            status: p.status,
-            placeholderDataUrl: p.placeholderDataUrl,
-          }))}
-          layout={isMobile ? "uniform" : layout}
-          onPhotoClick={(_, i) => {
-            setLbIndex(i);
-            setLbOpen(true);
-          }}
-        />
+        {(filteredPhotos.length > 0 || (photoCounts.pending === 0 && photoCounts.failed === 0)) && (
+          <PhotoGrid
+            photos={filteredPhotos.map((p) => ({
+              id: p.id,
+              thumbUrl: p.thumbUrl,
+              displayUrl: p.displayUrl,
+              photographerName: p.photographerName,
+              status: p.status,
+              placeholderDataUrl: p.placeholderDataUrl,
+            }))}
+            layout={isMobile ? "uniform" : layout}
+            onPhotoClick={(_, i) => {
+              setLbIndex(i);
+              setLbOpen(true);
+            }}
+          />
+        )}
       </Box>
 
       {/* Lightbox */}

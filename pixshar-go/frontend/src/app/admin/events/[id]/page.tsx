@@ -1560,12 +1560,14 @@ export default function EventDetailPage() {
             }}
             placement="center"
             size="sm"
+            scrollBehavior="inside"
           >
             <Portal>
               <Dialog.Backdrop bg="rgba(9,9,11,.5)" backdropFilter="blur(3px)" />
               <Dialog.Positioner p="16px">
                 <Dialog.Content
                   maxW="400px"
+                  maxH="calc(100dvh - 32px)"
                   bg="surface"
                   borderRadius="16px"
                   boxShadow="0 24px 60px -16px rgba(0,0,0,.4)"

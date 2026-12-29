@@ -193,9 +193,9 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
                 <Input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder={t("namePlaceholder")}
                   borderRadius="control"
                 />
+                <Field.HelperText>{t("namePlaceholder")}</Field.HelperText>
               </Field.Root>
 
               <chakra.input
