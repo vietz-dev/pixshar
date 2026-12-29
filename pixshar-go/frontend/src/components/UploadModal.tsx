@@ -9,10 +9,16 @@ import { presignedUpload } from "../lib/uploadClient";
 interface UploadModalProps {
   galleryName: string;
   slug: string;
+  nameRequired: boolean;
   onClose: () => void;
 }
 
-export default function UploadModal({ galleryName, slug, onClose }: UploadModalProps) {
+export default function UploadModal({
+  galleryName,
+  slug,
+  nameRequired,
+  onClose,
+}: UploadModalProps) {
   const t = useTranslations("upload.modal");
   const tCommon = useTranslations("common");
   const [name, setName] = useState("");
@@ -104,7 +110,7 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
 
   async function doUpload() {
     const pendingItems = queue.filter((q) => q.status === "queued" || q.status === "error");
-    if (pendingItems.length === 0) return;
+    if (pendingItems.length === 0 || (nameRequired && !name.trim())) return;
     await runUploadItems(pendingItems);
   }
 
@@ -120,7 +126,7 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
 
   function handleRetry() {
     const failedItems = queue.filter((q) => q.status === "error");
-    if (failedItems.length === 0) return;
+    if (failedItems.length === 0 || (nameRequired && !name.trim())) return;
     setQueue((prev) =>
       prev.map((q) =>
         q.status === "error" ? { ...q, status: "queued" as const, progress: 0 } : q,
@@ -186,16 +192,18 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
             </Dialog.Header>
 
             <Dialog.Body pt="18px" px="22px" pb="22px">
-              <Field.Root mb="16px">
+              <Field.Root mb="16px" required={nameRequired}>
                 <Field.Label fontSize="13px" fontWeight="500">
-                  {t("nameLabel")}
+                  {t(nameRequired ? "nameRequiredLabel" : "nameLabel")}
                 </Field.Label>
                 <Input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   borderRadius="control"
                 />
-                <Field.HelperText>{t("namePlaceholder")}</Field.HelperText>
+                <Field.HelperText>
+                  {t(nameRequired ? "nameRequiredHelp" : "namePlaceholder")}
+                </Field.HelperText>
               </Field.Root>
 
               <chakra.input
@@ -327,7 +335,7 @@ export default function UploadModal({ galleryName, slug, onClose }: UploadModalP
               ) : (
                 <Button
                   onClick={doUpload}
-                  disabled={actionableCount === 0 || uploading}
+                  disabled={actionableCount === 0 || uploading || (nameRequired && !name.trim())}
                   colorPalette="accent"
                   w="100%"
                   h="42px"

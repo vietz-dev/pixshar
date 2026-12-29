@@ -10,6 +10,7 @@ import {
   Box,
   Button,
   Card,
+  Checkbox,
   chakra,
   Dialog,
   Field,
@@ -51,6 +52,7 @@ interface EventDetail {
   description: string | null;
   password: string | null;
   status: string;
+  guestNameRequired: boolean;
   createdAt: string;
   photos: Photo[];
 }
@@ -79,6 +81,7 @@ export default function EventDetailPage() {
   const [qrOpen, setQrOpen] = useState(false);
   const [qrLoaded, setQrLoaded] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [savingGuestName, setSavingGuestName] = useState(false);
   const [slugEditOpen, setSlugEditOpen] = useState(false);
   const [slugDraft, setSlugDraft] = useState("");
   const [slugSaving, setSlugSaving] = useState(false);
@@ -347,6 +350,26 @@ export default function EventDetailPage() {
       });
     } finally {
       setPublishing(false);
+    }
+  }
+
+  async function saveGuestNameRequirement(required: boolean) {
+    setSavingGuestName(true);
+    try {
+      const res = await fetch(`/api/events/${id}`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ guestNameRequired: required }),
+      });
+      if (!res.ok) throw new Error(t("guestNameSaveFailed"));
+      const updated = (await res.json()) as EventDetail;
+      setEvent((prev) => (prev ? { ...prev, guestNameRequired: updated.guestNameRequired } : prev));
+      toaster.create({ type: "success", title: t("guestNameSaved") });
+    } catch {
+      toaster.create({ type: "error", title: t("guestNameSaveFailed") });
+    } finally {
+      setSavingGuestName(false);
     }
   }
 
@@ -1034,6 +1057,23 @@ export default function EventDetailPage() {
                   </Button>
                 </chakra.form>
               )}
+            </Card.Body>
+          </Card.Root>
+
+          <Card.Root mb="16px" borderColor="border" borderRadius="card">
+            <Card.Body>
+              <Checkbox.Root
+                checked={event.guestNameRequired}
+                disabled={savingGuestName}
+                onCheckedChange={({ checked }) => void saveGuestNameRequirement(checked === true)}
+              >
+                <Checkbox.HiddenInput />
+                <Checkbox.Control />
+                <Checkbox.Label>{t("guestNameRequired")}</Checkbox.Label>
+              </Checkbox.Root>
+              <Text fontSize="sm" color="fgMuted" mt="2">
+                {t("guestNameHelp")}
+              </Text>
             </Card.Body>
           </Card.Root>
 

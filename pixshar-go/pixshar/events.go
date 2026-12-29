@@ -124,7 +124,7 @@ func (a *App) prepareGalleryPassword(ctx context.Context, password string) (stri
 	return hash, encrypted, nil
 }
 
-func (a *App) updateEventFields(ctx context.Context, id string, hasName bool, name string, hasSlug bool, slug string, hasDescription bool, description string, hasStatus bool, status string, hasPassword bool, password string) (Object, error) {
+func (a *App) updateEventFields(ctx context.Context, id string, hasName bool, name string, hasSlug bool, slug string, hasDescription bool, description string, hasStatus bool, status string, hasPassword bool, password string, hasGuestNameRequired bool, guestNameRequired bool) (Object, error) {
 	var hash, encrypted string
 	if hasPassword {
 		var err error
@@ -142,9 +142,10 @@ func (a *App) updateEventFields(ctx context.Context, id string, hasName bool, na
         "passwordHash" = CASE WHEN $10 THEN $11 ELSE "passwordHash" END,
         password = CASE WHEN $10 THEN $12 ELSE password END,
         native_gallery_password_version = CASE WHEN $10 THEN native_gallery_password_version + 1 ELSE native_gallery_password_version END,
+        "guestNameRequired" = CASE WHEN $13 THEN $14 ELSE "guestNameRequired" END,
         "updatedAt" = now()
         WHERE id=$1 RETURNING `+eventJSON,
-		id, hasName, name, hasSlug, slug, hasDescription, description, hasStatus, status, hasPassword, hash, encrypted).Scan(&value)
+		id, hasName, name, hasSlug, slug, hasDescription, description, hasStatus, status, hasPassword, hash, encrypted, hasGuestNameRequired, guestNameRequired).Scan(&value)
 	return value, err
 }
 
@@ -154,8 +155,9 @@ func UpdateEvent(r *web.Request, id string) *web.Response {
 		return response
 	}
 	var (
-		hasName, hasSlug, hasDescription, hasStatus, hasPassword bool
-		name, slug, description, status, password                string
+		hasName, hasSlug, hasDescription, hasStatus, hasPassword, hasGuestNameRequired bool
+		name, slug, description, status, password                                      string
+		guestNameRequired                                                              bool
 	)
 	if _, ok := fields.data["name"]; ok {
 		hasName = true
@@ -187,14 +189,22 @@ func UpdateEvent(r *web.Request, id string) *web.Response {
 		hasPassword = true
 		password = fields.text("password", 1, 128, false)
 	}
-	if !hasName && !hasSlug && !hasDescription && !hasStatus && !hasPassword {
+	if raw, ok := fields.data["guestNameRequired"]; ok {
+		hasGuestNameRequired = true
+		var valid bool
+		guestNameRequired, valid = raw.(bool)
+		if !valid {
+			return problem(400, "Invalid guest name requirement")
+		}
+	}
+	if !hasName && !hasSlug && !hasDescription && !hasStatus && !hasPassword && !hasGuestNameRequired {
 		return problem(400, "No fields to update")
 	}
 	if response := fields.response(); response != nil {
 		return response
 	}
 	a := From(r)
-	value, err := a.updateEventFields(r, id, hasName, name, hasSlug, slug, hasDescription, description, hasStatus, status, hasPassword, password)
+	value, err := a.updateEventFields(r, id, hasName, name, hasSlug, slug, hasDescription, description, hasStatus, status, hasPassword, password, hasGuestNameRequired, guestNameRequired)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return problem(409, "Slug already exists")
@@ -247,7 +257,7 @@ func ChangeGalleryPassword(r *web.Request, id string) *web.Response {
 	if r.JSONInto(&input) != nil || input.Password == "" || textLength(input.Password) > 128 {
 		return problem(400, "Invalid password")
 	}
-	if _, err := From(r).updateEventFields(r, id, false, "", false, "", false, "", false, "", true, input.Password); err != nil {
+	if _, err := From(r).updateEventFields(r, id, false, "", false, "", false, "", false, "", true, input.Password, false, false); err != nil {
 		return failure(err)
 	}
 	return jsonResponse(Object{"success": true})
@@ -322,7 +332,7 @@ func Gallery(r *web.Request, id string) *web.Response {
 	if response := throttle(r, "gallery-fetch:"+id, 120); response != nil {
 		return response
 	}
-	value, err := object(r, `SELECT jsonb_build_object('id',id,'slug',slug,'name',name,'description',description) FROM event WHERE id=$1`, id)
+	value, err := object(r, `SELECT jsonb_build_object('id',id,'slug',slug,'name',name,'description',description,'guestNameRequired',"guestNameRequired") FROM event WHERE id=$1`, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return problem(404, "Gallery not found")
 	}

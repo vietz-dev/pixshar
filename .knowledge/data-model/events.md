@@ -20,6 +20,7 @@ An **Event** is the central entity in Pixshar. It represents one occasion (a wed
 | `description` | String? | Optional note displayed on the gallery cover page |
 | `passwordHash` | String | scrypt hash of the gallery password |
 | `status` | String | `DRAFT` (hidden from guests until published) or `READY` (default on creation; photo processing does not overwrite it) |
+| `guestNameRequired` | Boolean | Whether guests must provide a nonblank name when starting an upload; defaults to false for existing and new galleries |
 | `createdById` | String | FK to the owner/admin User who created the event; all owner APIs scope to this column |
 | `createdAt` | DateTime | Creation timestamp |
 
@@ -34,8 +35,8 @@ The event status is retained for compatibility and does not track processing. In
 # Lifecycle
 
 1. Owner or admin creates the event via `POST /api/events` (optionally as `DRAFT`, then publishes via `PATCH /api/events/:id`).
-2. Guests unlock a published gallery by submitting the password to `POST /api/gallery/:slug/unlock` (guest photographer name on upload is optional).
-3. The owner can update share settings (`slug`, `password`, `name`, `description`) or print a password-free QR code (`GET /api/events/:id/qr`).
+2. Guests unlock a published gallery by submitting the password to `POST /api/gallery/:slug/unlock` (guest photographer name follows the gallery setting).
+3. The owner can update share settings (`slug`, `password`, `name`, `description`, `guestNameRequired`) or print a password-free QR code (`GET /api/events/:id/qr`).
 4. The event exists until explicitly deleted by its owner (`DELETE /api/events/:id`), which also deletes all photos from S3 and all associated DB rows via cascade.
 
 # Citations

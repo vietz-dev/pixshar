@@ -31,6 +31,7 @@ interface GalleryData {
   slug: string;
   name: string;
   description: string | null;
+  guestNameRequired: boolean;
   photos: GalleryPhoto[];
   photoCounts?: PhotoCounts;
 }
@@ -491,6 +492,7 @@ export default function GalleryViewPage() {
         <UploadModal
           galleryName={gallery.name}
           slug={slug}
+          nameRequired={gallery.guestNameRequired}
           onClose={() => {
             setUploadModalOpen(false);
             fetchGallery(true);

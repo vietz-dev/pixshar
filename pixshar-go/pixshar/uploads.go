@@ -188,6 +188,15 @@ func InitUpload(actor string) func(*web.Request, string) *web.Response {
 		}
 		photos := make([]Object, len(input.Files))
 		err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+			if actor == "GUEST" {
+				var required bool
+				if err := tx.QueryRow(r, `SELECT "guestNameRequired" FROM event WHERE id=$1 FOR SHARE`, id).Scan(&required); err != nil {
+					return err
+				}
+				if required && strings.TrimSpace(input.Photographer) == "" {
+					return uploadProblem{400, "A guest name is required"}
+				}
+			}
 			for _, i := range order {
 				result, err := a.initUpload(r, tx, id, actor, guest, strings.TrimSpace(input.Photographer), input.Files[i])
 				if err != nil {

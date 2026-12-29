@@ -234,7 +234,11 @@
         "saving": "Saving…",
         "saved": "Password changed",
         "failed": "Failed to change password"
-      }
+      },
+      "guestNameRequired": "Require guests to enter their name",
+      "guestNameHelp": "Guests must provide a name when uploading photos to this gallery.",
+      "guestNameSaved": "Guest name setting saved",
+      "guestNameSaveFailed": "Could not save guest name setting"
     }
   },
   "gallery": {
@@ -302,7 +306,9 @@
       "uploading": "Uploading…",
       "uploaded": "Uploaded — thank you!",
       "uploadCount": "{count, plural, one {Upload # photo} other {Upload # photos}}",
-      "chooseFirst": "Choose photos to upload"
+      "chooseFirst": "Choose photos to upload",
+      "nameRequiredLabel": "Your name (required)",
+      "nameRequiredHelp": "The gallery owner requires a name for uploads."
     },
     "tray": {
       "selectedTitle": "{count, plural, one {# photo selected} other {# photos selected}}",

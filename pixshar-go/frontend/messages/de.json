@@ -234,7 +234,11 @@
         "saving": "Wird gespeichert…",
         "saved": "Passwort geändert",
         "failed": "Passwort konnte nicht geändert werden"
-      }
+      },
+      "guestNameRequired": "Namen von Gästen beim Hochladen verlangen",
+      "guestNameHelp": "Gäste müssen beim Hochladen von Fotos in diese Galerie einen Namen angeben.",
+      "guestNameSaved": "Einstellung für Gastnamen gespeichert",
+      "guestNameSaveFailed": "Einstellung für Gastnamen konnte nicht gespeichert werden"
     }
   },
   "gallery": {
@@ -302,7 +306,9 @@
       "uploading": "Wird hochgeladen…",
       "uploaded": "Hochgeladen — vielen Dank!",
       "uploadCount": "{count, plural, one {# Foto hochladen} other {# Fotos hochladen}}",
-      "chooseFirst": "Fotos zum Hochladen auswählen"
+      "chooseFirst": "Fotos zum Hochladen auswählen",
+      "nameRequiredLabel": "Dein Name (erforderlich)",
+      "nameRequiredHelp": "Für Uploads in diese Galerie ist ein Name erforderlich."
     },
     "tray": {
       "selectedTitle": "{count, plural, one {# Foto ausgewählt} other {# Fotos ausgewählt}}",

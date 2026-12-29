@@ -46,6 +46,7 @@ func (a *App) Migrate(ctx context.Context) error {
 		_, err := tx.Exec(ctx, `
             ALTER TABLE "user" ADD COLUMN IF NOT EXISTS native_role text NOT NULL DEFAULT 'ADMIN';
             ALTER TABLE event ADD COLUMN IF NOT EXISTS native_gallery_password_version bigint NOT NULL DEFAULT 0;
+            ALTER TABLE event ADD COLUMN IF NOT EXISTS "guestNameRequired" boolean NOT NULL DEFAULT false;
             CREATE INDEX IF NOT EXISTS pixshar_event_owner_created ON event("createdById", "createdAt" DESC);
             DROP INDEX IF EXISTS pixshar_verification_identifier_key;
             DELETE FROM verification a USING verification b

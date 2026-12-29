@@ -23,8 +23,9 @@ Creates a new event owned by the signed-in user. `status` defaults to `READY` an
 Returns full event details (owner-scoped) including all photos with presigned URLs. Archive status is a separate endpoint.
 
 ## PATCH /api/events/:id
-**Body:** `{ name?, slug?, description?, status?, password? }`  
-Owner-scoped update for editing share settings (slug, name, description, password) and publishing or reverting between `DRAFT` and `READY`. Password updates share the same hashing, encryption, and guest-cookie version bump as `PATCH /api/events/:id/password`.
+**Body:** `{ name?, slug?, description?, status?, password?, guestNameRequired? }`
+
+Owner-scoped update for editing share settings (slug, name, description, password) and choosing whether guest uploads require a name, as well as publishing or reverting between `DRAFT` and `READY`. Password updates share the same hashing, encryption, and guest-cookie version bump as `PATCH /api/events/:id/password`.
 
 ## GET /api/events/:id/qr
 Owner-scoped endpoint returning a `image/png` QR code encoding only `{APP_URL}/gallery/{slug}` (never the gallery password).

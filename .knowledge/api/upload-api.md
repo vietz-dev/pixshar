@@ -8,7 +8,7 @@ timestamp: 2026-07-03T00:00:00Z
 
 # Flow
 
-The administrator calls `POST /api/upload/events/{id}/photos/init`; a guest calls `POST /api/gallery/{slug}/upload/init` with a valid gallery cookie. Init accepts a `files` array containing names, extensions, content types, sizes and SHA-256 hashes, and returns reservations and signed PUT URLs. Guests also provide a photographer name. The browser sends photo bytes directly to S3.
+The administrator calls `POST /api/upload/events/{id}/photos/init`; a guest calls `POST /api/gallery/{slug}/upload/init` with a valid gallery cookie. Init accepts a `files` array containing names, extensions, content types, sizes and SHA-256 hashes, and returns reservations and signed PUT URLs. Guests may provide a photographer name; when the gallery requires one, initialization rejects an absent or whitespace-only name. The browser sends photo bytes directly to S3.
 
 The matching `.../photos/complete` or `.../upload/complete` accepts `{ "photoIds": [...] }`, up to 200 IDs. A single-photo completion verifies the staged object before responding. A multi-photo completion checks authorization and reservation metadata in one transaction, returns 202 after scheduling verification, and does not reread every object inside the request. Fenced worker probes verify the object's type, size and SHA-256 before adopting a guest staging key or queueing processing. Mismatched and missing uploads remain eligible for retry until their reservation expires, then fail and are cleaned up.
 
