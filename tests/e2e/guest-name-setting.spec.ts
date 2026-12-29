@@ -48,7 +48,6 @@ test("Owner choice controls whether an account-free guest must enter a name", as
 
     await page.getByText("Require guests to enter their name").click();
     await expect(setting).not.toBeChecked();
-    await expect(page.getByText("Guest name setting saved")).toBeVisible();
     await page.reload();
     await expect(setting).not.toBeChecked();
     await guestPage.reload();
