@@ -107,7 +107,10 @@ test.describe("Event management", () => {
         await expect(page.getByRole("heading", { name: "Detail View Event" })).toBeVisible({
           timeout: 8_000,
         });
-        await expect(page.getByText(new RegExp(slug))).toBeVisible();
+        const shareSection = page.getByText("Share this gallery", { exact: true }).locator("..");
+        await expect(
+          shareSection.getByText(`${WEB}/gallery/${slug}`, { exact: true }),
+        ).toBeVisible();
         await expect(page.getByText(/upload|drag/i).first()).toBeVisible();
       });
     });
