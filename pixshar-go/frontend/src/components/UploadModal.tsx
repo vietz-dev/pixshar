@@ -89,6 +89,7 @@ export default function UploadModal({
     if (uploadItems.length === 0) return;
 
     abortRef.current = false;
+    setNamePolicyChanged(false);
     setSubmitted(true);
     setUploading(true);
 

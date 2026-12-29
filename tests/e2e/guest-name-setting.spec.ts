@@ -176,6 +176,7 @@ test("A delayed name rejection cannot undo a newer optional policy", async ({ pa
   const guest = await browser.newContext({ viewport: { width: 390, height: 844 } });
   let releasePoll = () => {};
   let releaseRejection = () => {};
+  let releaseLaterPolls = () => {};
   try {
     await page.goto(`${WEB}/admin/events/${event.id}`);
     const guestPage = await guest.newPage();
@@ -188,8 +189,13 @@ test("A delayed name rejection cannot undo a newer optional policy", async ({ pa
     const heldPoll = new Promise<void>((resolve) => {
       releasePoll = resolve;
     });
+    const laterPolls = new Promise<void>((resolve) => {
+      releaseLaterPolls = resolve;
+    });
+    let pollCount = 0;
     await guestPage.route(`**/api/gallery/${event.slug}/upload/policy`, async (route) => {
-      await heldPoll;
+      pollCount += 1;
+      await (pollCount === 1 ? heldPoll : laterPolls);
       await route.continue();
     });
     await page.getByText("Require guests to enter their name").click();
@@ -238,10 +244,25 @@ test("A delayed name rejection cannot undo a newer optional policy", async ({ pa
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         ),
     );
+    const retry = guestPage.getByRole("button", { name: "Retry", exact: true });
+    await expect(retry).toBeVisible();
     await expect(guestPage.getByLabel("Your name (optional)")).toBeVisible();
-    await expect(guestPage.getByRole("button", { name: "Retry", exact: true })).toBeEnabled();
+    await expect(retry).toBeEnabled();
+    releaseLaterPolls();
+    await guestPage.unroute(`**/api/gallery/${event.slug}/upload/init`);
+    await retry.click();
+    await expect(guestPage.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+    await guestPage.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.png");
+    await page.getByText("Require guests to enter their name").click();
+    await expect(guestPage.getByLabel("Your name (required)")).toBeVisible();
+    await expect(
+      guestPage.getByText(
+        "The gallery owner now requires a name. Enter one to retry your selected photos.",
+      ),
+    ).not.toBeVisible();
   } finally {
     releasePoll();
+    releaseLaterPolls();
     releaseRejection();
     await guest.close();
     await apiDeleteEvent(cookie, event.id);
