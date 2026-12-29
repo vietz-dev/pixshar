@@ -63,6 +63,8 @@ export default function GalleryViewPage() {
   const eventSeqRef = useRef(0);
   const lastStatusSeqRef = useRef(0);
   const revokedRef = useRef(false);
+  const policySeqRef = useRef(0);
+  const policyRef = useRef<boolean | null>(null);
 
   const cacheKey = `gallery_cache_${slug}`;
 
@@ -71,6 +73,7 @@ export default function GalleryViewPage() {
       if (revokedRef.current) return;
       const gen = ++fetchGenRef.current;
       const requestStartSeq = eventSeqRef.current;
+      const policyStartSeq = policySeqRef.current;
       // Always verify authorization with the server before rendering gallery media; remove any legacy cache entry.
       try {
         sessionStorage.removeItem(cacheKey);
@@ -111,6 +114,11 @@ export default function GalleryViewPage() {
               ? { ...data, photos: [...newerStreamed, ...data.photos] }
               : data;
           setError("");
+          if (policySeqRef.current !== policyStartSeq && policyRef.current !== null) {
+            merged.guestNameRequired = policyRef.current;
+          } else {
+            policyRef.current = merged.guestNameRequired;
+          }
           setGallery(merged);
           if (data.photoCounts && lastStatusSeqRef.current <= requestStartSeq) {
             setPhotoCounts(data.photoCounts);
@@ -186,6 +194,33 @@ export default function GalleryViewPage() {
     });
     return () => es.close();
   }, [slug, galleryLoaded, fetchGallery]);
+
+  useEffect(() => {
+    if (!uploadModalOpen) return;
+    let active = true;
+    const refreshPolicy = () => {
+      const seq = ++policySeqRef.current;
+      fetch(`/api/gallery/${slug}/upload/policy`, { credentials: "include", cache: "no-store" })
+        .then((response) => {
+          if (!response.ok) throw new Error("Policy unavailable");
+          return response.json() as Promise<{ guestNameRequired: boolean }>;
+        })
+        .then((policy) => {
+          if (!active || revokedRef.current || seq !== policySeqRef.current) return;
+          policyRef.current = policy.guestNameRequired;
+          setGallery((prev) =>
+            prev ? { ...prev, guestNameRequired: policy.guestNameRequired } : prev,
+          );
+        })
+        .catch(() => {});
+    };
+    refreshPolicy();
+    const timer = window.setInterval(refreshPolicy, 2000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [slug, uploadModalOpen]);
 
   const processedPhotos = useMemo(
     () => (gallery?.photos ?? []).filter((p) => p.status === "PROCESSED"),
@@ -291,10 +326,7 @@ export default function GalleryViewPage() {
             </Text>
           </Box>
           <Button
-            onClick={() => {
-              fetchGallery(true);
-              setUploadModalOpen(true);
-            }}
+            onClick={() => setUploadModalOpen(true)}
             variant="plain"
             h="40px"
             px="16px"
@@ -496,9 +528,11 @@ export default function GalleryViewPage() {
           galleryName={gallery.name}
           slug={slug}
           nameRequired={gallery.guestNameRequired}
-          onNameRequired={() =>
-            setGallery((prev) => (prev ? { ...prev, guestNameRequired: true } : prev))
-          }
+          onNameRequired={() => {
+            policySeqRef.current += 1;
+            policyRef.current = true;
+            setGallery((prev) => (prev ? { ...prev, guestNameRequired: true } : prev));
+          }}
           onClose={() => {
             setUploadModalOpen(false);
             fetchGallery(true);

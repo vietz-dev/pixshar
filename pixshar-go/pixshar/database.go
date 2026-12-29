@@ -78,7 +78,8 @@ func (a *App) Migrate(ctx context.Context) error {
                 guest text NOT NULL, object_key text NOT NULL,
                 probe_at timestamp NOT NULL, expires_at timestamp NOT NULL,
                 PRIMARY KEY(photo_id,guest));
-            ALTER TABLE pixshar_guest_upload ADD COLUMN IF NOT EXISTS put_expires_at timestamp;
+            ALTER TABLE pixshar_guest_upload ADD COLUMN IF NOT EXISTS put_expires_at timestamp,
+                ADD COLUMN IF NOT EXISTS photographer_name text;
             CREATE INDEX IF NOT EXISTS pixshar_guest_upload_probe ON pixshar_guest_upload(probe_at);
             CREATE INDEX IF NOT EXISTS pixshar_guest_upload_object ON pixshar_guest_upload(object_key);
             CREATE INDEX IF NOT EXISTS pixshar_guest_upload_expiry ON pixshar_guest_upload(expires_at);

@@ -20,6 +20,7 @@ func (a *App) probeGuestUploads(ctx context.Context) error {
 	var event, photo, guest, key string
 	var lease, observedAt, expiresAt time.Time
 	var putExpiry *time.Time
+	var photographer *string
 	err := a.DB.QueryRow(ctx, `WITH next AS (
 		SELECT g.photo_id,g.guest,p."eventId"
 		FROM pixshar_guest_upload g JOIN photo p ON p.id=g.photo_id
@@ -28,8 +29,8 @@ func (a *App) probeGuestUploads(ctx context.Context) error {
 		) UPDATE pixshar_guest_upload g SET probe_at=clock_timestamp()+interval '2 minutes'
 		FROM next WHERE g.photo_id=next.photo_id AND g.guest=next.guest
 		RETURNING next."eventId",next.photo_id,next.guest,g.object_key,g.probe_at,
-			statement_timestamp()::timestamp,g.expires_at,g.put_expires_at`).
-		Scan(&event, &photo, &guest, &key, &lease, &observedAt, &expiresAt, &putExpiry)
+			statement_timestamp()::timestamp,g.expires_at,g.put_expires_at,g.photographer_name`).
+		Scan(&event, &photo, &guest, &key, &lease, &observedAt, &expiresAt, &putExpiry, &photographer)
 	if err != nil {
 		return err
 	}
@@ -38,6 +39,7 @@ func (a *App) probeGuestUploads(ctx context.Context) error {
 		return err
 	}
 	candidate, checkErr := completionForKey(event, guest, p, key)
+	candidate.Photographer = photographer
 	if checkErr == nil {
 		checkErr = a.verifyUpload(ctx, candidate, true)
 	}
@@ -55,12 +57,13 @@ func (a *App) probeGuestUploads(ctx context.Context) error {
 		// A negative result describes the observation that started under this
 		// lease, even if S3's response arrived after the PUT deadline.
 		var freshNegative bool
+		var currentPhotographer *string
 		err = tx.QueryRow(finish, `
-			SELECT COALESCE(put_expires_at,expires_at+interval '30 seconds')+interval '1 minute'<=$5
+			SELECT COALESCE(put_expires_at,expires_at+interval '30 seconds')+interval '1 minute'<=$5,photographer_name
 			FROM pixshar_guest_upload WHERE photo_id=$1 AND guest=$2 AND object_key=$3
 			AND probe_at=$4 AND probe_at>clock_timestamp()
 			AND expires_at=$6 AND put_expires_at IS NOT DISTINCT FROM $7 FOR UPDATE`,
-			photo, guest, key, lease, observedAt, expiresAt, putExpiry).Scan(&freshNegative)
+			photo, guest, key, lease, observedAt, expiresAt, putExpiry).Scan(&freshNegative, &currentPhotographer)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -69,6 +72,7 @@ func (a *App) probeGuestUploads(ctx context.Context) error {
 		}
 		if checkErr == nil {
 			target, err := completionForKey(event, guest, current, key)
+			target.Photographer = currentPhotographer
 			if err == nil && target.matches(candidate) {
 				return queueUpload(finish, tx, target, true)
 			}

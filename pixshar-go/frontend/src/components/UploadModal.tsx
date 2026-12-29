@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
   Alert,
@@ -42,6 +42,10 @@ export default function UploadModal({
   const [submitted, setSubmitted] = useState(false);
   const [uploading, setUploading] = useState(false);
   const abortRef = useRef(false);
+
+  useEffect(() => {
+    if (!nameRequired) setNamePolicyChanged(false);
+  }, [nameRequired]);
 
   const total = queue.length;
   const actionableCount = queue.filter((q) => q.status === "queued" || q.status === "error").length;
@@ -138,6 +142,7 @@ export default function UploadModal({
 
   function handleClear() {
     setQueue([]);
+    setNamePolicyChanged(false);
     fileMapRef.current.clear();
     setSubmitted(false);
   }
@@ -210,7 +215,7 @@ export default function UploadModal({
             </Dialog.Header>
 
             <Dialog.Body pt="18px" px="22px" pb="22px">
-              {namePolicyChanged && (
+              {namePolicyChanged && nameRequired && actionableCount > 0 && !uploading && (
                 <Alert.Root colorPalette="orange" variant="subtle" mb="4">
                   <Alert.Indicator />
                   <Alert.Description>{t("namePolicyChanged")}</Alert.Description>

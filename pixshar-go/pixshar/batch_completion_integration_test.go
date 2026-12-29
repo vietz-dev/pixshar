@@ -34,7 +34,7 @@ func TestApprovedBatchPreservesGuestIsolationAndVerifiesPhotos(t *testing.T) {
 		if _, err := f.app.DB.Exec(f.ctx, `UPDATE photo SET native_upload_key=$2,native_expected_size=$3,"fileHash"=$4,native_ready_at=NULL WHERE id=$1`, photo, canonical, len(f.original), hash); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.app.DB.Exec(f.ctx, `INSERT INTO pixshar_guest_upload(photo_id,guest,object_key,probe_at,expires_at) VALUES ($1,$2,$3,now()+interval '30 seconds',now()+interval '15 minutes')`, photo, guest, guestKey); err != nil {
+		if _, err := f.app.DB.Exec(f.ctx, `INSERT INTO pixshar_guest_upload(photo_id,guest,object_key,photographer_name,probe_at,expires_at) VALUES ($1,$2,$3,'Alex',now()+interval '30 seconds',now()+interval '15 minutes')`, photo, guest, guestKey); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := f.app.DB.Exec(f.ctx, `INSERT INTO pixshar_object_cleanup(key,prefix,scheduled_at) VALUES ($1,false,now()+interval '16 minutes')`, guestKey); err != nil {
@@ -71,6 +71,10 @@ func TestApprovedBatchPreservesGuestIsolationAndVerifiesPhotos(t *testing.T) {
 		t.Fatalf("process verified guest photo: %v", err)
 	}
 	f.expectStatus(t, ids[0], "PROCESSED")
+	var credit string
+	if err := f.app.DB.QueryRow(f.ctx, `SELECT "photographerName" FROM photo WHERE id=$1`, ids[0]).Scan(&credit); err != nil || credit != "Alex" {
+		t.Fatalf("verified guest upload credit: got %q, err %v", credit, err)
+	}
 	f.expectStatus(t, ids[1], "PENDING")
 	var ready, cleanup bool
 	if err := f.app.DB.QueryRow(f.ctx, `SELECT native_ready_at IS NOT NULL,

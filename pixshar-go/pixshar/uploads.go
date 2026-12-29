@@ -265,14 +265,14 @@ func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, ph
 		return nil, err
 	}
 	if guest != "" {
-		if _, err := tx.Exec(ctx, `INSERT INTO pixshar_guest_upload(photo_id,guest,object_key,probe_at,expires_at,put_expires_at)
-			VALUES ($1,$2,$3,statement_timestamp()+interval '30 seconds',statement_timestamp()+interval '15 minutes',
+		if _, err := tx.Exec(ctx, `INSERT INTO pixshar_guest_upload(photo_id,guest,object_key,photographer_name,probe_at,expires_at,put_expires_at)
+			VALUES ($1,$2,$3,$5,statement_timestamp()+interval '30 seconds',statement_timestamp()+interval '15 minutes',
 				GREATEST(statement_timestamp()+interval '15 minutes',$4::timestamptz))
 			ON CONFLICT (photo_id,guest) DO UPDATE SET object_key=excluded.object_key,
-				probe_at=excluded.probe_at,expires_at=excluded.expires_at,
+				photographer_name=excluded.photographer_name,probe_at=excluded.probe_at,expires_at=excluded.expires_at,
 				put_expires_at=GREATEST(excluded.put_expires_at,
 					COALESCE(pixshar_guest_upload.put_expires_at,pixshar_guest_upload.expires_at+interval '30 seconds'))`,
-			p.ID, guest, key, signedExpiry); err != nil {
+			p.ID, guest, key, signedExpiry, photographer); err != nil {
 			return nil, err
 		}
 		if err := enqueueCleanup(ctx, tx, key, false, 16*time.Minute); err != nil {
@@ -319,7 +319,8 @@ func (s photoSelection) valid(limit int) bool {
 
 type uploadCompletion struct {
 	uploadPhoto
-	Key string
+	Key          string
+	Photographer *string
 }
 
 func CompleteUpload(actor string) func(*web.Request, string) *web.Response {
@@ -377,7 +378,7 @@ func CompleteUpload(actor string) func(*web.Request, string) *web.Response {
 				if current.Status != "PENDING" || current.Ready {
 					continue
 				}
-				if current.Key != item.Key || item.Status != "PENDING" || item.Ready {
+				if !current.matches(item) || item.Status != "PENDING" || item.Ready {
 					return uploadMetadata
 				}
 				if err := queueUpload(r, tx, current, guest != ""); err != nil {
@@ -480,12 +481,13 @@ func (a *App) completion(ctx context.Context, db rowQueryer, event, id, guest st
 		return uploadCompletion{}, err
 	}
 	key := p.Original
+	var photographer *string
 	if p.Staging != nil {
 		key = *p.Staging
 	}
 	if guest != "" {
-		err := db.QueryRow(ctx, `SELECT object_key FROM pixshar_guest_upload
-            WHERE photo_id=$1 AND guest=$2 AND expires_at>clock_timestamp()`, id, guest).Scan(&key)
+		err := db.QueryRow(ctx, `SELECT object_key,photographer_name FROM pixshar_guest_upload
+            WHERE photo_id=$1 AND guest=$2 AND expires_at>clock_timestamp()`, id, guest).Scan(&key, &photographer)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return uploadCompletion{}, uploadMissing
 		}
@@ -493,7 +495,9 @@ func (a *App) completion(ctx context.Context, db rowQueryer, event, id, guest st
 			return uploadCompletion{}, err
 		}
 	}
-	return completionForKey(event, guest, p, key)
+	result, err := completionForKey(event, guest, p, key)
+	result.Photographer = photographer
+	return result, err
 }
 
 func completionForKey(event, guest string, p uploadPhoto, key string) (uploadCompletion, error) {
@@ -512,7 +516,7 @@ func (p uploadCompletion) sameMetadata(other uploadCompletion) bool {
 }
 
 func (p uploadCompletion) matches(other uploadCompletion) bool {
-	return p.Key == other.Key && p.sameMetadata(other)
+	return p.Key == other.Key && p.sameMetadata(other) && equalNullable(p.Photographer, other.Photographer)
 }
 
 func equalNullable[T comparable](left, right *T) bool {
@@ -524,7 +528,8 @@ func equalNullable[T comparable](left, right *T) bool {
 
 func queueUpload(ctx context.Context, tx pgx.Tx, p uploadCompletion, guest bool) error {
 	if guest {
-		if _, err := tx.Exec(ctx, `UPDATE photo SET native_upload_key=$2,native_ready_at=now() WHERE id=$1`, p.ID, p.Key); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE photo SET native_upload_key=$2,native_ready_at=now(),
+            "photographerName"=CASE WHEN $3::text IS NULL THEN "photographerName" ELSE NULLIF($3,'') END WHERE id=$1`, p.ID, p.Key, p.Photographer); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `DELETE FROM pixshar_object_cleanup WHERE key=$1 AND NOT prefix`, p.Key)
@@ -585,6 +590,14 @@ func counts(r *web.Request, id string) (Object, error) {
         'pending',count(*) FILTER(WHERE status IN ('PENDING','PROCESSING')),
         'processed',count(*) FILTER(WHERE status='PROCESSED'),'failed',count(*) FILTER(WHERE status='FAILED'))
         FROM photo WHERE "eventId"=$1`, id)
+}
+
+func GuestUploadPolicy(r *web.Request, id string) *web.Response {
+	value, err := object(r, `SELECT jsonb_build_object('guestNameRequired',"guestNameRequired") FROM event WHERE id=$1`, id)
+	if err != nil {
+		return failure(err)
+	}
+	return jsonResponse(value).WithHeader("Cache-Control", "private, no-store")
 }
 
 func PhotoStatus(r *web.Request, id string) *web.Response {

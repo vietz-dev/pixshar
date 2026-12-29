@@ -17,3 +17,5 @@ timestamp: 2026-07-03T00:00:00Z
 Guests reserve direct S3 PUTs through `POST /api/gallery/{slug}/upload/init` and confirm photo IDs through `POST /api/gallery/{slug}/upload/complete`; see [Upload API](/api/upload-api.md). `GET /api/gallery/{slug}/download` returns DISPLAY and ORIGINAL archive variants and their parts. The matching `/download/stream` endpoint sends archive updates.
 
 Signed GET URLs last one hour and PUT reservations last 15 minutes. A valid cookie from another gallery does not grant access.
+
+Guest upload policy: `GET /api/gallery/{slug}/upload/policy` requires the event-scoped guest session and returns `{ "guestNameRequired": boolean }` without photo metadata. The response is private and not cacheable.

@@ -50,6 +50,7 @@ func API(r *routing.Router, _ *config.Config) {
 	r.Get("/gallery/{slug}/info", pixshar.GalleryInfo)
 	r.Post("/gallery/{slug}/unlock", pixshar.Unlock)
 	r.Get("/gallery/{slug}", pixshar.Guest(pixshar.Gallery))
+	r.Get("/gallery/{slug}/upload/policy", pixshar.Guest(pixshar.GuestUploadPolicy))
 	r.Post("/upload/events/{id}/photos/init", pixshar.Owner(pixshar.InitUpload("ADMIN"))).Limits(web.Limits{Body: 320 << 10, Fields: 1600})
 	r.Post("/upload/events/{id}/photos/complete", pixshar.Owner(pixshar.CompleteUpload("ADMIN")))
 	r.Get("/upload/events/{id}/photos/status", pixshar.OwnerHidden(pixshar.PhotoStatus))

@@ -36,7 +36,17 @@ it("Owner choice requires a nonblank guest name only for the selected gallery", 
         method: "PATCH",
         body: JSON.stringify({ guestNameRequired: value }),
       });
+    const policy = async (slug: string, guest: string) => {
+      const response = await fetch(`${API}/api/gallery/${slug}/upload/policy`, {
+        headers: { Cookie: guest },
+      });
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    expect(await policy(first.slug, cookie)).toEqual({ guestNameRequired: false });
     expect((await save(true)).status).toBe(200);
+    expect(await policy(first.slug, cookie)).toEqual({ guestNameRequired: true });
+    expect(await policy(second.slug, otherCookie)).toEqual({ guestNameRequired: false });
     const rejected = await init(first.slug, cookie, "  ");
     expect(rejected.status).toBe(400);
     expect(await rejected.json()).toEqual({
@@ -46,6 +56,7 @@ it("Owner choice requires a nonblank guest name only for the selected gallery", 
     expect((await init(first.slug, cookie, "Alex")).status).toBe(200);
     expect((await init(second.slug, otherCookie, "")).status).toBe(200);
     expect((await save(false)).status).toBe(200);
+    expect(await policy(first.slug, cookie)).toEqual({ guestNameRequired: false });
     expect((await init(first.slug, cookie, "")).status).toBe(200);
     expect(
       (
@@ -59,5 +70,66 @@ it("Owner choice requires a nonblank guest name only for the selected gallery", 
   } finally {
     await deleteEvent(admin, first.id);
     await deleteEvent(admin, second.id);
+  }
+});
+
+it("The guest name from the upload that finishes credits a retried photo", async () => {
+  const admin = await signInAdmin();
+  const event = await createEvent(admin, { password: "gallery-pass-123" });
+  try {
+    const cookie = await unlockGallery(event.slug, "gallery-pass-123");
+    const bytes = readFileSync("tests/fixtures/media/parity.jpg");
+    const file = {
+      fileName: "parity.jpg",
+      ext: "jpg",
+      contentType: "image/jpeg",
+      size: bytes.length,
+      fileHash: createHash("sha256").update(bytes).digest("hex"),
+    };
+    const init = async (photographerName: string) => {
+      const response = await fetch(`${API}/api/gallery/${event.slug}/upload/init`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({ files: [file], photographerName }),
+      });
+      expect(response.status).toBe(200);
+      return (await response.json()).photos[0];
+    };
+    const abandoned = await init("");
+    const retried = await init("Alex");
+    expect(retried.id).toBe(abandoned.id);
+    expect(
+      (
+        await fetch(retried.uploadUrl, {
+          method: "PUT",
+          headers: { "Content-Type": "image/jpeg" },
+          body: bytes,
+        })
+      ).ok,
+    ).toBe(true);
+    const complete = await fetch(`${API}/api/gallery/${event.slug}/upload/complete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ photoIds: [retried.id] }),
+    });
+    expect(complete.status).toBe(202);
+    await expect
+      .poll(
+        async () => {
+          const response = await fetch(`${API}/api/gallery/${event.slug}`, {
+            headers: { Cookie: cookie },
+          });
+          return (await response.json()).photos[0]?.photographerName;
+        },
+        { timeout: 30000 },
+      )
+      .toBe("Alex");
+    expect((await init("Another name")).duplicate).toBe(true);
+    const gallery = await fetch(`${API}/api/gallery/${event.slug}`, {
+      headers: { Cookie: cookie },
+    });
+    expect((await gallery.json()).photos[0].photographerName).toBe("Alex");
+  } finally {
+    await deleteEvent(admin, event.id);
   }
 });

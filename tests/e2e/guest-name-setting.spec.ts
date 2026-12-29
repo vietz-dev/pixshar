@@ -34,6 +34,11 @@ test("Owner choice controls whether an account-free guest must enter a name", as
     await guestPage.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.jpg");
     const submit = guestPage.getByRole("button", { name: "Upload 1 photo" });
     await expect(submit).toBeDisabled();
+    await page.getByText("Require guests to enter their name").click();
+    await expect(guestPage.getByLabel("Your name (optional)")).toBeVisible();
+    await expect(submit).toBeEnabled();
+    await page.getByText("Require guests to enter their name").click();
+    await expect(guestPage.getByLabel("Your name (required)")).toBeVisible();
     await guestPage.getByLabel("Your name (required)").fill("   ");
     await expect(submit).toBeDisabled();
     await guestPage.getByLabel("Your name (required)").fill("Alex");
@@ -53,6 +58,11 @@ test("Owner choice controls whether an account-free guest must enter a name", as
     await expect(guestPage.getByRole("button", { name: "Upload 1 photo" })).toBeEnabled();
     await guestPage.getByRole("button", { name: "Upload 1 photo" }).click();
     await expect(guestPage.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+    await expect(
+      guestPage.getByText(
+        "The gallery owner now requires a name. Enter one to retry your selected photos.",
+      ),
+    ).not.toBeVisible();
   } finally {
     await guest.close();
     await apiDeleteEvent(cookie, event.id);
@@ -76,7 +86,24 @@ test("A guest with selected files can recover when the owner starts requiring na
     await guestPage.goto(`${WEB}/gallery/${event.slug}`);
     await guestPage.locator('input[type="password"]').fill("gallery-pass-123");
     await guestPage.getByRole("button", { name: "Unlock gallery" }).click();
+    let releasePolicy = () => {};
+    let markPolicyStarted = () => {};
+    const heldPolicy = new Promise<void>((resolve) => {
+      releasePolicy = resolve;
+    });
+    const policyStarted = new Promise<void>((resolve) => {
+      markPolicyStarted = resolve;
+    });
+    let firstPolicy = true;
+    await guestPage.route(`**/api/gallery/${event.slug}/upload/policy`, async (route) => {
+      if (!firstPolicy) return route.continue();
+      firstPolicy = false;
+      markPolicyStarted();
+      await heldPolicy;
+      await route.fulfill({ json: { guestNameRequired: false } });
+    });
     await guestPage.getByRole("button", { name: "Upload your photos" }).click();
+    await policyStarted;
     await guestPage.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.jpg");
     await expect(guestPage.getByRole("button", { name: "Upload 1 photo" })).toBeEnabled();
     const openGallery = await guest.newPage();
@@ -86,7 +113,7 @@ test("A guest with selected files can recover when the owner starts requiring na
     await expect(page.getByText("Guest name setting saved")).toBeVisible();
     const refresh = openGallery.waitForResponse(
       (response) =>
-        response.url().endsWith(`/api/gallery/${event.slug}`) &&
+        response.url().endsWith(`/api/gallery/${event.slug}/upload/policy`) &&
         response.request().method() === "GET",
     );
     await openGallery.getByRole("button", { name: "Upload your photos" }).click();
@@ -101,12 +128,19 @@ test("A guest with selected files can recover when the owner starts requiring na
     await expect(
       guestPage.getByText("Your name will be shown with your photos to other guests."),
     ).toBeVisible();
+    releasePolicy();
+    await expect(guestPage.getByLabel("Your name (required)")).toBeVisible();
     const retry = guestPage.getByRole("button", { name: "Retry", exact: true });
     await expect(retry).toBeDisabled();
     await guestPage.getByLabel("Your name (required)").fill("Alex");
     await expect(retry).toBeEnabled();
     await retry.click();
     await expect(guestPage.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+    await expect(
+      guestPage.getByText(
+        "The gallery owner now requires a name. Enter one to retry your selected photos.",
+      ),
+    ).not.toBeVisible();
   } finally {
     await guest.close();
     await apiDeleteEvent(cookie, event.id);
