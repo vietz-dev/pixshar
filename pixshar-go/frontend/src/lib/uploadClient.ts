@@ -20,6 +20,8 @@ const MIME_BY_EXT: Record<string, string> = {
 
 export type ItemStatus = "uploading" | "done" | "error" | "skipped";
 
+export class GuestNameRequiredError extends Error {}
+
 export interface UploadFileItem {
   uid: string;
   file: File;
@@ -169,6 +171,8 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
     });
     if (!res.ok) {
       for (const v of validBatch) onStatus(v.it.uid, "error");
+      const error = (await res.json().catch(() => ({}))) as { code?: string };
+      if (error.code === "GUEST_NAME_REQUIRED") throw new GuestNameRequiredError();
       throw new Error("Upload init failed");
     }
     const { photos } = (await res.json()) as { photos: InitResult[] };

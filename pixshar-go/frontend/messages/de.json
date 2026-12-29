@@ -308,7 +308,8 @@
       "uploadCount": "{count, plural, one {# Foto hochladen} other {# Fotos hochladen}}",
       "chooseFirst": "Fotos zum Hochladen auswählen",
       "nameRequiredLabel": "Dein Name (erforderlich)",
-      "nameRequiredHelp": "Für Uploads in diese Galerie ist ein Name erforderlich."
+      "nameRequiredHelp": "Dein Name wird anderen Gästen bei deinen Fotos angezeigt.",
+      "namePolicyChanged": "Für diese Galerie ist jetzt ein Name erforderlich. Gib einen Namen ein, um deine ausgewählten Fotos erneut hochzuladen."
     },
     "tray": {
       "selectedTitle": "{count, plural, one {# Foto ausgewählt} other {# Fotos ausgewählt}}",

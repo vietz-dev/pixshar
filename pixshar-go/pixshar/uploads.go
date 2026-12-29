@@ -123,16 +123,20 @@ type uploadProblem struct {
 func (p uploadProblem) Error() string { return p.msg }
 
 var (
-	uploadMissing  = uploadProblem{404, "Photo not found"}
-	uploadScope    = uploadProblem{409, "Original has invalid object scope"}
-	uploadMetadata = uploadProblem{409, "Existing upload has different metadata"}
-	uploadSize     = uploadProblem{409, "Original was not uploaded with the expected size"}
-	uploadHash     = uploadProblem{409, "Original was not uploaded with the expected SHA-256"}
+	guestNameRequired = uploadProblem{400, "A guest name is required"}
+	uploadMissing     = uploadProblem{404, "Photo not found"}
+	uploadScope       = uploadProblem{409, "Original has invalid object scope"}
+	uploadMetadata    = uploadProblem{409, "Existing upload has different metadata"}
+	uploadSize        = uploadProblem{409, "Original was not uploaded with the expected size"}
+	uploadHash        = uploadProblem{409, "Original was not uploaded with the expected SHA-256"}
 )
 
 func uploadFailure(err error) *web.Response {
 	var rejection uploadProblem
 	if errors.As(err, &rejection) {
+		if rejection == guestNameRequired {
+			return jsonResponse(Object{"error": rejection.msg, "code": "GUEST_NAME_REQUIRED"}).WithStatus(rejection.status)
+		}
 		return problem(rejection.status, rejection.msg)
 	}
 	return failure(err)
@@ -194,7 +198,7 @@ func InitUpload(actor string) func(*web.Request, string) *web.Response {
 					return err
 				}
 				if required && strings.TrimSpace(input.Photographer) == "" {
-					return uploadProblem{400, "A guest name is required"}
+					return guestNameRequired
 				}
 			}
 			for _, i := range order {

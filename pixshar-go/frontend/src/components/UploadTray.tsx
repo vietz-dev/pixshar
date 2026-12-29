@@ -29,6 +29,7 @@ interface UploadTrayProps {
   onRetry: () => void;
   size?: "small" | "large";
   uploading?: boolean;
+  retryDisabled?: boolean;
 }
 
 export const TINTS = Array.from({ length: 10 }, (_, i) => `tint.${i + 1}`);
@@ -54,6 +55,7 @@ export default function UploadTray({
   onRetry,
   size = "large",
   uploading,
+  retryDisabled = false,
 }: UploadTrayProps) {
   const t = useTranslations("upload.tray");
   const isSmall = size === "small";
@@ -320,7 +322,7 @@ export default function UploadTray({
           </Text>
           <Button
             onClick={onRetry}
-            disabled={active}
+            disabled={active || retryDisabled}
             variant="outline"
             h={isSmall ? "25px" : "27px"}
             px={isSmall ? "9px" : "11px"}

@@ -291,7 +291,10 @@ export default function GalleryViewPage() {
             </Text>
           </Box>
           <Button
-            onClick={() => setUploadModalOpen(true)}
+            onClick={() => {
+              fetchGallery(true);
+              setUploadModalOpen(true);
+            }}
             variant="plain"
             h="40px"
             px="16px"
@@ -493,6 +496,9 @@ export default function GalleryViewPage() {
           galleryName={gallery.name}
           slug={slug}
           nameRequired={gallery.guestNameRequired}
+          onNameRequired={() =>
+            setGallery((prev) => (prev ? { ...prev, guestNameRequired: true } : prev))
+          }
           onClose={() => {
             setUploadModalOpen(false);
             fetchGallery(true);

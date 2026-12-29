@@ -37,7 +37,12 @@ it("Owner choice requires a nonblank guest name only for the selected gallery", 
         body: JSON.stringify({ guestNameRequired: value }),
       });
     expect((await save(true)).status).toBe(200);
-    expect((await init(first.slug, cookie, "  ")).status).toBe(400);
+    const rejected = await init(first.slug, cookie, "  ");
+    expect(rejected.status).toBe(400);
+    expect(await rejected.json()).toEqual({
+      error: "A guest name is required",
+      code: "GUEST_NAME_REQUIRED",
+    });
     expect((await init(first.slug, cookie, "Alex")).status).toBe(200);
     expect((await init(second.slug, otherCookie, "")).status).toBe(200);
     expect((await save(false)).status).toBe(200);

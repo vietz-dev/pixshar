@@ -58,3 +58,57 @@ test("Owner choice controls whether an account-free guest must enter a name", as
     await apiDeleteEvent(cookie, event.id);
   }
 });
+
+test("A guest with selected files can recover when the owner starts requiring names", async ({
+  page,
+  browser,
+}) => {
+  const cookie = await apiSignIn();
+  const event = await apiCreateEvent(cookie, {
+    name: "Hannah and Jonas",
+    slug: uniqueSlug("policy-change"),
+    password: "gallery-pass-123",
+  });
+  const guest = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    await page.goto(`${WEB}/admin/events/${event.id}`);
+    const guestPage = await guest.newPage();
+    await guestPage.goto(`${WEB}/gallery/${event.slug}`);
+    await guestPage.locator('input[type="password"]').fill("gallery-pass-123");
+    await guestPage.getByRole("button", { name: "Unlock gallery" }).click();
+    await guestPage.getByRole("button", { name: "Upload your photos" }).click();
+    await guestPage.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.jpg");
+    await expect(guestPage.getByRole("button", { name: "Upload 1 photo" })).toBeEnabled();
+    const openGallery = await guest.newPage();
+    await openGallery.goto(`${WEB}/gallery/${event.slug}/view`);
+    await expect(openGallery.getByRole("button", { name: "Upload your photos" })).toBeVisible();
+    await page.getByText("Require guests to enter their name").click();
+    await expect(page.getByText("Guest name setting saved")).toBeVisible();
+    const refresh = openGallery.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/api/gallery/${event.slug}`) &&
+        response.request().method() === "GET",
+    );
+    await openGallery.getByRole("button", { name: "Upload your photos" }).click();
+    await refresh;
+    await expect(openGallery.getByLabel("Your name (required)")).toBeVisible();
+    await guestPage.getByRole("button", { name: "Upload 1 photo" }).click();
+    await expect(
+      guestPage.getByText(
+        "The gallery owner now requires a name. Enter one to retry your selected photos.",
+      ),
+    ).toBeVisible();
+    await expect(
+      guestPage.getByText("Your name will be shown with your photos to other guests."),
+    ).toBeVisible();
+    const retry = guestPage.getByRole("button", { name: "Retry", exact: true });
+    await expect(retry).toBeDisabled();
+    await guestPage.getByLabel("Your name (required)").fill("Alex");
+    await expect(retry).toBeEnabled();
+    await retry.click();
+    await expect(guestPage.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+  } finally {
+    await guest.close();
+    await apiDeleteEvent(cookie, event.id);
+  }
+});

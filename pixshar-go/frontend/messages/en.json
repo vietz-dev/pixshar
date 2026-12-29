@@ -308,7 +308,8 @@
       "uploadCount": "{count, plural, one {Upload # photo} other {Upload # photos}}",
       "chooseFirst": "Choose photos to upload",
       "nameRequiredLabel": "Your name (required)",
-      "nameRequiredHelp": "The gallery owner requires a name for uploads."
+      "nameRequiredHelp": "Your name will be shown with your photos to other guests.",
+      "namePolicyChanged": "The gallery owner now requires a name. Enter one to retry your selected photos."
     },
     "tray": {
       "selectedTitle": "{count, plural, one {# photo selected} other {# photos selected}}",
