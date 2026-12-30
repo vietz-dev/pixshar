@@ -45,34 +45,55 @@ func isMissingObject(err error) bool {
 	return errors.As(err, &api) && (api.ErrorCode() == "NotFound" || api.ErrorCode() == "NoSuchKey")
 }
 
-func (a *App) getURL(ctx context.Context, key, name string) (string, error) {
+func (a *App) getURL(ctx context.Context, event, key, name string) (string, error) {
+	lifetime, expiry, err := albumGrantLifetime(ctx, a.DB, event, time.Hour)
+	if err != nil {
+		return "", err
+	}
 	in := &s3.GetObjectInput{Bucket: &a.Bucket, Key: &key}
 	if name != "" {
 		in.ResponseContentDisposition = aws.String(fmt.Sprintf("attachment; filename=%q", name))
 	}
-	request, err := a.Browser.PresignGetObject(ctx, in, s3.WithPresignExpires(time.Hour))
+	request, err := a.Browser.PresignGetObject(ctx, in, s3.WithPresignExpires(lifetime))
 	if err != nil {
+		return "", err
+	}
+	deadline, err := signedURLDeadline(request.URL, lifetime)
+	if err != nil {
+		return "", err
+	}
+	if err := checkAlbumGrantDeadline(expiry, deadline); err != nil {
 		return "", err
 	}
 	return request.URL, nil
 }
 
-func (a *App) putURL(ctx context.Context, key, contentType string, size int64) (string, time.Time, error) {
-	request, err := a.Browser.PresignPutObject(ctx, &s3.PutObjectInput{
-		Bucket: &a.Bucket, Key: &key, ContentType: &contentType, ContentLength: &size,
-	}, s3.WithPresignExpires(putLifetime))
+func (a *App) putURL(ctx context.Context, key, contentType string, size int64, lifetime time.Duration, singleUse bool) (string, time.Time, error) {
+	input := &s3.PutObjectInput{Bucket: &a.Bucket, Key: &key, ContentType: &contentType, ContentLength: &size}
+	if singleUse {
+		input.IfNoneMatch = aws.String("*")
+	}
+	request, err := a.Browser.PresignPutObject(ctx, input, s3.WithPresignExpires(lifetime))
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	link, err := url.Parse(request.URL)
+	deadline, err := signedURLDeadline(request.URL, lifetime)
 	if err != nil {
-		return "", time.Time{}, errors.New("invalid signed PUT URL")
+		return "", time.Time{}, err
+	}
+	return request.URL, deadline, nil
+}
+
+func signedURLDeadline(raw string, lifetime time.Duration) (time.Time, error) {
+	link, err := url.Parse(raw)
+	if err != nil {
+		return time.Time{}, errors.New("invalid signed URL")
 	}
 	signedAt, err := time.Parse("20060102T150405Z", link.Query().Get("X-Amz-Date"))
 	if err != nil {
-		return "", time.Time{}, errors.New("invalid signed PUT timestamp")
+		return time.Time{}, errors.New("invalid signed URL timestamp")
 	}
-	return request.URL, signedAt.Add(putLifetime), nil
+	return signedAt.Add(lifetime), nil
 }
 
 func (a *App) objectSize(ctx context.Context, key string) (int64, error) {
@@ -132,6 +153,18 @@ var (
 )
 
 func uploadFailure(err error) *web.Response {
+	switch {
+	case errors.Is(err, errAlbumInactive):
+		return jsonResponse(Object{"error": "Album is not active", "code": "ALBUM_INACTIVE"}).WithStatus(403)
+	case errors.Is(err, errAlbumQuotaFull):
+		return jsonResponse(Object{"error": "Album capacity is full", "code": "ALBUM_QUOTA_FULL"}).WithStatus(409)
+	case errors.Is(err, errAlbumStagingFull):
+		return jsonResponse(Object{"error": "Upload staging capacity is full", "code": "ALBUM_STAGING_FULL"}).WithStatus(409)
+	case errors.Is(err, errReservationMismatch):
+		return problem(409, "Upload reservation does not match")
+	case errors.Is(err, errInventoryBlocked):
+		return jsonResponse(Object{"error": "Album storage is being reconciled; please try again later", "code": "ALBUM_RECONCILING"}).WithStatus(503)
+	}
 	var rejection uploadProblem
 	if errors.As(err, &rejection) {
 		if rejection == guestNameRequired {
@@ -192,17 +225,18 @@ func InitUpload(actor string) func(*web.Request, string) *web.Response {
 		}
 		photos := make([]Object, len(input.Files))
 		err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
-			if actor == "GUEST" {
-				var required bool
-				if err := tx.QueryRow(r, `SELECT "guestNameRequired" FROM event WHERE id=$1 FOR SHARE`, id).Scan(&required); err != nil {
-					return err
-				}
-				if required && strings.TrimSpace(input.Photographer) == "" {
-					return guestNameRequired
-				}
+			albumBudget, err := lockAlbumUpload(r, tx, id)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return uploadMissing
+			}
+			if err != nil {
+				return err
+			}
+			if actor == "GUEST" && albumBudget.guestNameRequired && strings.TrimSpace(input.Photographer) == "" {
+				return guestNameRequired
 			}
 			for _, i := range order {
-				result, err := a.initUpload(r, tx, id, actor, guest, strings.TrimSpace(input.Photographer), input.Files[i])
+				result, err := a.initUpload(r, tx, id, actor, guest, strings.TrimSpace(input.Photographer), input.Files[i], albumBudget)
 				if err != nil {
 					return err
 				}
@@ -217,7 +251,8 @@ func InitUpload(actor string) func(*web.Request, string) *web.Response {
 	}
 }
 
-func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, photographer string, file uploadFile) (Object, error) {
+func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, photographer string, file uploadFile, budget albumUploadBudget) (Object, error) {
+	paidAlbum := budget.required
 	photoID, ext := ID(), imageTypes[file.ContentType]
 	canonical := stagingKey(event, photoID, ext, "")
 	_, err := tx.Exec(ctx, `INSERT INTO photo(id,"eventId","photographerName","originalKey","displayKey","thumbKey",
@@ -237,6 +272,11 @@ func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, ph
 		(p.Expected != nil && *p.Expected != file.Size) {
 		return nil, uploadMetadata
 	}
+	if paidAlbum {
+		if err := reserveOriginalWithinBudget(ctx, tx, event, p.ID, file.Size, budget.limit); err != nil {
+			return nil, err
+		}
+	}
 	if p.Status == "PROCESSED" || p.Status == "PROCESSING" || (p.Status == "PENDING" && p.Ready) {
 		return Object{"fileHash": file.Hash, "duplicate": true, "status": "DUPLICATE", "id": nil}, nil
 	}
@@ -246,26 +286,54 @@ func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, ph
 		(p.Status != "FAILED" && (p.Staging == nil || p.Expected == nil)) {
 		return nil, uploadMetadata
 	}
+	key := canonical
+	attempt := ""
+	if guest != "" || paidAlbum {
+		digest := sha256.Sum256([]byte(ID()))
+		attempt = hex.EncodeToString(digest[:])
+		binding := attempt
+		if guest != "" {
+			binding = guest + "-" + attempt
+		}
+		key = stagingKey(event, p.ID, ext, binding)
+	}
+	staging := canonical
+	if guest == "" {
+		staging = key
+	}
 	// A compatible failed legacy row is adopted only after all stored metadata agrees.
 	_, err = tx.Exec(ctx, `UPDATE photo SET native_expected_size=$2,native_upload_key=$3,
 		native_probe_at=now()+interval '30 seconds',"updatedAt"=now(),
 		attempts=CASE WHEN status='FAILED' THEN 0 ELSE attempts END,
 		"lastError"=CASE WHEN status='FAILED' THEN NULL ELSE "lastError" END,
 		native_ready_at=NULL,native_claim=NULL,native_lease_until=NULL,status='PENDING'
-		WHERE id=$1`, p.ID, file.Size, canonical)
+		WHERE id=$1`, p.ID, file.Size, staging)
 	if err != nil {
 		return nil, err
 	}
-	key := canonical
-	attempt := ""
-	if guest != "" {
-		digest := sha256.Sum256([]byte(ID()))
-		attempt = hex.EncodeToString(digest[:])
-		key = stagingKey(event, p.ID, ext, guest+"-"+attempt)
-	}
-	link, signedExpiry, err := a.putURL(ctx, key, file.ContentType, file.Size)
+	lifetime, expiry, err := albumGrantLifetime(ctx, tx, event, putLifetime)
 	if err != nil {
 		return nil, err
+	}
+	if paidAlbum {
+		if err := enqueueCleanup(ctx, tx, key, false, 16*time.Minute); err != nil {
+			return nil, err
+		}
+		if err := reserveStagingWithinBudget(ctx, tx, event, p.ID, key, file.Size, time.Now().Add(lifetime+time.Minute), budget.limit); err != nil {
+			return nil, err
+		}
+	}
+	link, signedExpiry, err := a.putURL(ctx, key, file.ContentType, file.Size, lifetime, paidAlbum)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkAlbumGrantDeadline(expiry, signedExpiry); err != nil {
+		return nil, err
+	}
+	if paidAlbum {
+		if _, err := tx.Exec(ctx, `UPDATE pixshar_staging_reservation SET grant_until=greatest(grant_until,$2) WHERE object_key=$1`, key, signedExpiry.Add(time.Minute)); err != nil {
+			return nil, err
+		}
 	}
 	if guest != "" {
 		if _, err := tx.Exec(ctx, `INSERT INTO pixshar_guest_upload(photo_id,guest,object_key,photographer_name,attempt,probe_at,expires_at,put_expires_at)
@@ -288,7 +356,7 @@ func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, ph
 			return nil, err
 		}
 	}
-	return Object{"fileHash": file.Hash, "duplicate": false, "status": "PENDING", "id": p.ID, "uploadUrl": link, "contentType": file.ContentType, "uploadToken": attempt}, nil
+	return Object{"fileHash": file.Hash, "duplicate": false, "status": "PENDING", "id": p.ID, "uploadUrl": link, "contentType": file.ContentType, "uploadToken": attempt, "singleUse": paidAlbum}, nil
 }
 
 func validStagingKey(event, photo, ext, key string) bool {
@@ -402,6 +470,9 @@ func CompleteUpload(actor string) func(*web.Request, string) *web.Response {
 			return strings.Compare(left.ID, right.ID)
 		})
 		err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+			if err := lockAlbumForUpload(r, tx, event); err != nil {
+				return err
+			}
 			for _, item := range items {
 				current, err := a.completion(r, tx, event, item.ID, guest, selection.UploadTokens[item.ID], true)
 				if err != nil {
@@ -431,6 +502,9 @@ func CompleteUpload(actor string) func(*web.Request, string) *web.Response {
 
 func (a *App) completeBatch(ctx context.Context, event string, ids []string, guest string) error {
 	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
+		if err := lockAlbumForUpload(ctx, tx, event); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT p.id,p."originalKey",p.status,p.native_upload_key,
             COALESCE(p."fileHash",''),p.native_expected_size,p.native_ready_at IS NOT NULL,
             CASE WHEN $3::text='' THEN COALESCE(p.native_upload_key,p."originalKey") ELSE
@@ -675,9 +749,9 @@ func PhotoDownload(r *web.Request, id string) *web.Response {
 	if !validPhotoObjectKey(id, photo, key) {
 		return problem(404, "Photo not found")
 	}
-	url, err := a.getURL(r, key, safeFilename(name)+"-"+safeFilename(photo)+".jpg")
+	url, err := a.getURL(r, id, key, safeFilename(name)+"-"+safeFilename(photo)+".jpg")
 	if err != nil {
-		return failure(err)
+		return uploadFailure(err)
 	}
 	return jsonResponse(Object{"url": url})
 }

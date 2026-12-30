@@ -22,6 +22,21 @@ export type ItemStatus = "uploading" | "done" | "error" | "skipped";
 
 export class GuestNameRequiredError extends Error {}
 
+export type UploadBlock = "quota" | "staging" | "reconciling" | "inactive" | "session";
+
+export class UploadBlockedError extends Error {
+  constructor(public readonly reason: UploadBlock) {
+    super(reason);
+  }
+}
+
+const UPLOAD_BLOCKS: Record<string, UploadBlock> = {
+  ALBUM_QUOTA_FULL: "quota",
+  ALBUM_STAGING_FULL: "staging",
+  ALBUM_RECONCILING: "reconciling",
+  ALBUM_INACTIVE: "inactive",
+};
+
 export interface UploadFileItem {
   uid: string;
   file: File;
@@ -83,12 +98,14 @@ function putToS3(
   file: File,
   uploadUrl: string,
   contentType: string,
+  singleUse: boolean,
   onProgress: (pct: number) => void,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", uploadUrl);
     xhr.setRequestHeader("Content-Type", contentType);
+    if (singleUse) xhr.setRequestHeader("If-None-Match", "*");
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
     };
@@ -109,6 +126,7 @@ interface InitResult {
   uploadUrl?: string;
   contentType?: string;
   uploadToken?: string;
+  singleUse?: boolean;
 }
 
 /**
@@ -174,6 +192,9 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
       for (const v of validBatch) onStatus(v.it.uid, "error");
       const error = (await res.json().catch(() => ({}))) as { code?: string };
       if (error.code === "GUEST_NAME_REQUIRED") throw new GuestNameRequiredError();
+      const block = error.code ? UPLOAD_BLOCKS[error.code] : undefined;
+      if (block) throw new UploadBlockedError(block);
+      if (res.status === 401) throw new UploadBlockedError("session");
       throw new Error("Upload init failed");
     }
     const { photos } = (await res.json()) as { photos: InitResult[] };
@@ -186,6 +207,7 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
       contentType: string;
       id: string;
       uploadToken?: string;
+      singleUse: boolean;
     }[] = [];
     photos.forEach((r, i) => {
       const v = validBatch[i];
@@ -200,6 +222,7 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
           contentType: r.contentType ?? fileContentType(v.it.file),
           id: r.id,
           uploadToken: r.uploadToken,
+          singleUse: r.singleUse ?? false,
         });
       }
     });
@@ -215,7 +238,7 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
       await Promise.allSettled(
         batch.map(async (b) => {
           try {
-            await putToS3(b.file, b.uploadUrl, b.contentType, (pct) =>
+            await putToS3(b.file, b.uploadUrl, b.contentType, b.singleUse, (pct) =>
               onStatus(b.uid, "uploading", pct),
             );
             onStatus(b.uid, "done", 100);

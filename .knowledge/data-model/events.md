@@ -37,7 +37,7 @@ The event status is retained for compatibility and does not track processing. In
 1. Owner or admin creates the event via `POST /api/events` (optionally as `DRAFT`, then publishes via `PATCH /api/events/:id`).
 2. Guests unlock a published gallery by submitting the password to `POST /api/gallery/:slug/unlock` (guest photographer name follows the gallery setting).
 3. The owner can update share settings (`slug`, `password`, `name`, `description`, `guestNameRequired`) or print a password-free QR code (`GET /api/events/:id/qr`).
-4. The event exists until explicitly deleted by its owner (`DELETE /api/events/:id`), which also deletes all photos from S3 and all associated DB rows via cascade.
+4. An owner can delete the event (`DELETE /api/events/:id`); media cleanup is queued for retry, and purchased albums retain a cleanup record until their object prefix is verified empty. Paid albums also lose access at entitlement expiry; the worker purges their media and archive records and sweeps object versions and multipart uploads. See [Album entitlements](/data-model/album-entitlements.md) for retention and backup requirements.
 
 # Citations
 

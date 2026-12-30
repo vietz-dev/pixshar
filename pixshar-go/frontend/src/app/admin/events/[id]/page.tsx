@@ -29,7 +29,11 @@ import DownloadButton from "../../../../components/DownloadButton";
 import DownloadPanel from "../../../../components/DownloadPanel";
 import AlertDialog from "@/components/AlertDialog";
 import UploadTray, { UploadItem, randomTint } from "../../../../components/UploadTray";
-import { presignedUpload } from "../../../../lib/uploadClient";
+import {
+  UploadBlockedError,
+  presignedUpload,
+  type UploadBlock,
+} from "../../../../lib/uploadClient";
 
 interface Photo {
   id: string;
@@ -55,17 +59,43 @@ interface EventDetail {
   guestNameRequired: boolean;
   createdAt: string;
   photos: Photo[];
+  accessState?: "pending" | "expired";
+}
+
+interface Entitlement {
+  originalBytes: number;
+  usedOriginalBytes: number;
+  uploadBlocked: boolean;
+  paidAt: string | null;
+  expiresAt: string | null;
+}
+
+function formatBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000;
+    unit++;
+  }
+  return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value)} ${units[unit]}`;
 }
 
 export default function EventDetailPage() {
   const t = useTranslations("admin.eventDetail");
   const tEvents = useTranslations("admin.events");
   const tCommon = useTranslations("common");
+  const tUploadBlock = useTranslations("upload.blocked");
   const params = useParams();
   const id = params.id as string;
   const router = useRouter();
   const [event, setEvent] = useState<EventDetail | null>(null);
+  const [entitlement, setEntitlement] = useState<Entitlement | null>(null);
+  const [entitlementError, setEntitlementError] = useState(false);
+  const [quotaRevision, setQuotaRevision] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
+
   const [error, setError] = useState("");
   const [uploadStatus, setUploadStatus] = useState({
     pending: 0,
@@ -92,6 +122,7 @@ export default function EventDetailPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [queue, setQueue] = useState<UploadItem[]>([]);
+  const [uploadBlock, setUploadBlock] = useState<UploadBlock | null>(null);
   const [showUpDetails, setShowUpDetails] = useState(false);
   const [uploaderName, setUploaderName] = useState("");
   const fileMapRef = useRef<Map<string, File>>(new Map());
@@ -116,7 +147,7 @@ export default function EventDetailPage() {
           router.push("/auth/login");
           return null;
         }
-        return res.json();
+        return res.ok ? res.json() : null;
       })
       .then((data) => {
         if (data) {
@@ -126,8 +157,10 @@ export default function EventDetailPage() {
               ? { ...data, guestNameRequired: saved.value }
               : data,
           );
+          setQuotaRevision((revision) => revision + 1);
         }
         setLoading(false);
+        return data;
       })
       .catch(() => setLoading(false));
   }, [id, router]);
@@ -136,9 +169,46 @@ export default function EventDetailPage() {
     fetchEvent();
   }, [fetchEvent]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`/api/events/${id}/entitlement`, { credentials: "include", signal: controller.signal })
+      .then(async (res) => {
+        if (res.status === 404) return null;
+        if (!res.ok) throw new Error("Entitlement unavailable");
+        return (await res.json()) as Entitlement;
+      })
+      .then((value) => {
+        setEntitlement(value);
+        setEntitlementError(false);
+        setNow(Date.now());
+        return value;
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setEntitlement(null);
+          setEntitlementError(true);
+        }
+      });
+    return () => controller.abort();
+  }, [id, quotaRevision, uploadStatus.pending, uploadStatus.processed, uploadStatus.failed]);
+
+  useEffect(() => {
+    if (!entitlement?.expiresAt) return;
+    const remaining = Date.parse(entitlement.expiresAt) - now;
+    if (remaining <= 0) return;
+    const timer = window.setTimeout(
+      () => {
+        setNow(Date.now());
+        fetchEvent();
+      },
+      Math.min(remaining, 2_147_483_647),
+    );
+    return () => window.clearTimeout(timer);
+  }, [entitlement?.expiresAt, now, fetchEvent]);
+
   const eventLoaded = !!event;
   useEffect(() => {
-    if (!eventLoaded) return;
+    if (!eventLoaded || event?.accessState) return;
     const es = new EventSource(`/api/upload/events/${id}/photos/status/stream`, {
       withCredentials: true,
     });
@@ -174,7 +244,7 @@ export default function EventDetailPage() {
     // Let EventSource auto-reconnect on transient drops (don't close here).
     es.onerror = () => {};
     return () => es.close();
-  }, [id, eventLoaded]);
+  }, [id, eventLoaded, event?.accessState]);
 
   // Backfill safety net: photo-new events can be missed across an SSE reconnect
   // (no replay). Whenever the processed count rises — including the snapshot the
@@ -210,6 +280,7 @@ export default function EventDetailPage() {
   }
 
   async function runUploadBatch(items: UploadItem[]) {
+    setUploadBlock(null);
     const uploadItems = items
       .map((it) => {
         const file = fileMapRef.current.get(it.id);
@@ -239,7 +310,8 @@ export default function EventDetailPage() {
           );
         },
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof UploadBlockedError) setUploadBlock(error.reason);
       // Hard failure (e.g. init rejected / insecure context) — mark anything
       // still pending as errored so the user can retry.
       setQueue((prev) =>
@@ -269,6 +341,7 @@ export default function EventDetailPage() {
   }
 
   function handleClearUpload() {
+    setUploadBlock(null);
     setQueue([]);
     fileMapRef.current.clear();
   }
@@ -564,12 +637,33 @@ export default function EventDetailPage() {
     );
   if (!event) return null;
 
-  const statusLabel =
-    event.status === "DRAFT"
-      ? t("status.draft")
-      : event.status === "READY"
-        ? t("status.ready")
-        : t("status.processing");
+  const expired =
+    event.accessState === "expired" ||
+    (!!entitlement?.expiresAt && Date.parse(entitlement.expiresAt) <= now);
+  const pending = event.accessState === "pending";
+  const inactive = expired || pending;
+  const quotaFull = !!entitlement && entitlement.usedOriginalBytes >= entitlement.originalBytes;
+  const uploadUnavailable = quotaFull || !!entitlement?.uploadBlocked;
+  const statusLabel = expired
+    ? t("quota.expired")
+    : pending
+      ? t("quota.pending")
+      : event.status === "DRAFT"
+        ? t("status.draft")
+        : event.status === "READY"
+          ? t("status.ready")
+          : t("status.processing");
+  const expiryLabel = entitlement?.expiresAt
+    ? new Intl.DateTimeFormat(undefined, {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        timeZoneName: "short",
+      }).format(new Date(entitlement.expiresAt))
+    : null;
   const hasPending = uploadStatus.pending > 0;
   const shareLink = `${typeof window !== "undefined" ? window.location.origin : ""}/gallery/${event.slug}`;
 
@@ -591,6 +685,104 @@ export default function EventDetailPage() {
     day: "numeric",
     year: "numeric",
   });
+
+  const quotaSummary = (
+    <>
+      {entitlement && (
+        <Card.Root mb="16px" bg="surface" borderColor="border" borderRadius="card">
+          <Card.Body px="16px" py="15px">
+            <Progress.Root
+              value={Math.min(
+                100,
+                (entitlement.usedOriginalBytes / entitlement.originalBytes) * 100,
+              )}
+              colorPalette={quotaFull ? "orange" : "accent"}
+            >
+              <Flex justify="space-between" align="baseline" gap="12px" wrap="wrap" mb="8px">
+                <Progress.Label fontSize="13px" fontWeight="500">
+                  {t("quota.usage")}
+                </Progress.Label>
+                <Text fontSize="13px" color="fgMuted">
+                  {t("quota.used", {
+                    used: formatBytes(entitlement.usedOriginalBytes),
+                    total: formatBytes(entitlement.originalBytes),
+                  })}
+                </Text>
+              </Flex>
+              <Progress.Track>
+                <Progress.Range />
+              </Progress.Track>
+            </Progress.Root>
+            {expiryLabel && (
+              <Text fontSize="13px" color="fgMuted" mt="10px">
+                {t("quota.endsAt", { date: expiryLabel })}
+              </Text>
+            )}
+          </Card.Body>
+        </Card.Root>
+      )}
+      {entitlementError && (
+        <Alert.Root status="warning" mb="16px" borderRadius="card">
+          <Alert.Indicator />
+          <Alert.Description>{t("quota.unavailable")}</Alert.Description>
+        </Alert.Root>
+      )}
+    </>
+  );
+
+  if (inactive) {
+    return (
+      <Box minH="100vh" bg="gray.50">
+        <Box maxW="920px" mx="auto" px={{ base: "16px", sm: "28px" }} pt="30px" pb="48px">
+          <Button
+            onClick={() => router.push("/admin")}
+            variant="plain"
+            p="0"
+            mb="20px"
+            color="fgMuted"
+          >
+            {t("backToEvents")}
+          </Button>
+          <Flex justify="space-between" align="flex-start" gap="16px" wrap="wrap" mb="22px">
+            <Box>
+              <Flex align="center" gap="11px" wrap="wrap">
+                <Heading as="h1" fontSize="26px" fontWeight="600" m="0">
+                  {event.name}
+                </Heading>
+                <Badge colorPalette="gray" variant="subtle" borderRadius="pill">
+                  {statusLabel}
+                </Badge>
+              </Flex>
+              <Text fontSize="14px" color="fgMuted" mt="7px">
+                {tEvents("eventDate", { date: eventDate })}
+              </Text>
+            </Box>
+            <Button
+              onClick={handleDeleteEvent}
+              variant="outline"
+              borderColor="red.200"
+              color="danger"
+              borderRadius="control"
+            >
+              {tCommon("delete")}
+            </Button>
+          </Flex>
+          {quotaSummary}
+          <Alert.Root status={expired ? "warning" : "info"} mb="16px" borderRadius="card">
+            <Alert.Indicator />
+            <Alert.Description>
+              {expired ? t("quota.expiredDescription") : t("quota.pendingDescription")}
+            </Alert.Description>
+          </Alert.Root>
+          {error && (
+            <Text fontSize="13px" color="danger" mt="12px">
+              {error}
+            </Text>
+          )}
+        </Box>
+      </Box>
+    );
+  }
 
   return (
     <>
@@ -720,6 +912,8 @@ export default function EventDetailPage() {
               </Button>
             </Flex>
           </Flex>
+
+          {quotaSummary}
 
           {event.status === "DRAFT" && (
             <Alert.Root status="info" mb="16px" borderRadius="card">
@@ -1169,8 +1363,16 @@ export default function EventDetailPage() {
             </Alert.Root>
           )}
 
+          {uploadUnavailable && (
+            <Alert.Root status="warning" mb="16px" borderRadius="card">
+              <Alert.Indicator />
+              <Alert.Description>
+                {quotaFull ? t("quota.full") : t("quota.reconciling")}
+              </Alert.Description>
+            </Alert.Root>
+          )}
           {/* Photographer name (optional) */}
-          <Field.Root mb="10px">
+          <Field.Root mb="10px" hidden={uploadUnavailable}>
             <Field.Label fontSize="13px" fontWeight="500" color="gray.600" mb="6px">
               {t("upload.photographerNameLabel")}
             </Field.Label>
@@ -1187,6 +1389,7 @@ export default function EventDetailPage() {
 
           {/* Upload zone */}
           <Box
+            hidden={uploadUnavailable}
             onClick={() => fileInputRef.current?.click()}
             borderWidth="1.5px"
             borderStyle="dashed"
@@ -1203,10 +1406,14 @@ export default function EventDetailPage() {
           >
             <chakra.input
               type="file"
+              disabled={uploadUnavailable}
               accept="image/*"
               multiple
               ref={fileInputRef}
-              onChange={(e) => handleUpload(e.target.files)}
+              onChange={(e) => {
+                handleUpload(e.currentTarget.files);
+                e.currentTarget.value = "";
+              }}
               display="none"
             />
             <Flex
@@ -1244,6 +1451,13 @@ export default function EventDetailPage() {
               {t("upload.hint")}
             </Text>
           </Box>
+
+          {uploadBlock && !uploadUnavailable && (
+            <Alert.Root status="warning" mb="12px" borderRadius="card">
+              <Alert.Indicator />
+              <Alert.Description>{tUploadBlock(uploadBlock)}</Alert.Description>
+            </Alert.Root>
+          )}
 
           {/* Upload tray */}
           {queue.length > 0 && (

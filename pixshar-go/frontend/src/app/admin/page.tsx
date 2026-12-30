@@ -13,6 +13,7 @@ interface EventItem {
   name: string;
   description: string | null;
   status: string;
+  accessState?: "pending" | "expired" | null;
   createdAt: string;
   _count: { photos: number };
 }
@@ -30,6 +31,7 @@ const COVER_COUNT = 12;
 export default function AdminPage() {
   const t = useTranslations("admin");
   const tCommon = useTranslations("common");
+  const tQuota = useTranslations("admin.eventDetail.quota");
   const [events, setEvents] = useState<EventItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<{ name?: string | null; email?: string; role?: string } | null>(
@@ -258,7 +260,13 @@ export default function AdminPage() {
                   position="absolute"
                   top="11px"
                   right="11px"
-                  colorPalette={EVENT_STATUS_PALETTE[ev.status] ?? "gray"}
+                  colorPalette={
+                    ev.accessState === "pending"
+                      ? "orange"
+                      : ev.accessState === "expired"
+                        ? "gray"
+                        : (EVENT_STATUS_PALETTE[ev.status] ?? "gray")
+                  }
                   variant="subtle"
                   h="24px"
                   px="10px"
@@ -269,7 +277,7 @@ export default function AdminPage() {
                   backdropFilter="blur(6px)"
                 >
                   <Box w="6px" h="6px" borderRadius="50%" bg="colorPalette.solid" />
-                  {statusLabel(ev.status)}
+                  {ev.accessState ? tQuota(ev.accessState) : statusLabel(ev.status)}
                 </Badge>
               </Box>
               <Card.Body px="16px" pt="15px" pb="16px">
@@ -302,32 +310,34 @@ export default function AdminPage() {
                     </svg>
                     {t("events.photos", { count: ev._count.photos })}
                   </Flex>
-                  <Flex
-                    as="span"
-                    align="center"
-                    gap="4px"
-                    fontSize="13px"
-                    fontWeight="500"
-                    color="accent"
-                    cursor="pointer"
-                    _hover={{ textDecoration: "underline" }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      router.push(`/gallery/${ev.slug}`);
-                    }}
-                  >
-                    {t("events.viewGallery")}
-                    <svg
-                      width="13"
-                      height="13"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.2"
+                  {!ev.accessState && (
+                    <Flex
+                      as="span"
+                      align="center"
+                      gap="4px"
+                      fontSize="13px"
+                      fontWeight="500"
+                      color="accent"
+                      cursor="pointer"
+                      _hover={{ textDecoration: "underline" }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        router.push(`/gallery/${ev.slug}`);
+                      }}
                     >
-                      <path d="M7 17 17 7M9 7h8v8"></path>
-                    </svg>
-                  </Flex>
+                      {t("events.viewGallery")}
+                      <svg
+                        width="13"
+                        height="13"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                      >
+                        <path d="M7 17 17 7M9 7h8v8"></path>
+                      </svg>
+                    </Flex>
+                  )}
                 </Flex>
               </Card.Body>
             </Card.Root>

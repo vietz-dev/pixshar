@@ -43,6 +43,7 @@ case "${1:-}" in
         -w /test --entrypoint /test/worker.test "$image" -test.v -test.run '^TestApprovedLargePhotosProduceDisplayAndThumbnail$'
     ;;
   journeys)
+    export PIXSHAR_TEST_BROWSER_RUN="$output/browser-results"
     "$output/pixshar" pixshar:migrate
     "$output/pixshar" pixshar:seed
     "$output/pixshar" pixshar:work >"$output/pixshar-worker.log" 2>&1 & worker=$!
@@ -63,6 +64,23 @@ case "${1:-}" in
     "$output/pixshar" serve >"$output/pixshar-web.log" 2>&1 & web=$!
     ready
     bun run test:e2e
+    kill "$web"
+    wait "$web" || true
+    export PIXSHAR_HOSTED_MODE=true PIXSHAR_PAID_ALBUMS_ENABLED=true PIXSHAR_MANUAL_ALBUM_ACTIVATION_ENABLED=false PIXSHAR_MAIL_OUTBOX_DIR="$output/mail-outbox"
+    "$output/pixshar" serve >"$output/pixshar-web.log" 2>&1 & web=$!
+    ready
+    bun run test tests/api/album-entitlements.test.ts
+    kill "$web"
+    wait "$web" || true
+    "$output/pixshar" serve >"$output/pixshar-web.log" 2>&1 & web=$!
+    ready
+    bun run test:e2e tests/e2e/paid-album-quota.spec.ts
+    kill "$web"
+    wait "$web" || true
+    export PIXSHAR_MANUAL_ALBUM_ACTIVATION_ENABLED=true
+    "$output/pixshar" serve >"$output/pixshar-web.log" 2>&1 & web=$!
+    ready
+    bun run test tests/api/album-entitlements.test.ts
     ;;
   helm)
     secrets=(--set secrets.appKey=test --set secrets.betterAuthSecret=test --set secrets.adminPassword=test --set secrets.s3AccessKey=test --set secrets.s3SecretKey=test --set secrets.galleryEncryptionKey=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef)

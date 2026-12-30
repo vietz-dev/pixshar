@@ -132,6 +132,18 @@
       "createFailed": "Event konnte nicht erstellt werden"
     },
     "eventDetail": {
+      "quota": {
+        "usage": "Speicher belegt oder reserviert",
+        "used": "{used} von {total}",
+        "endsAt": "Laufzeit endet am {date}",
+        "expired": "Abgelaufen",
+        "pending": "Zahlung ausstehend",
+        "expiredDescription": "Dieses Album ist abgelaufen. Fotos und Downloads sind nicht mehr verfügbar.",
+        "pendingDescription": "Dieses Album ist erst nach bestätigter Zahlung verfügbar.",
+        "full": "Der Speicher ist voll. Lösche Fotos oder warte, bis Reservierungen freigegeben werden.",
+        "reconciling": "Der Speicher wird geprüft. Versuche den Upload später erneut.",
+        "unavailable": "Der Speicherstand konnte nicht geladen werden. Lade die Seite erneut."
+      },
       "backToEvents": "Zurück zu Events",
       "preview": "Vorschau",
       "shareGallery": "Galerie teilen",
@@ -295,6 +307,13 @@
     }
   },
   "upload": {
+    "blocked": {
+      "quota": "Für diese Fotos ist nicht genug Albumspeicher frei. Schaffe Platz oder bitte die Person, der das Album gehört, um Hilfe.",
+      "staging": "Der Upload-Speicher ist vorübergehend voll. Bitte versuche es später erneut.",
+      "reconciling": "Der Albumspeicher wird überprüft. Bitte versuche es später erneut.",
+      "inactive": "In dieses Album können derzeit keine Fotos hochgeladen werden.",
+      "session": "Deine Sitzung ist abgelaufen oder dieses Album ist nicht mehr verfügbar."
+    },
     "modal": {
       "title": "Fotos teilen",
       "subtitle": "Füge deine Fotos zu {galleryName} hinzu.",

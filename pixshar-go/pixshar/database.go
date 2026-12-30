@@ -47,7 +47,59 @@ func (a *App) Migrate(ctx context.Context) error {
             ALTER TABLE "user" ADD COLUMN IF NOT EXISTS native_role text NOT NULL DEFAULT 'ADMIN';
             ALTER TABLE event ADD COLUMN IF NOT EXISTS native_gallery_password_version bigint NOT NULL DEFAULT 0;
             ALTER TABLE event ADD COLUMN IF NOT EXISTS "guestNameRequired" boolean NOT NULL DEFAULT false;
+            ALTER TABLE event ADD COLUMN IF NOT EXISTS native_entitlement_required boolean NOT NULL DEFAULT false;
             CREATE INDEX IF NOT EXISTS pixshar_event_owner_created ON event("createdById", "createdAt" DESC);
+            CREATE TABLE IF NOT EXISTS pixshar_album_purchase (
+                id text PRIMARY KEY,
+                event_id text UNIQUE REFERENCES event(id) ON DELETE SET NULL,
+                offer_id text NOT NULL, offer_version integer NOT NULL CHECK (offer_version > 0),
+                currency text NOT NULL CHECK (currency = 'EUR'), gross_cents integer NOT NULL CHECK (gross_cents > 0),
+                original_bytes bigint NOT NULL CHECK (original_bytes > 0), term_days integer NOT NULL CHECK (term_days IN (90,365)),
+                created_at timestamptz NOT NULL DEFAULT now(), paid_at timestamptz, expires_at timestamptz,
+                CHECK ((paid_at IS NULL AND expires_at IS NULL) OR
+                    (paid_at IS NOT NULL AND expires_at = paid_at + term_days * interval '24 hours'))
+            );
+            ALTER TABLE pixshar_album_purchase ADD COLUMN IF NOT EXISTS purge_started_at timestamptz,
+                ADD COLUMN IF NOT EXISTS purge_next_at timestamptz, ADD COLUMN IF NOT EXISTS purge_completed_at timestamptz,
+                ADD COLUMN IF NOT EXISTS deleted_album_prefix text;
+            CREATE INDEX IF NOT EXISTS pixshar_album_purge_due ON pixshar_album_purchase(expires_at,purge_next_at)
+                WHERE paid_at IS NOT NULL AND purge_completed_at IS NULL;
+            ALTER TABLE pixshar_album_purchase ADD COLUMN IF NOT EXISTS inventory_next_at timestamptz NOT NULL DEFAULT now(),
+                ADD COLUMN IF NOT EXISTS inventory_checked_at timestamptz,
+                ADD COLUMN IF NOT EXISTS inventory_original_bytes bigint NOT NULL DEFAULT 0,
+                ADD COLUMN IF NOT EXISTS inventory_object_bytes bigint NOT NULL DEFAULT 0,
+                ADD COLUMN IF NOT EXISTS inventory_multipart_bytes bigint NOT NULL DEFAULT 0,
+                ADD COLUMN IF NOT EXISTS inventory_drift_count integer NOT NULL DEFAULT 0,
+                ADD COLUMN IF NOT EXISTS inventory_blocked boolean NOT NULL DEFAULT false;
+            CREATE INDEX IF NOT EXISTS pixshar_album_inventory_due ON pixshar_album_purchase(inventory_next_at)
+                WHERE paid_at IS NOT NULL AND purge_completed_at IS NULL;
+            CREATE TABLE IF NOT EXISTS pixshar_album_activation (
+                purchase_id text PRIMARY KEY REFERENCES pixshar_album_purchase(id) ON DELETE RESTRICT,
+                method text NOT NULL, reference text NOT NULL,
+                verified_by text REFERENCES "user"(id) ON DELETE SET NULL, activated_at timestamptz NOT NULL,
+                UNIQUE(method,reference)
+            );
+            CREATE TABLE IF NOT EXISTS pixshar_album_reminder (
+                purchase_id text NOT NULL REFERENCES pixshar_album_purchase(id) ON DELETE CASCADE,
+                days_before integer NOT NULL CHECK (days_before IN (30,7,1)), due_at timestamptz NOT NULL,
+                next_attempt_at timestamptz NOT NULL, sent_at timestamptz, claim text, lease_until timestamptz,
+                attempts integer NOT NULL DEFAULT 0, PRIMARY KEY(purchase_id,days_before)
+            );
+            CREATE INDEX IF NOT EXISTS pixshar_album_reminder_due ON pixshar_album_reminder(next_attempt_at)
+                WHERE sent_at IS NULL;
+            CREATE TABLE IF NOT EXISTS pixshar_original_reservation (
+                photo_id text PRIMARY KEY REFERENCES photo(id) ON DELETE CASCADE,
+                event_id text NOT NULL REFERENCES event(id) ON DELETE CASCADE,
+                bytes bigint NOT NULL CHECK (bytes > 0)
+            );
+            ALTER TABLE pixshar_original_reservation ADD COLUMN IF NOT EXISTS reconcile_after timestamptz NOT NULL DEFAULT now();
+            CREATE INDEX IF NOT EXISTS pixshar_original_reservation_event ON pixshar_original_reservation(event_id);
+            -- Deletion of an album cannot revoke a signed PUT; retain these rows until the sweep.
+            CREATE TABLE IF NOT EXISTS pixshar_staging_reservation (
+                object_key text PRIMARY KEY, event_id text NOT NULL, photo_id text NOT NULL,
+                bytes bigint NOT NULL CHECK (bytes > 0), grant_until timestamptz NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS pixshar_staging_reservation_event ON pixshar_staging_reservation(event_id);
             DROP INDEX IF EXISTS pixshar_verification_identifier_key;
             DELETE FROM verification a USING verification b
                 WHERE a.identifier=b.identifier AND (a.identifier LIKE 'verify-email:%' OR a.identifier LIKE 'reset-password:%')

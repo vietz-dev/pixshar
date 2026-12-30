@@ -3,6 +3,7 @@ package pixshar
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"maps"
 	"reflect"
 	"sync"
@@ -176,6 +177,9 @@ func live(r *web.Request, id string, release func(), poll bool, step func(func(w
 				return nil
 			}
 			changed, err := step(send)
+			if errors.Is(err, errAlbumInactive) {
+				return nil
+			}
 			if err != nil {
 				return err
 			}
@@ -211,7 +215,11 @@ func liveAuthorized(r *web.Request, id string) bool {
 	}
 	var owner string
 	err = a.DB.QueryRow(r, `SELECT "createdById" FROM event WHERE id=$1`, id).Scan(&owner)
-	return err == nil && admin.ID == owner
+	if err != nil || admin.ID != owner {
+		return false
+	}
+	active, _, err := albumAccess(r, a.DB, id)
+	return err == nil && active
 }
 
 func PhotoStream(r *web.Request, id string) *web.Response {
@@ -253,7 +261,7 @@ func PhotoStream(r *web.Request, id string) *web.Response {
 				if !validPhotoObjectKey(id, photo["id"].(string), key) {
 					return nil, nil
 				}
-				url, err := From(r).getURL(r, key, "")
+				url, err := From(r).getURL(r, id, key, "")
 				if err != nil {
 					return nil, err
 				}
@@ -298,7 +306,7 @@ func ArchiveStream(r *web.Request, id string) *web.Response {
 			return nil, nil
 		}
 		if guest {
-			current, err = signGuestArchives(r, current)
+			current, err = signGuestArchives(r, id, current)
 			if err != nil {
 				return nil, err
 			}

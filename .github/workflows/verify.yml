@@ -86,6 +86,15 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+      - name: Keep browser failure evidence
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pixshar-test-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.PIXSHAR_CI_OUTPUT }}/browser-results/results
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Keep worker log
         if: failure()
         continue-on-error: true

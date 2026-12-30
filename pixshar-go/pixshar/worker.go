@@ -26,6 +26,8 @@ import (
 
 var invalidImage = errors.New("invalid or oversized original")
 
+const incompleteUploadMessage = "Upload did not complete"
+
 type photoClaim struct {
 	ID, Event, Source, Original, Token, Hash string
 	Staged                                   bool
@@ -71,6 +73,12 @@ func (a *App) Work(ctx context.Context) error {
 	run(100*time.Second, a.probeUploads)
 	run(100*time.Second, a.probeGuestUploads)
 	run(100*time.Second, a.cleanObjects)
+	run(100*time.Second, a.releaseAbandonedReservation)
+	run(100*time.Second, a.purgeExpiredAlbum)
+	run(100*time.Second, a.purgeDeletedAlbum)
+	run(100*time.Second, a.sendAlbumReminder)
+	run(100*time.Second, a.reconcileAlbumInventory)
+	run(100*time.Second, a.reconcileDeletedAlbumInventory)
 	run(0, a.workArchive)
 	workers.Wait()
 	return nil
@@ -82,6 +90,9 @@ func (a *App) claimPhoto(ctx context.Context) (photoClaim, error) {
         SELECT id FROM photo
         WHERE native_ready_at<=now() AND (
             status='PENDING' OR (status='PROCESSING' AND native_lease_until<=now()))
+        AND EXISTS (SELECT 1 FROM event e WHERE e.id=photo."eventId" AND
+            (NOT e.native_entitlement_required OR EXISTS (SELECT 1 FROM pixshar_album_purchase p
+                WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp() AND NOT p.inventory_blocked)))
         ORDER BY native_ready_at,id FOR UPDATE SKIP LOCKED LIMIT 1
         )
         UPDATE photo p SET status='PROCESSING',native_claim=$1,native_lease_until=now()+interval '2 minutes',
@@ -102,11 +113,18 @@ func (a *App) workPhoto(ctx context.Context) error {
 		failCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		a.count(`pixshar_worker_jobs_total{job="photo",result="failure"}`)
-		_, updateErr := a.DB.Exec(failCtx, `UPDATE photo SET status=CASE WHEN $4 THEN 'FAILED' ELSE 'PENDING' END,
+		terminal := errors.Is(err, invalidImage)
+		updateErr := pgx.BeginFunc(failCtx, a.DB, func(tx pgx.Tx) error {
+			tag, updateErr := tx.Exec(failCtx, `UPDATE photo SET status=CASE WHEN $4 THEN 'FAILED' ELSE 'PENDING' END,
             native_claim=NULL,native_lease_until=NULL,
             native_ready_at=CASE WHEN $4 THEN NULL ELSE now()+least(attempts,150)*interval '2 seconds' END,
             "lastError"=$3,"updatedAt"=now()
-            WHERE id=$1 AND native_claim=$2 AND native_lease_until>now()`, claim.ID, claim.Token, err.Error(), errors.Is(err, invalidImage))
+            WHERE id=$1 AND native_claim=$2 AND native_lease_until>now()`, claim.ID, claim.Token, err.Error(), terminal)
+			if updateErr != nil || tag.RowsAffected() == 0 || !terminal || !claim.Staged {
+				return updateErr
+			}
+			return enqueueCleanup(failCtx, tx, claim.Source, false, 16*time.Minute)
+		})
 		return errors.Join(err, updateErr)
 	}
 	a.count(`pixshar_worker_jobs_total{job="photo",result="success"}`)
@@ -215,10 +233,10 @@ func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
 		size += info.Size()
 	}
 	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
-		var event string
-		if err := tx.QueryRow(ctx, "SELECT id FROM event WHERE id=$1 FOR UPDATE", claim.Event).Scan(&event); err != nil {
+		if err := lockAlbumForUpload(ctx, tx, claim.Event); err != nil {
 			return err
 		}
+		var event string
 		err := tx.QueryRow(ctx, `UPDATE photo SET status='PROCESSED',native_claim=NULL,native_lease_until=NULL,native_ready_at=NULL,
           "originalKey"=$3,"displayKey"=$4,"thumbKey"=$5,"sizeBytes"=$6,"placeholderDataUrl"=$7,"lastError"=NULL,"updatedAt"=now()
           WHERE id=$1 AND native_claim=$2 AND native_lease_until>clock_timestamp() RETURNING "eventId"`,
@@ -434,14 +452,17 @@ func (a *App) probeUploads(ctx context.Context) error {
         AND COALESCE("fileHash",'')=$7 AND native_expected_size IS NOT DISTINCT FROM $8`
 	args := []any{photo.ID, updated, lease, putExpiry, photo.Original, photo.Staging, photo.Hash, photo.Expected}
 	if err == nil {
-		_, err = a.DB.Exec(finish, `UPDATE photo SET native_ready_at=now() `+claimFilter, args...)
+		_, err = a.DB.Exec(finish, `UPDATE photo SET native_ready_at=now() `+claimFilter+`
+			AND EXISTS (SELECT 1 FROM event e WHERE e.id=photo."eventId" AND
+				(NOT e.native_entitlement_required OR EXISTS (SELECT 1 FROM pixshar_album_purchase p
+					WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp() AND NOT p.inventory_blocked)))`, args...)
 		return err
 	}
 	var rejected uploadProblem
 	if errors.As(err, &rejected) {
-		tag, err := a.DB.Exec(finish, `UPDATE photo SET status='FAILED',"lastError"='Upload did not complete',"updatedAt"=now() `+
+		tag, err := a.DB.Exec(finish, `UPDATE photo SET status='FAILED',"lastError"=$10,"updatedAt"=now() `+
 			claimFilter+` AND COALESCE(native_put_expires_at,"updatedAt"+interval '15 minutes 30 seconds')+interval '1 minute'<=$9
-            AND NOT EXISTS (SELECT 1 FROM pixshar_guest_upload g WHERE g.photo_id=photo.id)`, append(args, observedAt)...)
+            AND NOT EXISTS (SELECT 1 FROM pixshar_guest_upload g WHERE g.photo_id=photo.id)`, append(args, observedAt, incompleteUploadMessage)...)
 		if err != nil || tag.RowsAffected() != 0 {
 			return err
 		}
@@ -462,6 +483,10 @@ func (a *App) cleanObjects(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		deferred, err := deferStagingCleanup(ctx, tx, key, prefix)
+		if err != nil || deferred {
+			return err
+		}
 		if prefix {
 			err = a.deletePrefix(ctx, key)
 		} else {
@@ -470,9 +495,47 @@ func (a *App) cleanObjects(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `DELETE FROM pixshar_staging_reservation
+			WHERE (NOT $2 AND object_key=$1) OR ($2 AND left(object_key,length($1))=$1)`, key, prefix); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, "DELETE FROM pixshar_object_cleanup WHERE key=$1 AND prefix=$2", key, prefix)
 		return err
 	})
+}
+
+func deferStagingCleanup(ctx context.Context, tx pgx.Tx, key string, prefix bool) (bool, error) {
+	rows, err := tx.Query(ctx, `SELECT s.grant_until,clock_timestamp(),
+		EXISTS(SELECT 1 FROM photo p WHERE p.id=s.photo_id AND p.status IN ('PENDING','PROCESSING') AND p.native_upload_key=s.object_key)
+		FROM pixshar_staging_reservation s
+		WHERE (NOT $2 AND s.object_key=$1) OR ($2 AND left(s.object_key,length($1))=$1)
+		ORDER BY s.object_key FOR UPDATE OF s`, key, prefix)
+	if err != nil {
+		return false, err
+	}
+	var deferUntil time.Time
+	for rows.Next() {
+		var grantUntil, now time.Time
+		var inUse bool
+		if err := rows.Scan(&grantUntil, &now, &inUse); err != nil {
+			rows.Close()
+			return false, err
+		}
+		if grantUntil.After(now) && grantUntil.After(deferUntil) {
+			deferUntil = grantUntil
+		}
+		if inUse && now.Add(time.Minute).After(deferUntil) {
+			deferUntil = now.Add(time.Minute)
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil || deferUntil.IsZero() {
+		return false, err
+	}
+	_, err = tx.Exec(ctx, `UPDATE pixshar_object_cleanup SET scheduled_at=greatest(scheduled_at,$3)
+		WHERE key=$1 AND prefix=$2`, key, prefix, deferUntil)
+	return true, err
 }
 
 func (a *App) publishOriginal(ctx context.Context, key, path, mediaType, digest string) error {

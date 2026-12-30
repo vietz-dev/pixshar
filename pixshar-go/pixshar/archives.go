@@ -68,6 +68,9 @@ func ensureDisplay(r *web.Request, id string) error {
 	_, err := a.DB.Exec(r, `INSERT INTO download_job(id,"eventId",quality,status,"debounceUntil","debounceStartedAt","createdAt","updatedAt")
         SELECT $1,$2,'DISPLAY','DEBOUNCING',now()+make_interval(secs=>$3),now(),now(),now()
         WHERE NOT EXISTS (SELECT 1 FROM download_job WHERE "eventId"=$2 AND quality='DISPLAY')
+          AND EXISTS (SELECT 1 FROM event e WHERE e.id=$2 AND
+              (NOT e.native_entitlement_required OR EXISTS (SELECT 1 FROM pixshar_album_purchase p
+                  WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp())))
           AND pg_try_advisory_xact_lock(hashtextextended($2, 68423991))
         ON CONFLICT("eventId",quality) DO NOTHING`, ID(), id, a.Debounce.Seconds())
 	return err
@@ -89,7 +92,7 @@ func guestArchiveState(r *web.Request, id string) (Object, error) {
 	return value, nil
 }
 
-func signGuestArchives(r *web.Request, state Object) (Object, error) {
+func signGuestArchives(r *web.Request, event string, state Object) (Object, error) {
 	value := maps.Clone(state)
 	variants := make(Object)
 	for quality, raw := range state["variants"].(Object) {
@@ -106,7 +109,7 @@ func signGuestArchives(r *web.Request, state Object) (Object, error) {
 			if len(parts) > 1 {
 				name = fmt.Sprintf("%s-part-%d-of-%d.zip", base, part["index"].(int), len(parts))
 			}
-			url, err := From(r).getURL(r, part["url"].(string), name)
+			url, err := From(r).getURL(r, event, part["url"].(string), name)
 			if err != nil {
 				return nil, err
 			}
@@ -128,7 +131,7 @@ func guestArchives(r *web.Request, id string) (Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	return signGuestArchives(r, state)
+	return signGuestArchives(r, id, state)
 }
 
 func archiveVariant(r *web.Request, id, quality string) (Object, error) {
@@ -205,7 +208,7 @@ func GuestArchives(r *web.Request, id string) *web.Response {
 	}
 	value, err := guestArchives(r, id)
 	if err != nil {
-		return failure(err)
+		return uploadFailure(err)
 	}
 	return jsonResponse(value)
 }
@@ -213,6 +216,9 @@ func GuestArchives(r *web.Request, id string) *web.Response {
 func QueueArchives(rebuild bool) func(*web.Request, string) *web.Response {
 	return func(r *web.Request, id string) *web.Response {
 		err := pgx.BeginFunc(r, From(r).DB, func(tx pgx.Tx) error {
+			if err := lockAlbumForMedia(r, tx, id); err != nil {
+				return err
+			}
 			var job string
 			err := tx.QueryRow(r, `UPDATE download_job SET status='QUEUED',"queuedAt"=now(),native_claim=NULL,native_lease_until=NULL,
                 native_revision=native_revision+1,"updatedAt"=now(),"failureReason"=NULL
@@ -228,18 +234,24 @@ func QueueArchives(rebuild bool) func(*web.Request, string) *web.Response {
 			return err
 		})
 		if err != nil {
-			return failure(err)
+			return uploadFailure(err)
 		}
 		return jsonResponse(Object{"success": true})
 	}
 }
 
 func CancelArchives(r *web.Request, id string) *web.Response {
-	_, err := From(r).DB.Exec(r, `UPDATE download_job SET status='CANCELLED',native_revision=native_revision+1,
-        native_claim=NULL,native_lease_until=NULL,"updatedAt"=now() WHERE "eventId"=$1 AND quality=$2::text::"ArchiveQuality"
-        AND status IN ('DEBOUNCING','QUEUED','BUILDING')`, id, quality(r))
+	err := pgx.BeginFunc(r, From(r).DB, func(tx pgx.Tx) error {
+		if err := lockAlbumForMedia(r, tx, id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(r, `UPDATE download_job SET status='CANCELLED',native_revision=native_revision+1,
+			native_claim=NULL,native_lease_until=NULL,"updatedAt"=now() WHERE "eventId"=$1 AND quality=$2::text::"ArchiveQuality"
+			AND status IN ('DEBOUNCING','QUEUED','BUILDING')`, id, quality(r))
+		return err
+	})
 	if err != nil {
-		return failure(err)
+		return uploadFailure(err)
 	}
 	return jsonResponse(Object{"success": true})
 }

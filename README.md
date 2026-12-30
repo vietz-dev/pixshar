@@ -12,7 +12,7 @@ The application is a standalone Laravel Go binary. Its React frontend and Postgr
 
 For `APP_KEY`, prefix a randomly generated 32-byte base64 value with `base64:`. Keep it stable across restarts and replicas. Set `APP_URL` to the exact public application origin. Use HTTPS and set `PIXSHAR_SECURE_COOKIES=true` outside local development.
 
-Compose uses PostgreSQL and Silo, a MinIO-compatible S3 server, with persistent volumes. Back up an existing MinIO volume before upgrading. The browser must be able to reach `S3_PUBLIC_ENDPOINT`; it may differ from the internal `S3_ENDPOINT`. Configure the bucket's CORS policy to allow the application origin to use GET, HEAD and PUT. Do not make the bucket public: signed URLs provide access. Older Compose versions enabled anonymous bucket reads; this upgrade does not remove an existing bucket policy, so review it before relying on gallery privacy.
+Compose uses PostgreSQL and Silo, a MinIO-compatible S3 server, with persistent volumes. Back up an existing MinIO volume before upgrading. The browser must be able to reach `S3_PUBLIC_ENDPOINT`; it may differ from the internal `S3_ENDPOINT`. Configure the bucket's CORS policy to allow the application origin to use GET, HEAD and PUT and to send the `If-None-Match` header for paid uploads. Do not make the bucket public: signed URLs provide access. Older Compose versions enabled anonymous bucket reads; this upgrade does not remove an existing bucket policy, so review it before relying on gallery privacy.
 
 ## Build and run the binary
 
@@ -34,6 +34,8 @@ The build script generates `pixshar-go/resources/public/build` before Go compile
 ## Hosted opt-in mode
 
 By default (`PIXSHAR_HOSTED_MODE=false`), Pixshar runs in single-admin self-hosted mode with public sign-up and password reset disabled. Setting `PIXSHAR_HOSTED_MODE=true` enables email-verified album owner sign-up (`/auth/signup`, where owners choose their first password after opening the verification link on any device, with non-mutating link-preview checks) and password recovery (`/auth/forgot-password`), with strict per-owner album isolation and draft/publish share controls. Hosted mode fails closed unless a mail transport is configured: either SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, with `SMTP_TLS=true` required for non-local hosts) or `PIXSHAR_MAIL_OUTBOX_DIR` for local testing. Turning `PIXSHAR_HOSTED_MODE` back off immediately rejects owner sign-in and active owner sessions while hosted mode is disabled (without deleting stored session rows) while preserving seeded admin and guest gallery access.
+
+Paid album creation and manual payment attestation are separately disabled by default. Review [paid album operations](docs/paid-albums.md), including payment verification, storage permissions, seven-day cleanup and backup retention, before enabling them.
 
 ## Existing installations
 
