@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   signInAdmin,
   authedFetch,
@@ -139,6 +139,43 @@ describe("Photo Upload", () => {
         expect(res.status).toBe(200);
         const body = (await res.json()) as { photos: unknown[] };
         expect(body.photos).toHaveLength(1);
+      });
+    });
+  });
+
+  // Source: bug report, one guest's upload starts used up every other guest's allowance.
+  describe("Given two guests who each unlocked the same gallery", () => {
+    describe("When one of them has used up their upload starts for the minute", () => {
+      it("Then only that guest is refused", async () => {
+        const party = await createEvent(adminCookie, { password: "upload-pass" });
+        try {
+          const alice = await unlockGallery(party.slug, "upload-pass");
+          const ben = await unlockGallery(party.slug, "upload-pass");
+          const start = async (cookie: string) => {
+            const res = await fetch(`${API}/api/gallery/${party.slug}/upload/init`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Cookie: cookie },
+              body: JSON.stringify({
+                files: [
+                  {
+                    fileName: "party.jpg",
+                    ext: "jpg",
+                    contentType: "image/jpeg",
+                    size: 64,
+                    fileHash: sha256(randomBytes(64)),
+                  },
+                ],
+              }),
+            });
+            return res.status;
+          };
+
+          for (let i = 0; i < 50; i++) expect(await start(alice)).toBe(200);
+          expect(await start(alice)).toBe(429);
+          expect(await start(ben)).toBe(200);
+        } finally {
+          await deleteEvent(adminCookie, party.id);
+        }
       });
     });
   });
