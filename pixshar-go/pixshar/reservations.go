@@ -1,0 +1,105 @@
+package pixshar
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+var (
+	errAlbumInactive       = errors.New("album is not active")
+	errAlbumQuotaFull      = errors.New("album capacity is full")
+	errAlbumStagingFull    = errors.New("album staging capacity is full")
+	errReservationMismatch = errors.New("upload reservation does not match")
+)
+
+// The event lock serializes every reservation against deletion and other uploads.
+func lockAlbumBudget(ctx context.Context, tx pgx.Tx, event string) (int64, error) {
+	var limit int64
+	err := tx.QueryRow(ctx, `SELECT p.original_bytes FROM event e JOIN pixshar_album_purchase p ON p.event_id=e.id
+		WHERE e.id=$1 AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp() FOR UPDATE OF e`, event).Scan(&limit)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, errAlbumInactive
+	}
+	return limit, err
+}
+
+func reserveOriginal(ctx context.Context, tx pgx.Tx, event, photo string, size int64) error {
+	if size <= 0 || size > maxPhotoBytes {
+		return errReservationMismatch
+	}
+	limit, err := lockAlbumBudget(ctx, tx, event)
+	if err != nil {
+		return err
+	}
+	var photoEvent string
+	if err := tx.QueryRow(ctx, `SELECT "eventId" FROM photo WHERE id=$1`, photo).Scan(&photoEvent); err != nil {
+		return err
+	}
+	if photoEvent != event {
+		return errReservationMismatch
+	}
+	var existingEvent string
+	var existingSize int64
+	err = tx.QueryRow(ctx, `SELECT event_id,bytes FROM pixshar_original_reservation WHERE photo_id=$1`, photo).Scan(&existingEvent, &existingSize)
+	if err == nil {
+		if existingEvent != event || existingSize != size {
+			return errReservationMismatch
+		}
+		return nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	var used int64
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(bytes),0)::bigint FROM pixshar_original_reservation WHERE event_id=$1`, event).Scan(&used); err != nil {
+		return err
+	}
+	if used > limit || size > limit-used {
+		return errAlbumQuotaFull
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO pixshar_original_reservation(photo_id,event_id,bytes) VALUES($1,$2,$3)`, photo, event, size)
+	return err
+}
+
+func reserveStaging(ctx context.Context, tx pgx.Tx, event, photo, key string, size int64, grantUntil time.Time) error {
+	if size <= 0 || size > maxPhotoBytes || !validPhotoObjectKey(event, photo, key) {
+		return errReservationMismatch
+	}
+	limit, err := lockAlbumBudget(ctx, tx, event)
+	if err != nil {
+		return err
+	}
+	var reserved bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pixshar_original_reservation WHERE event_id=$1 AND photo_id=$2 AND bytes=$3)`, event, photo, size).Scan(&reserved); err != nil {
+		return err
+	}
+	if !reserved {
+		return errReservationMismatch
+	}
+	var existingEvent, existingPhoto string
+	var existingSize int64
+	err = tx.QueryRow(ctx, `SELECT event_id,photo_id,bytes FROM pixshar_staging_reservation WHERE object_key=$1`, key).
+		Scan(&existingEvent, &existingPhoto, &existingSize)
+	if err == nil {
+		if existingEvent != event || existingPhoto != photo || existingSize != size {
+			return errReservationMismatch
+		}
+		_, err = tx.Exec(ctx, `UPDATE pixshar_staging_reservation SET grant_until=greatest(grant_until,$2) WHERE object_key=$1`, key, grantUntil)
+		return err
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	var used int64
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(bytes),0)::bigint FROM pixshar_staging_reservation WHERE event_id=$1`, event).Scan(&used); err != nil {
+		return err
+	}
+	if used > limit || size > limit-used {
+		return errAlbumStagingFull
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO pixshar_staging_reservation(object_key,event_id,photo_id,bytes,grant_until) VALUES($1,$2,$3,$4,$5)`, key, event, photo, size, grantUntil)
+	return err
+}

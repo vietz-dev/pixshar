@@ -11,7 +11,8 @@ import (
 	"go.laravel.com/config"
 )
 
-func TestApprovedPurchaseSnapshotsUseOwnerAndCatalogue(t *testing.T) {
+func purchaseFixture(t *testing.T) (*App, context.Context, string, string, string) {
+	t.Helper()
 	if os.Getenv("PIXSHAR_WORKER_TEST") != "1" {
 		t.Skip("requires the disposable PostgreSQL worker fixture")
 	}
@@ -30,6 +31,9 @@ func TestApprovedPurchaseSnapshotsUseOwnerAndCatalogue(t *testing.T) {
 	}
 	owner, other, event := ID(), ID(), ID()
 	t.Cleanup(func() {
+		if _, err := app.DB.Exec(ctx, `DELETE FROM pixshar_staging_reservation WHERE event_id=$1`, event); err != nil {
+			t.Error(err)
+		}
 		if _, err := app.DB.Exec(ctx, `DELETE FROM pixshar_album_purchase WHERE event_id=$1`, event); err != nil {
 			t.Error(err)
 		}
@@ -48,6 +52,11 @@ func TestApprovedPurchaseSnapshotsUseOwnerAndCatalogue(t *testing.T) {
 	if _, err := app.DB.Exec(ctx, `INSERT INTO event(id,slug,name,"passwordHash",status,"createdById","updatedAt") VALUES($1,$1,'Wedding album','fixture','DRAFT',$2,now())`, event, owner); err != nil {
 		t.Fatal(err)
 	}
+	return app, ctx, event, owner, other
+}
+
+func TestApprovedPurchaseSnapshotsUseOwnerAndCatalogue(t *testing.T) {
+	app, ctx, event, owner, other := purchaseFixture(t)
 	create := func(actor, offer string, version int) (string, error) {
 		var id string
 		err := pgx.BeginFunc(ctx, app.DB, func(tx pgx.Tx) error {

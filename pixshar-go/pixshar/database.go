@@ -58,6 +58,17 @@ func (a *App) Migrate(ctx context.Context) error {
                 CHECK ((paid_at IS NULL AND expires_at IS NULL) OR
                     (paid_at IS NOT NULL AND expires_at = paid_at + term_days * interval '24 hours'))
             );
+            CREATE TABLE IF NOT EXISTS pixshar_original_reservation (
+                photo_id text PRIMARY KEY REFERENCES photo(id) ON DELETE CASCADE,
+                event_id text NOT NULL REFERENCES event(id) ON DELETE CASCADE,
+                bytes bigint NOT NULL CHECK (bytes > 0)
+            );
+            CREATE INDEX IF NOT EXISTS pixshar_original_reservation_event ON pixshar_original_reservation(event_id);
+            CREATE TABLE IF NOT EXISTS pixshar_staging_reservation (
+                object_key text PRIMARY KEY, event_id text NOT NULL, photo_id text NOT NULL,
+                bytes bigint NOT NULL CHECK (bytes > 0), grant_until timestamptz NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS pixshar_staging_reservation_event ON pixshar_staging_reservation(event_id);
             DROP INDEX IF EXISTS pixshar_verification_identifier_key;
             DELETE FROM verification a USING verification b
                 WHERE a.identifier=b.identifier AND (a.identifier LIKE 'verify-email:%' OR a.identifier LIKE 'reset-password:%')
