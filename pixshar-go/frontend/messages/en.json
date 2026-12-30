@@ -132,6 +132,18 @@
       "createFailed": "Failed to create event"
     },
     "eventDetail": {
+      "quota": {
+        "usage": "Storage used or reserved",
+        "used": "{used} of {total}",
+        "endsAt": "Hosting ends on {date}",
+        "expired": "Expired",
+        "pending": "Payment pending",
+        "expiredDescription": "This album has expired. Photos and downloads are no longer available.",
+        "pendingDescription": "This album becomes available after payment is confirmed.",
+        "full": "Storage is full. Delete photos or wait for reservations to be released.",
+        "reconciling": "Storage is being checked. Try uploading again later.",
+        "unavailable": "Storage usage could not be loaded. Reload the page."
+      },
       "backToEvents": "Back to events",
       "preview": "Preview",
       "shareGallery": "Share this gallery",

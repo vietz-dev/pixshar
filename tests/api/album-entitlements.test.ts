@@ -106,6 +106,8 @@ describe.skipIf(
       currency: "EUR",
       grossCents: 2400,
       originalBytes: 5000000000,
+      usedOriginalBytes: 0,
+      uploadBlocked: false,
       termDays: 90,
       paidAt: null,
       expiresAt: null,

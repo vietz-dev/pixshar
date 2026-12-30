@@ -67,7 +67,8 @@ func AlbumEntitlement(r *web.Request, event string) *web.Response {
 	value, err := object(r, `SELECT jsonb_build_object(
 		'id',id,'offerId',offer_id,'version',offer_version,'currency',currency,
 		'grossCents',gross_cents,'originalBytes',original_bytes,'termDays',term_days,
-		'paidAt',paid_at,'expiresAt',expires_at)
+		'usedOriginalBytes',COALESCE((SELECT sum(bytes) FROM pixshar_original_reservation WHERE event_id=$1),0),
+		'uploadBlocked',inventory_blocked,'paidAt',paid_at,'expiresAt',expires_at)
 		FROM pixshar_album_purchase WHERE event_id=$1`, event)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return problem(404, "Album has no purchase")
