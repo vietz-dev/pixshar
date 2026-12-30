@@ -204,6 +204,9 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
       if (res.status === 401) throw new UploadBlockedError("session");
       throw new Error("Upload init failed");
     }
+    // The signing clock may differ from the browser's clock.
+    const serverTime = Date.parse(res.headers.get("Date") ?? "");
+    const clockOffset = Number.isFinite(serverTime) ? Date.now() - serverTime : 0;
     const { photos } = (await res.json()) as { photos: InitResult[] };
 
     // Results are index-aligned with the files we sent.
@@ -218,7 +221,7 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
         {
           ...v,
           uploadUrl: r.uploadUrl,
-          expiresAt: signedExpiry(r.uploadUrl),
+          expiresAt: signedExpiry(r.uploadUrl) + clockOffset,
           contentType: r.contentType ?? v.meta.contentType,
           id: r.id,
           uploadToken: r.uploadToken,

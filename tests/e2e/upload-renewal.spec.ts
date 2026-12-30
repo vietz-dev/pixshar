@@ -35,6 +35,8 @@ test("Renews refused upload links together and leaves successful photos alone", 
   page,
   album,
 }) => {
+  // A browser clock ahead of storage should not renew links that are still fresh.
+  await page.clock.setFixedTime(new Date("2040-04-01T00:00:00Z"));
   const initRequests: string[][] = [];
   const expiredKeys = new Set<string>();
   await page.route(`**/api/upload/events/${album.id}/photos/init`, async (route) => {
@@ -94,11 +96,12 @@ test("Replaces a nearly expired guest link before sending and completes the new 
     const response = await route.fetch();
     const { photos } = (await response.json()) as { photos: typeof attempts };
     attempts.push(...photos);
+    const headers = response.headers();
     if (attempts.length === 1) {
-      // Advance the browser clock to the final seconds of the real 15-minute reservation.
-      await page.clock.setFixedTime(Date.parse(response.headers().date) + 14 * 60_000 + 59_000);
+      // Deliver the first reservation in its final seconds without altering the signed URL.
+      headers.date = new Date(Date.parse(headers.date) + 14 * 60_000 + 59_000).toUTCString();
     }
-    await route.fulfill({ response });
+    await route.fulfill({ response, headers });
   });
   await page.route(isSigned, (route) => {
     if (route.request().method() === "PUT") puts.push(route.request().url());
