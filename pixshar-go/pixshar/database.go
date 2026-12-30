@@ -90,7 +90,8 @@ func (a *App) Migrate(ctx context.Context) error {
                 ADD COLUMN IF NOT EXISTS review_required boolean NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS review_reason text,
                 ADD COLUMN IF NOT EXISTS reconcile_next_at timestamptz NOT NULL DEFAULT now(),
                 ADD COLUMN IF NOT EXISTS reconcile_claim text, ADD COLUMN IF NOT EXISTS reconcile_lease_until timestamptz,
-                ADD COLUMN IF NOT EXISTS reconcile_paid_intent text;
+                ADD COLUMN IF NOT EXISTS reconcile_paid_intent text,
+                ADD COLUMN IF NOT EXISTS refunded_cents integer NOT NULL DEFAULT 0 CHECK (refunded_cents >= 0);
             CREATE INDEX IF NOT EXISTS pixshar_checkout_reconcile_due ON pixshar_checkout_payment(reconcile_next_at)
                 WHERE status='pending' AND provider_session_id IS NOT NULL;
             CREATE INDEX IF NOT EXISTS pixshar_checkout_payment_purchase ON pixshar_checkout_payment(purchase_id);
@@ -108,6 +109,7 @@ func (a *App) Migrate(ctx context.Context) error {
                 gross_cents integer NOT NULL CHECK (gross_cents > 0), currency text NOT NULL CHECK (currency='EUR'),
                 recorded_at timestamptz NOT NULL DEFAULT now()
             );
+            ALTER TABLE pixshar_stripe_capture ADD COLUMN IF NOT EXISTS refunded_cents integer NOT NULL DEFAULT 0 CHECK (refunded_cents >= 0);
             CREATE TABLE IF NOT EXISTS pixshar_stripe_event (
                 id text PRIMARY KEY, payment_id text NOT NULL REFERENCES pixshar_checkout_payment(id) ON DELETE CASCADE,
                 event_type text NOT NULL, received_at timestamptz NOT NULL DEFAULT now()

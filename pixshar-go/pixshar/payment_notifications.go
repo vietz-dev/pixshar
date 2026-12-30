@@ -18,8 +18,12 @@ func (a *App) sendPaymentNotification(ctx context.Context) error {
 	var payment, kind string
 	err := a.DB.QueryRow(ctx, `WITH next AS (
 		SELECT n.payment_id,n.kind FROM pixshar_payment_notification n
-		JOIN pixshar_checkout_payment p ON p.id=n.payment_id
+		JOIN pixshar_checkout_payment p ON p.id=n.payment_id JOIN pixshar_album_purchase a ON a.id=p.purchase_id
 		WHERE n.kind=p.status AND n.sent_at IS NULL AND n.next_attempt_at<=clock_timestamp()
+		AND (n.kind<>'paid' OR COALESCE(a.payment_hold_reason,'') NOT IN ('refunded','disputed'))
+		AND (n.kind NOT IN ('failed','cancelled') OR (a.paid_at IS NULL AND NOT EXISTS (
+			SELECT 1 FROM pixshar_checkout_payment newer WHERE newer.purchase_id=p.purchase_id
+			AND (newer.created_at,newer.id)>(p.created_at,p.id))))
 		AND (n.lease_until IS NULL OR n.lease_until<=clock_timestamp())
 		ORDER BY n.next_attempt_at,n.payment_id FOR UPDATE OF n SKIP LOCKED LIMIT 1
 	) UPDATE pixshar_payment_notification n SET claim=$1,lease_until=clock_timestamp()+interval '3 minutes',
@@ -37,7 +41,11 @@ func (a *App) sendPaymentNotification(ctx context.Context) error {
 		FROM pixshar_payment_notification n JOIN pixshar_checkout_payment p ON p.id=n.payment_id
 		JOIN pixshar_album_purchase a ON a.id=p.purchase_id
 		JOIN "user" u ON u.id=p.buyer_user_id AND lower(u.email)=lower(p.buyer_email) AND u."emailVerified"
-		WHERE n.payment_id=$1 AND n.kind=$2 AND n.claim=$3 AND n.lease_until>clock_timestamp() AND n.sent_at IS NULL AND p.status=$2`, payment, kind, claim).
+		WHERE n.payment_id=$1 AND n.kind=$2 AND n.claim=$3 AND n.lease_until>clock_timestamp() AND n.sent_at IS NULL AND p.status=$2
+		AND (n.kind<>'paid' OR COALESCE(a.payment_hold_reason,'') NOT IN ('refunded','disputed'))
+		AND (n.kind NOT IN ('failed','cancelled') OR (a.paid_at IS NULL AND NOT EXISTS (
+			SELECT 1 FROM pixshar_checkout_payment newer WHERE newer.purchase_id=p.purchase_id
+			AND (newer.created_at,newer.id)>(p.created_at,p.id))))`, payment, kind, claim).
 		Scan(&email, &album, &expiry, &cents, &bytes, &taxBasis, &reference)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = errors.New("payment notification recipient or order unavailable")

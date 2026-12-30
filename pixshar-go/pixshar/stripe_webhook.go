@@ -38,7 +38,11 @@ func (a *App) acceptStripePaidWebhook(ctx context.Context, payload []byte, signa
 	if event.Livemode || event.Object != "event" || event.ID == "" || event.Data == nil {
 		return errStripePaymentMismatch
 	}
-	if event.Type != "checkout.session.completed" && event.Type != "checkout.session.async_payment_succeeded" {
+	switch event.Type {
+	case "checkout.session.async_payment_failed", "checkout.session.expired", "charge.refunded":
+		return a.acceptStripeAdverseEvent(ctx, event.ID, string(event.Type), event.Data.Raw)
+	case "checkout.session.completed", "checkout.session.async_payment_succeeded":
+	default:
 		return nil
 	}
 	var session stripePaidSession
@@ -152,6 +156,11 @@ func (a *App) acceptStripePaidWebhook(ctx context.Context, payload []byte, signa
 			return err
 		}
 		if nextStatus == "paid" {
+			if reason == "" {
+				if _, err := tx.Exec(ctx, `UPDATE pixshar_album_purchase SET payment_hold_reason=NULL WHERE id=$1 AND payment_hold_reason='failed'`, purchase); err != nil {
+					return err
+				}
+			}
 			if _, err := tx.Exec(ctx, `INSERT INTO pixshar_payment_notification(payment_id,kind) VALUES($1,'paid') ON CONFLICT DO NOTHING`, payment); err != nil {
 				return err
 			}
