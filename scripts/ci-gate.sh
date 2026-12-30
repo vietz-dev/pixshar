@@ -43,6 +43,7 @@ case "${1:-}" in
         -w /test --entrypoint /test/worker.test "$image" -test.v -test.run '^TestApprovedLargePhotosProduceDisplayAndThumbnail$'
     ;;
   journeys)
+    export PIXSHAR_TEST_BROWSER_RUN="$output/browser-results"
     "$output/pixshar" pixshar:migrate
     "$output/pixshar" pixshar:seed
     "$output/pixshar" pixshar:work >"$output/pixshar-worker.log" 2>&1 & worker=$!

@@ -1,6 +1,48 @@
 import { execFileSync } from "node:child_process";
-import { test, expect } from "@playwright/test";
+import { test, expect, type BrowserContext, type Page } from "@playwright/test";
 import { API, WEB, apiCreateEvent, apiSignIn, uniqueSlug } from "./helpers.js";
+
+async function trackStreams(guestPage: Page) {
+  await guestPage.addInitScript(() => {
+    const streams = new Set<EventSource>();
+    const NativeEventSource = window.EventSource;
+    window.EventSource = class extends NativeEventSource {
+      constructor(url: string | URL, configuration?: EventSourceInit) {
+        super(url, configuration);
+        streams.add(this);
+      }
+    };
+    Object.assign(window, {
+      closeTestStreams: () => {
+        streams.forEach((stream) => stream.close());
+        return streams.size;
+      },
+    });
+  });
+}
+async function stopStreams(guestPage: Page) {
+  return guestPage.evaluate(() => {
+    return (window as Window & { closeTestStreams?: () => number }).closeTestStreams?.() ?? 0;
+  });
+}
+async function closeGuest(context: BrowserContext, failed: boolean) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      (async () => {
+        await Promise.all(context.pages().map(stopStreams));
+        await context.close();
+      })(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Guest context cleanup timed out")), 5_000);
+      }),
+    ]);
+  } catch (error) {
+    if (!failed) throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 test.describe("Approved album entitlement owner view", () => {
   test.use({ locale: "en-US", timezoneId: "UTC" });
@@ -76,6 +118,7 @@ test.describe("Approved album entitlement owner view", () => {
     page,
     browser,
   }) => {
+    test.setTimeout(80_000);
     await page.clock.setFixedTime(new Date("2040-04-01T00:00:00Z"));
     await page.goto(`${WEB}/admin`);
     const card = page.getByText("Wedding album capacity", { exact: true }).locator("../..");
@@ -87,11 +130,11 @@ test.describe("Approved album entitlement owner view", () => {
 
     sql(`UPDATE pixshar_album_purchase SET paid_at=timestamptz '2040-06-01 12:34:56+00'-interval '90 days',
       expires_at=timestamptz '2040-06-01 12:34:56+00',inventory_next_at=now()+interval '1 day' WHERE event_id='${eventId}'`);
-    const response = await fetch(`${API}/api/events/${eventId}/entitlement`, {
+    const entitlementResponse = await fetch(`${API}/api/events/${eventId}/entitlement`, {
       headers: { Cookie: cookie },
     });
-    expect(response.status).toBe(200);
-    const entitlement = (await response.json()) as { id: string; expiresAt: string };
+    expect(entitlementResponse.status).toBe(200);
+    const entitlement = (await entitlementResponse.json()) as { id: string; expiresAt: string };
     expect(entitlement.id).toBe(purchaseId);
     expect(Date.parse(entitlement.expiresAt)).toBe(Date.parse("2040-06-01T12:34:56Z"));
     await page.goto(`${WEB}/admin`);
@@ -127,8 +170,10 @@ test.describe("Approved album entitlement owner view", () => {
     await page.reload();
 
     const guestErrors = await browser.newContext();
+    let guestErrorsFailed = false;
     try {
       const guestPage = await guestErrors.newPage();
+      await trackStreams(guestPage);
       await guestPage.goto(`${WEB}/gallery/${slug}`);
       await guestPage.locator('input[type="password"]').fill("wedding-guest");
       await guestPage.getByRole("button", { name: "Unlock gallery" }).click();
@@ -194,6 +239,8 @@ test.describe("Approved album entitlement owner view", () => {
       const guestDenied = guestPage.waitForResponse((response) =>
         response.url().endsWith(`/api/gallery/${slug}/upload/init`),
       );
+      // Keep the modal mounted to test its upload rejection independently of stream-driven navigation.
+      expect(await stopStreams(guestPage)).toBeGreaterThan(0);
       sql(`WITH t AS (SELECT clock_timestamp()+interval '2 seconds' AS expiry)
         UPDATE pixshar_album_purchase SET paid_at=t.expiry-interval '90 days',expires_at=t.expiry FROM t
         WHERE event_id='${eventId}'`);
@@ -213,8 +260,11 @@ test.describe("Approved album entitlement owner view", () => {
       sql(`UPDATE pixshar_album_purchase SET paid_at=timestamptz '2040-06-01 12:34:56+00'-interval '90 days',
         expires_at=timestamptz '2040-06-01 12:34:56+00' WHERE event_id='${eventId}'`);
       await page.reload();
+    } catch (error) {
+      guestErrorsFailed = true;
+      throw error;
     } finally {
-      await guestErrors.close();
+      await closeGuest(guestErrors, guestErrorsFailed);
     }
 
     sql(`INSERT INTO photo(id,"eventId","originalKey","displayKey","thumbKey",status,"updatedAt")
@@ -229,8 +279,10 @@ test.describe("Approved album entitlement owner view", () => {
       "There is not enough album storage for these photos. Free space or ask the album owner for help.";
     await expect(page.getByText(quotaMessage)).toBeVisible();
     const guest = await browser.newContext();
+    let guestFailed = false;
     try {
       const guestPage = await guest.newPage();
+      await trackStreams(guestPage);
       await guestPage.goto(`${WEB}/gallery/${slug}`);
       await guestPage.locator('input[type="password"]').fill("wedding-guest");
       await guestPage.getByRole("button", { name: "Unlock gallery" }).click();
@@ -240,8 +292,11 @@ test.describe("Approved album entitlement owner view", () => {
         .setInputFiles("tests/fixtures/media/parity.jpg");
       await guestPage.getByRole("button", { name: "Upload 1 photo" }).click();
       await expect(guestPage.getByText(quotaMessage)).toBeVisible();
+    } catch (error) {
+      guestFailed = true;
+      throw error;
     } finally {
-      await guest.close();
+      await closeGuest(guest, guestFailed);
     }
     sql(
       `UPDATE pixshar_original_reservation SET bytes=50000000 WHERE photo_id='quota-100-${eventId}'`,

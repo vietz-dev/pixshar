@@ -29,6 +29,7 @@ export default defineConfig({
     headless: true,
     screenshot: "only-on-failure",
     video: "retain-on-failure",
+    trace: "retain-on-failure",
     // All tests start pre-authenticated as admin.
     // Tests that need a guest context call page.context().clearCookies().
     storageState: adminStatePath(),
