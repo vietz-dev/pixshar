@@ -182,11 +182,19 @@ func TestApprovedCheckoutRoutesAreOwnerScopedAndActivationIsHeld(t *testing.T) {
 			t.Fatalf("payment state = %v, status = %d; want %s and available test checkout", body, status, state)
 		}
 	}
-	if _, err := a.DB.Exec(ctx, `UPDATE pixshar_checkout_payment SET status='pending' WHERE id=$1`, payment); err != nil {
+	if _, err := a.DB.Exec(ctx, `UPDATE pixshar_checkout_payment SET status='failed' WHERE id=$1`, payment); err != nil {
 		t.Fatal(err)
 	}
+	failedPayment := payment
 	if status, response := post(path, owner, nil, ""); status != http.StatusOK {
 		t.Fatalf("failed-payment retry status = %d: %s", status, response)
+	}
+	if err := a.DB.QueryRow(ctx, `SELECT id,provider_session_id FROM pixshar_checkout_payment WHERE purchase_id=$1 AND status='pending'`, purchase).Scan(&payment, &session); err != nil || payment == failedPayment {
+		t.Fatalf("failed-payment retry id=%q old=%q error=%v", payment, failedPayment, err)
+	}
+	var failedStatus string
+	if err := a.DB.QueryRow(ctx, `SELECT status FROM pixshar_checkout_payment WHERE id=$1`, failedPayment).Scan(&failedStatus); err != nil || failedStatus != "failed" {
+		t.Fatalf("previous payment status=%q error=%v", failedStatus, err)
 	}
 	if _, err := a.DB.Exec(ctx, `UPDATE pixshar_album_purchase SET payment_hold_reason=NULL WHERE id=$1`, purchase); err != nil {
 		t.Fatal(err)

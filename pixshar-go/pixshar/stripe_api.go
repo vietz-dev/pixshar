@@ -108,6 +108,9 @@ func StartStripeCheckout(r *web.Request, event string) *web.Response {
 	}
 	link := a.Origin + "/admin/events/" + url.PathEscape(event)
 	session, err := a.createCheckoutSession(r, a.stripeCheckout, payment, link+"?checkout=success", link+"?checkout=cancelled")
+	if errors.Is(err, errCheckoutUnavailable) {
+		return problem(409, "Payment requires reconciliation")
+	}
 	if err != nil {
 		return problem(503, "Checkout is temporarily unavailable")
 	}

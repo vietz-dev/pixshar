@@ -71,16 +71,17 @@ func (a *App) createCheckoutSession(ctx context.Context, client stripeCheckoutCl
 		var cents, days int
 		var bytes int64
 		var sessionID, sessionURL *string
-		var fresh bool
+		var fresh, review, adverseHold bool
 		if err := tx.QueryRow(ctx, `SELECT p.gross_cents,a.original_bytes,a.term_days,p.provider_session_id,p.checkout_url,
-			p.created_at>clock_timestamp()-interval '23 hours'
+			p.created_at>clock_timestamp()-interval '23 hours',p.review_required,
+			COALESCE(a.payment_hold_reason,'') IN ('refunded','disputed')
 			FROM pixshar_checkout_payment p JOIN pixshar_album_purchase a ON a.id=p.purchase_id
 			WHERE p.id=$1 AND p.status='pending' AND a.event_id=$2 AND a.paid_at IS NULL
 			AND p.buyer_user_id IS NOT NULL AND p.buyer_email IS NOT NULL FOR UPDATE OF a,p`, payment, *event).
-			Scan(&cents, &bytes, &days, &sessionID, &sessionURL, &fresh); err != nil {
+			Scan(&cents, &bytes, &days, &sessionID, &sessionURL, &fresh, &review, &adverseHold); err != nil {
 			return err
 		}
-		if !fresh {
+		if !fresh || review || adverseHold {
 			return errCheckoutUnavailable
 		}
 		if sessionID != nil && sessionURL != nil {
