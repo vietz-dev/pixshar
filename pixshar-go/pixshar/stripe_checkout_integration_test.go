@@ -67,11 +67,13 @@ func TestApprovedCheckoutUsesServerSnapshotWithStripeMock(t *testing.T) {
 		"mode": "payment", "line_items[0][price_data][unit_amount]": "2400",
 		"line_items[0][price_data][currency]": "eur", "line_items[0][price_data][tax_behavior]": "inclusive",
 		"line_items[0][quantity]": "1", "metadata[payment_id]": payment,
-		"automatic_tax[enabled]": "true", "invoice_creation[enabled]": "true",
 	} {
 		if got := observed.form.Get(key); got != want {
 			t.Errorf("sent %s = %q, want %q", key, got, want)
 		}
+	}
+	if observed.form.Has("automatic_tax[enabled]") || observed.form.Has("invoice_creation[enabled]") {
+		t.Fatal("tax or invoice creation was enabled by default")
 	}
 	if observed.key != "pixshar-checkout-"+payment {
 		t.Errorf("sent idempotency key = %q", observed.key)

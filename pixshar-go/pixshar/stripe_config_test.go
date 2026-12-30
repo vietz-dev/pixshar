@@ -13,8 +13,8 @@ func TestRequestedStripeCheckoutIsTestOnlyAndOffByDefault(t *testing.T) {
 		"S3_BUCKET": "pixshar", "S3_REGION": "us-east-1",
 	})
 	a := New(base)
-	if a.StripeTestCheckoutEnabled || a.stripeActivationReady {
-		t.Fatal("checkout or activation enabled by default")
+	if a.StripeTestCheckoutEnabled || a.stripeActivationReady || a.stripeCheckout.automaticTax || a.stripeCheckout.invoiceCreation {
+		t.Fatal("checkout, activation, tax or invoice creation enabled by default")
 	}
 	test := base.With(map[string]string{
 		"PIXSHAR_HOSTED_MODE": "true", "PIXSHAR_PAID_ALBUMS_ENABLED": "true", "PIXSHAR_MAIL_OUTBOX_DIR": t.TempDir(),
@@ -23,6 +23,10 @@ func TestRequestedStripeCheckoutIsTestOnlyAndOffByDefault(t *testing.T) {
 	})
 	if err := validateRuntime(test); err != nil {
 		t.Fatalf("test checkout configuration rejected: %v", err)
+	}
+	configured := New(test.With(map[string]string{"PIXSHAR_STRIPE_AUTOMATIC_TAX_ENABLED": "true", "PIXSHAR_STRIPE_INVOICE_CREATION_ENABLED": "true"}))
+	if !configured.stripeCheckout.automaticTax || !configured.stripeCheckout.invoiceCreation {
+		t.Fatal("explicit tax and invoice settings were not loaded")
 	}
 	if err := validateRuntime(test.With(map[string]string{"PIXSHAR_STRIPE_TEST_SECRET_KEY": "sk_live_notallowed"})); err == nil {
 		t.Fatal("live Stripe key accepted")

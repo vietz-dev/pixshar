@@ -10,12 +10,37 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type stripeCheckoutClient struct {
-	endpoint string
-	key      string
-	http     *http.Client
+	endpoint        string
+	key             string
+	http            *http.Client
+	automaticTax    bool
+	invoiceCreation bool
+}
+
+type stripeRequestError struct {
+	status int
+	kind   string
+	code   string
+}
+
+func (e *stripeRequestError) Error() string {
+	return fmt.Sprintf("Stripe checkout returned HTTP %d (%s: %s)", e.status, e.kind, e.code)
+}
+
+func stripeErrorToken(value string) string {
+	if len(value) > 80 {
+		return ""
+	}
+	for _, c := range value {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' {
+			return ""
+		}
+	}
+	return value
 }
 
 type stripeCheckoutSession struct {
@@ -67,9 +92,16 @@ func (c stripeCheckoutClient) createSession(ctx context.Context, payment string,
 		"line_items[0][price_data][tax_behavior]":       {"inclusive"},
 		"line_items[0][price_data][product_data][name]": {fmt.Sprintf("Pixshar album: %d GB, %d days", bytes/1_000_000_000, days)},
 		"line_items[0][quantity]":                       {"1"},
-		"automatic_tax[enabled]":                        {"true"}, "invoice_creation[enabled]": {"true"},
-		"billing_address_collection": {"required"}, "customer_creation": {"always"},
+		"billing_address_collection":                    {"required"}, "customer_creation": {"always"},
 	}
+	if c.automaticTax {
+		form.Set("automatic_tax[enabled]", "true")
+	}
+	if c.invoiceCreation {
+		form.Set("invoice_creation[enabled]", "true")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint+"/v1/checkout/sessions", strings.NewReader(form.Encode()))
 	if err != nil {
 		return session, err
@@ -77,13 +109,26 @@ func (c stripeCheckoutClient) createSession(ctx context.Context, payment string,
 	req.SetBasicAuth(c.key, "")
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Idempotency-Key", "pixshar-checkout-"+payment)
-	resp, err := c.http.Do(req)
+	client := c.http
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return session, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return session, fmt.Errorf("stripe checkout returned HTTP %d", resp.StatusCode)
+		var details struct {
+			Error struct {
+				Type string `json:"type"`
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&details); err != nil {
+			return session, &stripeRequestError{status: resp.StatusCode}
+		}
+		return session, &stripeRequestError{status: resp.StatusCode, kind: stripeErrorToken(details.Error.Type), code: stripeErrorToken(details.Error.Code)}
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&session); err != nil {
 		return session, err

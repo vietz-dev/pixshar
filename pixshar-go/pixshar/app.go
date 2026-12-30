@@ -87,7 +87,10 @@ func New(env *config.Env) *App {
 	app.StripeTestCheckoutEnabled = env.Bool("PIXSHAR_STRIPE_TEST_CHECKOUT_ENABLED", false)
 	app.stripeWebhookSecret = env.String("PIXSHAR_STRIPE_WEBHOOK_SECRET", "")
 	app.stripeTaxBasis = env.String("PIXSHAR_STRIPE_TAX_BASIS", "")
-	app.stripeCheckout = stripeCheckoutClient{endpoint: "https://api.stripe.com", key: env.String("PIXSHAR_STRIPE_TEST_SECRET_KEY", ""), http: &http.Client{Timeout: 15 * time.Second}}
+	app.stripeCheckout = stripeCheckoutClient{
+		endpoint: "https://api.stripe.com", key: env.String("PIXSHAR_STRIPE_TEST_SECRET_KEY", ""), http: &http.Client{Timeout: 15 * time.Second},
+		automaticTax: env.Bool("PIXSHAR_STRIPE_AUTOMATIC_TAX_ENABLED", false), invoiceCreation: env.Bool("PIXSHAR_STRIPE_INVOICE_CREATION_ENABLED", false),
+	}
 	url := env.String("DATABASE_URL", "")
 	if url == "" {
 		app.initErr = errors.New("DATABASE_URL is required")
