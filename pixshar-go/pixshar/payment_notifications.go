@@ -19,7 +19,7 @@ func (a *App) sendPaymentNotification(ctx context.Context) error {
 	err := a.DB.QueryRow(ctx, `WITH next AS (
 		SELECT n.payment_id,n.kind FROM pixshar_payment_notification n
 		JOIN pixshar_checkout_payment p ON p.id=n.payment_id
-		WHERE n.kind='paid' AND p.status='paid' AND n.sent_at IS NULL AND n.next_attempt_at<=clock_timestamp()
+		WHERE n.kind=p.status AND n.sent_at IS NULL AND n.next_attempt_at<=clock_timestamp()
 		AND (n.lease_until IS NULL OR n.lease_until<=clock_timestamp())
 		ORDER BY n.next_attempt_at,n.payment_id FOR UPDATE OF n SKIP LOCKED LIMIT 1
 	) UPDATE pixshar_payment_notification n SET claim=$1,lease_until=clock_timestamp()+interval '3 minutes',
@@ -37,28 +37,50 @@ func (a *App) sendPaymentNotification(ctx context.Context) error {
 		FROM pixshar_payment_notification n JOIN pixshar_checkout_payment p ON p.id=n.payment_id
 		JOIN pixshar_album_purchase a ON a.id=p.purchase_id
 		JOIN "user" u ON u.id=p.buyer_user_id AND lower(u.email)=lower(p.buyer_email) AND u."emailVerified"
-		WHERE n.payment_id=$1 AND n.kind=$2 AND n.claim=$3 AND n.lease_until>clock_timestamp() AND n.sent_at IS NULL AND p.status='paid'`, payment, kind, claim).
+		WHERE n.payment_id=$1 AND n.kind=$2 AND n.claim=$3 AND n.lease_until>clock_timestamp() AND n.sent_at IS NULL AND p.status=$2`, payment, kind, claim).
 		Scan(&email, &album, &expiry, &cents, &bytes, &taxBasis, &reference)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = errors.New("payment notification recipient or order unavailable")
 	}
-	if err == nil && reference == "" {
+	if err == nil && kind == "paid" && reference == "" {
 		err = errors.New("payment notification lacks a payment reference")
 	}
 	if err == nil {
 		link := a.Origin + "/admin"
-		text := fmt.Sprintf("Deine Zahlung wurde bestätigt.\nBetrag: %d,%02d EUR\nSpeicher: %d GB\nSteuergrundlage: %s\nZahlungsreferenz: %s\n", cents/100, cents%100, bytes/1_000_000_000, taxBasis, reference)
-		if expiry != nil {
-			text += "Laufzeit endet: " + expiry.UTC().Format("02.01.2006 15:04 UTC") + "\n"
-		} else {
-			text += "Die Aktivierung wird geprüft.\n"
+		var intro string
+		switch kind {
+		case "paid":
+			intro = "Deine Zahlung wurde bestätigt."
+		case "failed":
+			intro = "Deine Zahlung konnte nicht abgeschlossen werden."
+		case "cancelled":
+			intro = "Dein Zahlungsvorgang wurde abgebrochen oder ist abgelaufen."
+		case "refunded":
+			intro = "Deine Zahlung wurde erstattet."
+		case "disputed":
+			intro = "Deine Zahlung wurde angefochten."
+		default:
+			err = errors.New("unsupported payment notification")
+		}
+		text := fmt.Sprintf("%s\nBetrag: %d,%02d EUR\nSpeicher: %d GB\nSteuergrundlage: %s\n", intro, cents/100, cents%100, bytes/1_000_000_000, taxBasis)
+		if reference != "" {
+			text += "Zahlungsreferenz: " + reference + "\n"
+		}
+		if kind == "paid" {
+			if expiry != nil {
+				text += "Laufzeit endet: " + expiry.UTC().Format("02.01.2006 15:04 UTC") + "\n"
+			} else {
+				text += "Die Aktivierung wird geprüft.\n"
+			}
 		}
 		if album != nil {
 			link = a.Origin + "/admin/events/" + url.PathEscape(*album)
 		} else {
 			text += "Das Album ist nicht mehr verfügbar. Bitte wende dich an den Support.\n"
 		}
-		err = a.Mail.Send(ctx, MailMessage{To: email, Subject: "Deine Pixshar-Zahlung", Kind: "payment-paid", ActionURL: link, Text: text + "\n" + link + "\n"})
+		if err == nil {
+			err = a.Mail.Send(ctx, MailMessage{To: email, Subject: "Deine Pixshar-Zahlung", Kind: "payment-" + kind, ActionURL: link, Text: text + "\n" + link + "\n"})
+		}
 	}
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
