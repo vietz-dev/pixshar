@@ -378,10 +378,13 @@ func Unlock(r *web.Request) *web.Response {
 	if err != nil {
 		return failure(err)
 	}
-	if a.take("unlock:"+slug+":"+clientIP(r), 5, time.Minute, false) > 0 {
+	finish := a.reserveGalleryGuess(r, slug, clientIP(r))
+	if finish == nil {
 		return problem(429, "Too many attempts. Please try again later.")
 	}
-	if !a.verify(r, password, hash) {
+	correct := a.verify(r, password, hash)
+	finish(correct)
+	if !correct {
 		a.count(`pixshar_gallery_unlocks_total{result="failure"}`)
 		return problem(401, "Invalid password")
 	}

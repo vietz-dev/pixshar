@@ -197,13 +197,24 @@ func objects(r *web.Request, sql string, args ...any) ([]Object, error) {
 }
 
 type quota struct {
-	until time.Time
-	used  int
+	until  time.Time
+	used   int
+	checks *pendingQuotaChecks
+}
+
+type pendingQuotaChecks struct {
+	count   int
+	settled chan struct{}
 }
 
 func (a *App) take(key string, max int, window time.Duration, slide bool) time.Duration {
 	a.limitsMu.Lock()
 	defer a.limitsMu.Unlock()
+	_, wait := a.takeLocked(key, max, window, slide)
+	return wait
+}
+
+func (a *App) takeLocked(key string, max int, window time.Duration, slide bool) (quota, time.Duration) {
 	now := time.Now()
 	if now.Sub(a.sweptAt) > time.Minute {
 		for key, bucket := range a.limits {
@@ -215,20 +226,72 @@ func (a *App) take(key string, max int, window time.Duration, slide bool) time.D
 	}
 	bucket, exists := a.limits[key]
 	if !exists && len(a.limits) >= 100000 {
-		return window
+		return quota{}, window
 	}
 	if !now.Before(bucket.until) {
 		bucket = quota{until: now.Add(window)}
 	}
 	if bucket.used >= max {
-		return bucket.until.Sub(now)
+		return bucket, bucket.until.Sub(now)
 	}
 	bucket.used++
 	if slide {
 		bucket.until = now.Add(window)
 	}
 	a.limits[key] = bucket
-	return 0
+	return bucket, 0
+}
+
+func (a *App) reserveGalleryGuess(ctx context.Context, slug, address string) func(correct bool) {
+	const maxGuesses = 5
+	if a.take("unlock-total:"+address, 120, time.Minute, false) > 0 {
+		return nil
+	}
+	key := "unlock:" + slug + ":" + address
+	for ctx.Err() == nil {
+		a.limitsMu.Lock()
+		bucket, wait := a.takeLocked(key, maxGuesses, time.Minute, false)
+		if wait == 0 {
+			if bucket.checks == nil {
+				bucket.checks = &pendingQuotaChecks{}
+			}
+			bucket.checks.count++
+			a.limits[key] = bucket
+			a.limitsMu.Unlock()
+			return func(correct bool) { a.finishGalleryGuess(key, bucket.checks, correct) }
+		}
+		// Pending checks may return slots. Wait rather than rejecting a burst of correct passwords.
+		if bucket.checks == nil || bucket.used-bucket.checks.count >= maxGuesses {
+			a.limitsMu.Unlock()
+			return nil
+		}
+		if bucket.checks.settled == nil {
+			bucket.checks.settled = make(chan struct{})
+		}
+		settled := bucket.checks.settled
+		a.limitsMu.Unlock()
+		select {
+		case <-settled:
+		case <-ctx.Done():
+			return nil
+		}
+	}
+	return nil
+}
+
+func (a *App) finishGalleryGuess(key string, checks *pendingQuotaChecks, correct bool) {
+	a.limitsMu.Lock()
+	defer a.limitsMu.Unlock()
+	checks.count--
+	if checks.settled != nil {
+		close(checks.settled)
+		checks.settled = nil
+	}
+	// A success from an expired window must not return a slot to its replacement.
+	if bucket := a.limits[key]; correct && bucket.checks == checks {
+		bucket.used--
+		a.limits[key] = bucket
+	}
 }
 
 func validOrigin(r *web.Request) bool {
