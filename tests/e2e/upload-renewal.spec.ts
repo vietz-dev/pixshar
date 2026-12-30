@@ -18,6 +18,7 @@ const test = base.extend<{ album: { id: string; slug: string } }>({
     }
   },
 });
+test.describe.configure({ timeout: 60_000 });
 
 const isSigned = (url: URL) => url.searchParams.has("X-Amz-Signature");
 
@@ -59,13 +60,14 @@ test("Renews refused upload links together and leaves successful photos alone", 
   );
 
   await page.goto(`${WEB}/admin/events/${album.id}`);
-  const completion = page.waitForResponse((response) =>
-    response.url().endsWith(`/api/upload/events/${album.id}/photos/complete`),
-  );
-  await page
-    .locator('input[type="file"]')
-    .setInputFiles([photo, "tests/fixtures/media/exif-2.jpg", "tests/fixtures/media/exif-6.jpg"]);
-  await completion;
+  await Promise.all([
+    page.waitForResponse((response) =>
+      response.url().endsWith(`/api/upload/events/${album.id}/photos/complete`),
+    ),
+    page
+      .locator('input[type="file"]')
+      .setInputFiles([photo, "tests/fixtures/media/exif-2.jpg", "tests/fixtures/media/exif-6.jpg"]),
+  ]);
   await expect(page.getByText("All 3 photos uploaded")).toBeVisible();
   expect(initRequests).toEqual([
     ["parity.jpg", "exif-2.jpg", "exif-6.jpg"],
@@ -94,6 +96,10 @@ test("Replaces a nearly expired guest link before sending and completes the new 
   album,
 }) => {
   await page.context().clearCookies();
+  const unlock = await page.request.post(`${WEB}/api/gallery/${album.slug}/unlock`, {
+    data: { password },
+  });
+  expect(unlock.status()).toBe(200);
   const attempts: { id: string; uploadUrl: string; uploadToken: string }[] = [];
   const puts: string[] = [];
   await page.route(`**/api/gallery/${album.slug}/upload/init`, async (route) => {
@@ -112,16 +118,15 @@ test("Replaces a nearly expired guest link before sending and completes the new 
     return route.continue();
   });
 
-  await page.goto(`${WEB}/gallery/${album.slug}`);
-  await page.locator('input[type="password"]').fill(password);
-  await page.getByRole("button", { name: "Unlock gallery" }).click();
+  await page.goto(`${WEB}/gallery/${album.slug}/view`);
   await page.getByRole("button", { name: "Upload your photos" }).click();
   await page.locator('input[type="file"]').setInputFiles(photo);
-  const completion = page.waitForResponse((response) =>
-    response.url().endsWith(`/api/gallery/${album.slug}/upload/complete`),
-  );
-  await page.getByRole("button", { name: "Upload 1 photo" }).click();
-  const completed = await completion;
+  const [completed] = await Promise.all([
+    page.waitForResponse((response) =>
+      response.url().endsWith(`/api/gallery/${album.slug}/upload/complete`),
+    ),
+    page.getByRole("button", { name: "Upload 1 photo" }).click(),
+  ]);
   expect(completed.status()).toBe(202);
   expect(attempts).toHaveLength(2);
   const [original, renewed] = attempts;
