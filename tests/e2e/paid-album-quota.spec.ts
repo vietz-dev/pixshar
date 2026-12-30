@@ -242,9 +242,18 @@ test.describe("Approved album entitlement owner view", () => {
       );
       // Keep the modal mounted to test its upload rejection independently of stream-driven navigation.
       expect(await stopStreams(guestPage)).toBeGreaterThan(0);
-      sql(`WITH t AS (SELECT clock_timestamp()+interval '2 seconds' AS expiry)
-        UPDATE pixshar_album_purchase SET paid_at=t.expiry-term_days*interval '24 hours',expires_at=t.expiry FROM t
-        WHERE event_id='${eventId}'`);
+      // Only an album's last two seconds answer 403; after them the guest session itself gets 401. Expiry is set
+      // as the request leaves, so a slow page cannot use those seconds up.
+      await guestPage.route(
+        `**/api/gallery/${slug}/upload/init`,
+        async (route) => {
+          sql(`WITH t AS (SELECT clock_timestamp()+interval '2 seconds' AS expiry)
+            UPDATE pixshar_album_purchase SET paid_at=t.expiry-term_days*interval '24 hours',expires_at=t.expiry FROM t
+            WHERE event_id='${eventId}'`);
+          await route.continue();
+        },
+        { times: 1 },
+      );
       await guestPage.getByRole("button", { name: "Upload 1 photo" }).click();
       expect((await guestDenied).status()).toBe(403);
       await expect(
