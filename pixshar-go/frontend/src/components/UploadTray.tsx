@@ -151,7 +151,7 @@ export default function UploadTray({
               ? t("alreadyInGallerySubtitle", { count: skipped })
               : t("addedNowSubtitle");
 
-  const ringPalette = showProgress ? "accent" : "green";
+  const ringPalette = showProgress ? "accent" : err > 0 ? "red" : "green";
 
   const CAP = 60;
   const sorted = useMemo(
@@ -236,7 +236,7 @@ export default function UploadTray({
                 {pctRounded}%
               </Text>
             ) : (
-              <Box color="colorPalette.solid">
+              <Box color="colorPalette.solid" data-testid="upload-result-mark">
                 <svg
                   width={checkSize}
                   height={checkSize}
@@ -247,7 +247,7 @@ export default function UploadTray({
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 >
-                  <path d="M20 6 9 17l-5-5" />
+                  <path d={err > 0 ? "M12 5v8M12 19h.01" : "M20 6 9 17l-5-5"} />
                 </svg>
               </Box>
             )}
