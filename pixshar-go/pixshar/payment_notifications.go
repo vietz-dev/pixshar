@@ -3,6 +3,7 @@ package pixshar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"time"
 
@@ -18,10 +19,8 @@ func (a *App) sendPaymentNotification(ctx context.Context) error {
 	err := a.DB.QueryRow(ctx, `WITH next AS (
 		SELECT n.payment_id,n.kind FROM pixshar_payment_notification n
 		JOIN pixshar_checkout_payment p ON p.id=n.payment_id
-		JOIN pixshar_album_purchase a ON a.id=p.purchase_id JOIN event e ON e.id=a.event_id
-		JOIN "user" u ON u.id=e."createdById"
 		WHERE n.kind='paid' AND p.status='paid' AND n.sent_at IS NULL AND n.next_attempt_at<=clock_timestamp()
-		AND (n.lease_until IS NULL OR n.lease_until<=clock_timestamp()) AND u."emailVerified"
+		AND (n.lease_until IS NULL OR n.lease_until<=clock_timestamp())
 		ORDER BY n.next_attempt_at,n.payment_id FOR UPDATE OF n SKIP LOCKED LIMIT 1
 	) UPDATE pixshar_payment_notification n SET claim=$1,lease_until=clock_timestamp()+interval '3 minutes',
 		attempts=least(n.attempts+1,1000000) FROM next
@@ -29,15 +28,37 @@ func (a *App) sendPaymentNotification(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var email, album string
-	err = a.DB.QueryRow(ctx, `SELECT u.email,e.id FROM pixshar_payment_notification n
-		JOIN pixshar_checkout_payment p ON p.id=n.payment_id JOIN pixshar_album_purchase a ON a.id=p.purchase_id
-		JOIN event e ON e.id=a.event_id JOIN "user" u ON u.id=e."createdById"
-		WHERE n.payment_id=$1 AND n.kind=$2 AND n.claim=$3 AND n.lease_until>clock_timestamp() AND n.sent_at IS NULL AND p.status='paid' AND u."emailVerified"`, payment, kind, claim).Scan(&email, &album)
+	var email, taxBasis, reference string
+	var album *string
+	var expiry *time.Time
+	var cents int
+	var bytes int64
+	err = a.DB.QueryRow(ctx, `SELECT p.buyer_email,a.event_id,a.expires_at,p.gross_cents,a.original_bytes,p.tax_basis,COALESCE(p.provider_payment_id,'')
+		FROM pixshar_payment_notification n JOIN pixshar_checkout_payment p ON p.id=n.payment_id
+		JOIN pixshar_album_purchase a ON a.id=p.purchase_id
+		JOIN "user" u ON u.id=p.buyer_user_id AND lower(u.email)=lower(p.buyer_email) AND u."emailVerified"
+		WHERE n.payment_id=$1 AND n.kind=$2 AND n.claim=$3 AND n.lease_until>clock_timestamp() AND n.sent_at IS NULL AND p.status='paid'`, payment, kind, claim).
+		Scan(&email, &album, &expiry, &cents, &bytes, &taxBasis, &reference)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = errors.New("payment notification recipient or order unavailable")
+	}
+	if err == nil && reference == "" {
+		err = errors.New("payment notification lacks a payment reference")
+	}
 	if err == nil {
-		link := a.Origin + "/admin/events/" + url.PathEscape(album)
-		err = a.Mail.Send(ctx, MailMessage{To: email, Subject: "Deine Pixshar-Zahlung", Kind: "payment-paid", ActionURL: link,
-			Text: "Deine Zahlung wurde bestätigt. Dein Album findest du hier:\n\n" + link + "\n"})
+		link := a.Origin + "/admin"
+		text := fmt.Sprintf("Deine Zahlung wurde bestätigt.\nBetrag: %d,%02d EUR\nSpeicher: %d GB\nSteuergrundlage: %s\nZahlungsreferenz: %s\n", cents/100, cents%100, bytes/1_000_000_000, taxBasis, reference)
+		if expiry != nil {
+			text += "Laufzeit endet: " + expiry.UTC().Format("02.01.2006 15:04 UTC") + "\n"
+		} else {
+			text += "Die Aktivierung wird geprüft.\n"
+		}
+		if album != nil {
+			link = a.Origin + "/admin/events/" + url.PathEscape(*album)
+		} else {
+			text += "Das Album ist nicht mehr verfügbar. Bitte wende dich an den Support.\n"
+		}
+		err = a.Mail.Send(ctx, MailMessage{To: email, Subject: "Deine Pixshar-Zahlung", Kind: "payment-paid", ActionURL: link, Text: text + "\n" + link + "\n"})
 	}
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
