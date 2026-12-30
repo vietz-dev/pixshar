@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stripe/stripe-go/v87/webhook"
@@ -52,29 +53,40 @@ func (a *App) acceptStripePaidWebhook(ctx context.Context, payload []byte, signa
 	if event.Type == "checkout.session.completed" && session.PaymentStatus == "unpaid" {
 		return nil
 	}
-	if session.PaymentStatus != "paid" || !strings.HasPrefix(session.PaymentIntent, "pi_") {
+	if session.PaymentStatus != "paid" || !strings.HasPrefix(session.PaymentIntent, "pi_") || !paymentRefPattern.MatchString(session.PaymentIntent) {
 		return errStripePaymentMismatch
 	}
 	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
-		var album, purchase string
+		var album *string
+		var purchase string
 		if err := tx.QueryRow(ctx, `SELECT a.event_id,a.id FROM pixshar_checkout_payment p
 			JOIN pixshar_album_purchase a ON a.id=p.purchase_id WHERE p.id=$1`, payment).Scan(&album, &purchase); err != nil {
 			return err
 		}
-		var locked string
-		if err := tx.QueryRow(ctx, `SELECT id FROM event WHERE id=$1 AND native_entitlement_required FOR UPDATE`, album).Scan(&locked); err != nil {
+		if album != nil {
+			var locked string
+			if err := tx.QueryRow(ctx, `SELECT id FROM event WHERE id=$1 AND native_entitlement_required FOR UPDATE`, *album).Scan(&locked); err != nil {
+				return err
+			}
+		}
+		var currentAlbum *string
+		var paidAt *time.Time
+		if err := tx.QueryRow(ctx, `SELECT event_id,paid_at FROM pixshar_album_purchase WHERE id=$1 FOR UPDATE`, purchase).Scan(&currentAlbum, &paidAt); err != nil {
 			return err
+		}
+		if (album == nil) != (currentAlbum == nil) || (album != nil && *album != *currentAlbum) {
+			return errStripePaymentMismatch
 		}
 		var status, currency, sessionID string
 		var cents int
-		var intent *string
-		if err := tx.QueryRow(ctx, `SELECT status,currency,gross_cents,COALESCE(provider_session_id,''),provider_payment_id
+		var intent, existingReason *string
+		var reviewRequired bool
+		if err := tx.QueryRow(ctx, `SELECT status,currency,gross_cents,COALESCE(provider_session_id,''),provider_payment_id,review_required,review_reason
 			FROM pixshar_checkout_payment WHERE id=$1 AND purchase_id=$2 FOR UPDATE`, payment, purchase).
-			Scan(&status, &currency, &cents, &sessionID, &intent); err != nil {
+			Scan(&status, &currency, &cents, &sessionID, &intent, &reviewRequired, &existingReason); err != nil {
 			return err
 		}
-		if (status != "pending" && status != "paid") || sessionID != session.ID || !strings.EqualFold(currency, session.Currency) ||
-			cents != session.AmountTotal || (intent != nil && *intent != session.PaymentIntent) {
+		if sessionID != session.ID || !strings.EqualFold(currency, session.Currency) || cents != session.AmountTotal {
 			return errStripePaymentMismatch
 		}
 		var recordedPayment string
@@ -88,14 +100,57 @@ func (a *App) acceptStripePaidWebhook(ctx context.Context, payload []byte, signa
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if _, err := activateLockedAlbumPayment(ctx, tx, purchase, album, "stripe", session.PaymentIntent, nil); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO pixshar_stripe_capture(reference,payment_id,gross_cents,currency)
+			VALUES($1,$2,$3,$4) ON CONFLICT(reference) DO NOTHING`, session.PaymentIntent, payment, cents, currency); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE pixshar_checkout_payment SET status='paid',provider_payment_id=$2,updated_at=now() WHERE id=$1`, payment, session.PaymentIntent); err != nil {
+		var capturePayment string
+		if err := tx.QueryRow(ctx, `SELECT payment_id FROM pixshar_stripe_capture WHERE reference=$1`, session.PaymentIntent).Scan(&capturePayment); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO pixshar_payment_notification(payment_id,kind) VALUES($1,'paid') ON CONFLICT DO NOTHING`, payment); err != nil {
+		if capturePayment != payment {
+			return errStripePaymentMismatch
+		}
+		reason := ""
+		nextStatus := "paid"
+		switch {
+		case status == "refunded" || status == "disputed":
+			nextStatus, reason = status, "paid_after_adverse"
+		case album == nil:
+			reason = "album_deleted"
+		case intent != nil && *intent != session.PaymentIntent:
+			reason = "duplicate_capture"
+		case reviewRequired:
+			if existingReason != nil {
+				reason = *existingReason
+			} else {
+				reason = "reconciliation_required"
+			}
+		case status != "pending" && status != "paid":
+			reason = "out_of_order_paid"
+		case paidAt != nil:
+			var method, reference string
+			err := tx.QueryRow(ctx, `SELECT method,reference FROM pixshar_album_activation WHERE purchase_id=$1`, purchase).Scan(&method, &reference)
+			if errors.Is(err, pgx.ErrNoRows) {
+				reason = "missing_activation_record"
+			} else if err != nil {
+				return err
+			} else if method != "stripe" || reference != session.PaymentIntent {
+				reason = "duplicate_capture"
+			}
+		default:
+			if _, err := activateLockedAlbumPayment(ctx, tx, purchase, *album, "stripe", session.PaymentIntent, nil); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE pixshar_checkout_payment SET status=$2,provider_payment_id=COALESCE(provider_payment_id,$3),
+			review_required=$4,review_reason=NULLIF($5,''),updated_at=now() WHERE id=$1`, payment, nextStatus, session.PaymentIntent, reason != "", reason); err != nil {
 			return err
+		}
+		if nextStatus == "paid" {
+			if _, err := tx.Exec(ctx, `INSERT INTO pixshar_payment_notification(payment_id,kind) VALUES($1,'paid') ON CONFLICT DO NOTHING`, payment); err != nil {
+				return err
+			}
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO pixshar_stripe_event(id,payment_id,event_type) VALUES($1,$2,$3)`, event.ID, payment, string(event.Type))
 		return err
