@@ -1,5 +1,8 @@
 # Pixshar Knowledge Bundle — Update Log
 
+## 2026-12-30
+* **Change**: Guest upload starts are limited per gallery session, with a higher ceiling for the whole gallery. Updated [upload API](/api/upload-api.md).
+
 ## 2026-12-27
 * **Update**: Clarified which decoder failures are final in [image processing](/architecture/image-processing.md).
 

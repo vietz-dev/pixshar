@@ -27,6 +27,13 @@ import (
 const maxPhotoBytes = 50 << 20
 const putLifetime = 15 * time.Minute
 
+// Upload starts per minute, counted in each web process.
+const (
+	ownerUploadStarts = 100
+	albumUploadStarts = 500
+	guestUploadStarts = 50
+)
+
 var imageTypes = map[string]string{"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic", "image/heif": "heif"}
 
 func validObjectKey(event, key string) bool {
@@ -195,6 +202,16 @@ func guestUploadBinding(r *web.Request) string {
 	return hex.EncodeToString(signature)
 }
 
+// A guest can unlock again for a fresh session, so the album has a ceiling of its own.
+// The guest's limit comes first: a refused guest must not spend what the others share.
+func (a *App) takeUploadStart(actor, event, guest string) bool {
+	if actor != "GUEST" {
+		return a.take("upload:"+actor+":"+event, ownerUploadStarts, time.Minute, false) == 0
+	}
+	return a.take("upload:"+actor+":"+event+":"+guest, guestUploadStarts, time.Minute, false) == 0 &&
+		a.take("upload:"+actor+":"+event, albumUploadStarts, time.Minute, false) == 0
+}
+
 func InitUpload(actor string) func(*web.Request, string) *web.Response {
 	return func(r *web.Request, id string) *web.Response {
 		var input struct {
@@ -214,13 +231,11 @@ func InitUpload(actor string) func(*web.Request, string) *web.Response {
 		// Concurrent batches take the deduplication locks in the same order.
 		sort.SliceStable(order, func(i, j int) bool { return input.Files[order[i]].Hash < input.Files[order[j]].Hash })
 		a := From(r)
-		budget := 100
 		guest := ""
 		if actor == "GUEST" {
-			budget = 50
 			guest = guestUploadBinding(r)
 		}
-		if a.take("upload:"+actor+":"+id, budget, time.Minute, false) > 0 {
+		if !a.takeUploadStart(actor, id, guest) {
 			return problem(429, "Too many uploads. Please try again later.")
 		}
 		photos := make([]Object, len(input.Files))
