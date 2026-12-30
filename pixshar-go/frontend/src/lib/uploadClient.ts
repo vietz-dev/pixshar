@@ -8,6 +8,7 @@
 //   4. POST {completeUrl} with the ids that landed → server starts processing.
 
 const MAX_FILE_SIZE = 50 * 1024 * 1024; // Must match the API's maxPhotoBytes.
+const RENEW_BEFORE_MS = 5_000;
 const ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"]);
 const MIME_BY_EXT: Record<string, string> = {
   jpg: "image/jpeg",
@@ -94,14 +95,25 @@ async function mapPool<T, R>(items: T[], limit: number, fn: (item: T) => Promise
   return out;
 }
 
+function signedExpiry(uploadUrl: string): number {
+  const params = new URL(uploadUrl).searchParams;
+  const signedAt = params.get("X-Amz-Date") ?? "";
+  const lifetime = params.get("X-Amz-Expires");
+  const iso = signedAt.replace(
+    /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/,
+    "$1-$2-$3T$4:$5:$6Z",
+  );
+  return lifetime ? Date.parse(iso) + Number(lifetime) * 1_000 : NaN;
+}
+
 function putToS3(
   file: File,
   uploadUrl: string,
   contentType: string,
   singleUse: boolean,
   onProgress: (pct: number) => void,
-): Promise<void> {
-  return new Promise((resolve, reject) => {
+): Promise<number> {
+  return new Promise((resolve) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", uploadUrl);
     xhr.setRequestHeader("Content-Type", contentType);
@@ -109,11 +121,7 @@ function putToS3(
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
     };
-    xhr.onload = () =>
-      xhr.status >= 200 && xhr.status < 300
-        ? resolve()
-        : reject(new Error(`S3 upload failed (${xhr.status})`));
-    xhr.onerror = () => reject(new Error("S3 upload network error"));
+    xhr.onloadend = () => resolve(xhr.status);
     xhr.send(file);
   });
 }
@@ -177,7 +185,7 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
     await uploadBatch(valid.slice(offset, offset + 200));
   }
 
-  async function uploadBatch(validBatch: typeof valid) {
+  async function reserve(validBatch: typeof valid) {
     // 2. Init — server dedups and returns URLs for the files that need uploading.
     const res = await fetch(initUrl, {
       method: "POST",
@@ -189,7 +197,6 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
       }),
     });
     if (!res.ok) {
-      for (const v of validBatch) onStatus(v.it.uid, "error");
       const error = (await res.json().catch(() => ({}))) as { code?: string };
       if (error.code === "GUEST_NAME_REQUIRED") throw new GuestNameRequiredError();
       const block = error.code ? UPLOAD_BLOCKS[error.code] : undefined;
@@ -197,74 +204,101 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
       if (res.status === 401) throw new UploadBlockedError("session");
       throw new Error("Upload init failed");
     }
+    // The signing clock may differ from the browser's clock.
+    const serverTime = Date.parse(res.headers.get("Date") ?? "");
+    const clockOffset = Number.isFinite(serverTime) ? Date.now() - serverTime : 0;
     const { photos } = (await res.json()) as { photos: InitResult[] };
 
     // Results are index-aligned with the files we sent.
-    const fresh: {
-      uid: string;
-      file: File;
-      uploadUrl: string;
-      contentType: string;
-      id: string;
-      uploadToken?: string;
-      singleUse: boolean;
-    }[] = [];
-    photos.forEach((r, i) => {
+    return photos.flatMap((r, i) => {
       const v = validBatch[i];
-      if (!v) return;
+      if (!v) return [];
       if (r.duplicate || !r.uploadUrl || !r.id) {
         onStatus(v.it.uid, "skipped");
-      } else {
-        fresh.push({
-          uid: v.it.uid,
-          file: v.it.file,
+        return [];
+      }
+      return [
+        {
+          ...v,
           uploadUrl: r.uploadUrl,
-          contentType: r.contentType ?? fileContentType(v.it.file),
+          expiresAt: signedExpiry(r.uploadUrl) + clockOffset,
+          contentType: r.contentType ?? v.meta.contentType,
           id: r.id,
           uploadToken: r.uploadToken,
           singleUse: r.singleUse ?? false,
-        });
-      }
+        },
+      ];
     });
+  }
 
-    // 3. Upload fresh files directly to S3, capped at batchSize concurrent PUTs.
+  async function renew(batch: typeof valid) {
+    if (batch.length === 0 || shouldAbort?.()) return [];
+    try {
+      return await reserve(batch);
+    } catch (error) {
+      if (error instanceof GuestNameRequiredError || error instanceof UploadBlockedError)
+        throw error;
+      for (const { it } of batch) onStatus(it.uid, "error", 0);
+      return [];
+    }
+  }
+
+  async function uploadBatch(validBatch: typeof valid) {
+    const fresh = await reserve(validBatch);
     const uploadedIds: string[] = [];
     const uploadTokens: Record<string, string> = {};
-    let idx = 0;
-    while (idx < fresh.length) {
-      if (shouldAbort?.()) break;
-      const batch = fresh.slice(idx, idx + batchSize);
-      batch.forEach((b) => onStatus(b.uid, "uploading", 0));
-      await Promise.allSettled(
-        batch.map(async (b) => {
-          try {
-            await putToS3(b.file, b.uploadUrl, b.contentType, b.singleUse, (pct) =>
-              onStatus(b.uid, "uploading", pct),
-            );
-            onStatus(b.uid, "done", 100);
-            uploadedIds.push(b.id);
-            if (b.uploadToken) uploadTokens[b.id] = b.uploadToken;
-          } catch {
-            onStatus(b.uid, "error", 0);
-          }
-        }),
-      );
-      idx += batchSize;
+
+    async function send(b: (typeof fresh)[number], canRenew: boolean) {
+      const { uid, file } = b.it;
+      onStatus(uid, "uploading", 0);
+      const status = await putToS3(file, b.uploadUrl, b.contentType, b.singleUse, (pct) =>
+        onStatus(uid, "uploading", pct),
+      ).catch(() => 0);
+      if (status >= 200 && status < 300) {
+        onStatus(uid, "done", 100);
+        uploadedIds.push(b.id);
+        if (b.uploadToken) uploadTokens[b.id] = b.uploadToken;
+        return null;
+      }
+      // Some stores omit CORS headers on expiry, so the browser cannot expose the 403.
+      if (
+        canRenew &&
+        (status === 403 || (status === 0 && b.expiresAt <= Date.now() + RENEW_BEFORE_MS))
+      ) {
+        return b;
+      }
+      onStatus(uid, "error", 0);
+      return null;
     }
 
-    // 4. Tell the server which uploads landed so it can start processing.
-    if (uploadedIds.length > 0) {
-      await fetch(completeUrl, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          photoIds: uploadedIds,
-          ...(uploadedIds.length === 1 && uploadTokens[uploadedIds[0]]
-            ? { uploadTokens: { [uploadedIds[0]]: uploadTokens[uploadedIds[0]] } }
-            : {}),
-        }),
-      }).catch(() => {});
+    try {
+      for (let idx = 0; idx < fresh.length && !shouldAbort?.(); idx += batchSize) {
+        const batch = fresh.slice(idx, idx + batchSize);
+        const cutoff = Date.now() + RENEW_BEFORE_MS;
+        const stale = batch.filter((b) => b.expiresAt <= cutoff);
+        // Refresh only the imminent PUTs so later links don't spend their new lifetime in the queue.
+        const ready = batch.filter((b) => !stale.includes(b)).concat(await renew(stale));
+        if (shouldAbort?.()) break;
+        const results = await Promise.all(ready.map((b) => send(b, true)));
+        const renewed = await renew(results.filter((b) => b !== null));
+        if (shouldAbort?.()) break;
+        await Promise.all(renewed.map((b) => send(b, false)));
+      }
+    } finally {
+      // A late renewal rejection must not leave successful PUTs unconfirmed.
+      if (uploadedIds.length > 0) {
+        await fetch(completeUrl, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            photoIds: uploadedIds,
+            ...(uploadedIds.length === 1 && uploadTokens[uploadedIds[0]]
+              ? { uploadTokens: { [uploadedIds[0]]: uploadTokens[uploadedIds[0]] } }
+              : {}),
+          }),
+        }).catch(() => {});
+      }
     }
   }
 }
