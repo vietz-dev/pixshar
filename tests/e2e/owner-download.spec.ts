@@ -71,6 +71,11 @@ test("the album owner can download either ready ZIP without unlocking the guest 
       .toEqual(["READY", "READY"]);
 
     await page.goto(`${WEB}/admin/events/${event.id}`);
+    // The panel confirms the browser has received live status, not just that the API is ready.
+    await page
+      .getByTestId("download-panel-DISPLAY")
+      .getByText("Ready", { exact: true })
+      .waitFor({ timeout: 15_000 });
     const downloadAll = page.getByRole("button", { name: /^Download all/ });
     await expect(downloadAll).toBeEnabled({ timeout: 5_000 });
     await downloadAll.click();
