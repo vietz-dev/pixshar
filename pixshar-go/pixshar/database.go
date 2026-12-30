@@ -110,6 +110,12 @@ func (a *App) Migrate(ctx context.Context) error {
                 recorded_at timestamptz NOT NULL DEFAULT now()
             );
             ALTER TABLE pixshar_stripe_capture ADD COLUMN IF NOT EXISTS refunded_cents integer NOT NULL DEFAULT 0 CHECK (refunded_cents >= 0);
+            CREATE TABLE IF NOT EXISTS pixshar_stripe_dispute (
+                id text PRIMARY KEY, payment_id text NOT NULL REFERENCES pixshar_checkout_payment(id) ON DELETE CASCADE,
+                charge_id text NOT NULL, amount_cents integer NOT NULL CHECK (amount_cents > 0),
+                currency text NOT NULL CHECK (currency='EUR'), status text NOT NULL, closed boolean NOT NULL DEFAULT false,
+                updated_at timestamptz NOT NULL DEFAULT now()
+            );
             CREATE TABLE IF NOT EXISTS pixshar_stripe_event (
                 id text PRIMARY KEY, payment_id text NOT NULL REFERENCES pixshar_checkout_payment(id) ON DELETE CASCADE,
                 event_type text NOT NULL, received_at timestamptz NOT NULL DEFAULT now()

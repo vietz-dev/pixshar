@@ -39,7 +39,7 @@ func (a *App) acceptStripePaidWebhook(ctx context.Context, payload []byte, signa
 		return errStripePaymentMismatch
 	}
 	switch event.Type {
-	case "checkout.session.async_payment_failed", "checkout.session.expired", "charge.refunded":
+	case "checkout.session.async_payment_failed", "checkout.session.expired", "charge.refunded", "charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed", "charge.dispute.funds_withdrawn", "charge.dispute.funds_reinstated":
 		return a.acceptStripeAdverseEvent(ctx, event.ID, string(event.Type), event.Data.Raw)
 	case "checkout.session.completed", "checkout.session.async_payment_succeeded":
 	default:
