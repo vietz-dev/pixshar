@@ -15,20 +15,32 @@ import {
 export interface UploadItem {
   id: string;
   name: string;
-  status: "queued" | "uploading" | "done" | "error" | "skipped";
+  status: "queued" | "uploading" | "done" | "error" | "skipped" | "cancelled";
   progress: number;
   tint: string;
 }
 
+export type UploadPhase = "idle" | "uploading" | "stopping";
+
+export function markCancelledUploads(
+  queue: UploadItem[],
+  targetIds: ReadonlySet<string>,
+): UploadItem[] {
+  return queue.map((item) =>
+    targetIds.has(item.id) && item.status === "queued" ? { ...item, status: "cancelled" } : item,
+  );
+}
+
 interface UploadTrayProps {
   queue: UploadItem[];
+  phase: UploadPhase;
   showDetails: boolean;
   onToggleDetails: () => void;
   onClear: () => void;
   onCancel: () => void;
   onRetry: () => void;
+  onContinue?: () => void;
   size?: "small" | "large";
-  uploading?: boolean;
   retryDisabled?: boolean;
 }
 
@@ -44,28 +56,39 @@ const STATUS_COLOR: Record<UploadItem["status"], string> = {
   uploading: "accent",
   skipped: "cyan.600",
   queued: "fgSubtle",
+  cancelled: "fgMuted",
+};
+
+const STATUS_ORDER: Record<UploadItem["status"], number> = {
+  error: 0,
+  uploading: 1,
+  queued: 2,
+  cancelled: 3,
+  done: 4,
+  skipped: 5,
 };
 
 export default function UploadTray({
   queue,
+  phase,
   showDetails,
   onToggleDetails,
   onClear,
   onCancel,
   onRetry,
+  onContinue,
   size = "large",
-  uploading,
   retryDisabled = false,
 }: UploadTrayProps) {
   const t = useTranslations("upload.tray");
   const isSmall = size === "small";
 
-  const stats = useMemo(() => {
+  const { done, err, queued, skipped, cancelled, pct } = useMemo(() => {
     let done = 0,
       err = 0,
-      up = 0,
       queued = 0,
       skipped = 0,
+      cancelled = 0,
       processed = 0;
     for (const it of queue) {
       if (it.status === "done") {
@@ -78,32 +101,23 @@ export default function UploadTray({
         err++;
         processed += 100;
       } else if (it.status === "uploading") {
-        up++;
         processed += it.progress;
+      } else if (it.status === "cancelled") {
+        cancelled++;
       } else {
         queued++;
       }
     }
-    const total = queue.length;
-    const isRunning = uploading ?? queued + up > 0;
-    const pendingSelection = !isRunning && queued > 0;
-    const allDone = total > 0 && !isRunning && !pendingSelection;
-    const pct = total ? processed / (total * 100) : 0;
-    return {
-      done,
-      err,
-      up,
-      queued,
-      skipped,
-      total,
-      active: isRunning,
-      pendingSelection,
-      allDone,
-      pct,
-    };
-  }, [queue, uploading]);
+    const pct = queue.length ? processed / (queue.length * 100) : 0;
+    return { done, err, queued, skipped, cancelled, pct };
+  }, [queue]);
 
-  const { done, err, queued, skipped, total, active, pendingSelection, pct } = stats;
+  const total = queue.length;
+  const active = phase !== "idle";
+  const stopping = phase === "stopping";
+  const stopped = !active && cancelled > 0;
+  const pendingSelection = !active && queued > 0;
+  const showProgress = active || stopped || pendingSelection;
   const pctRounded = Math.round(pct * 100);
   const remaining = total - done - err - skipped;
   const etaSec = Math.max(1, Math.ceil(remaining / 4.2));
@@ -111,30 +125,37 @@ export default function UploadTray({
   const speed = (12.6 + (done % 6) * 0.35).toFixed(1);
   const fmt = (n: number) => n.toLocaleString();
 
-  const title = active
-    ? t("uploadingTitle", { done: fmt(done), total: fmt(total) })
-    : pendingSelection
-      ? t("selectedTitle", { count: queued })
-      : err > 0
-        ? t("uploadedWithFailedTitle", { done: fmt(done), failed: err })
-        : t("allUploadedTitle", { total: fmt(total) });
+  const title = stopping
+    ? t("stoppingTitle")
+    : active
+      ? t("uploadingTitle", { done: fmt(done), total: fmt(total) })
+      : stopped
+        ? t("stoppedTitle")
+        : pendingSelection
+          ? t("selectedTitle", { count: queued })
+          : err > 0
+            ? t("uploadedWithFailedTitle", { done: fmt(done), failed: err })
+            : t("allUploadedTitle", { total: fmt(total) });
 
-  const subtitle = active
-    ? t("speedSubtitle", { speed, eta: etaLabel })
-    : pendingSelection
-      ? t("selectedSubtitle")
-      : err > 0
-        ? t("retryNeededSubtitle")
-        : skipped > 0
-          ? t("alreadyInGallerySubtitle", { count: skipped })
-          : t("addedNowSubtitle");
+  const subtitle = stopping
+    ? null
+    : active
+      ? t("speedSubtitle", { speed, eta: etaLabel })
+      : stopped
+        ? t("stoppedSubtitle", { done, notUploaded: cancelled + queued + err, skipped })
+        : pendingSelection
+          ? t("selectedSubtitle")
+          : err > 0
+            ? t("retryNeededSubtitle")
+            : skipped > 0
+              ? t("alreadyInGallerySubtitle", { count: skipped })
+              : t("addedNowSubtitle");
 
-  const ringPalette = active || pendingSelection ? "accent" : "green";
+  const ringPalette = showProgress ? "accent" : "green";
 
-  const order: Record<string, number> = { error: 0, uploading: 1, queued: 2, done: 3, skipped: 4 };
   const CAP = 60;
   const sorted = useMemo(
-    () => queue.slice().sort((a, b) => order[a.status] - order[b.status]),
+    () => queue.slice().sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]),
     [queue],
   );
   const rows = sorted.slice(0, CAP);
@@ -174,6 +195,8 @@ export default function UploadTray({
         return `${Math.round(progress)}%`;
       case "skipped":
         return t("statusAlreadyUploaded");
+      case "cancelled":
+        return t("statusNotUploaded");
       default:
         return t("statusQueued");
     }
@@ -203,7 +226,7 @@ export default function UploadTray({
             <ProgressCircle.Range strokeLinecap="round" />
           </ProgressCircle.Circle>
           <AbsoluteCenter>
-            {active || pendingSelection ? (
+            {showProgress ? (
               <Text
                 fontSize={ringFont}
                 fontWeight="600"
@@ -231,17 +254,32 @@ export default function UploadTray({
           </AbsoluteCenter>
         </ProgressCircle.Root>
 
-        <Box flex="1" minW="0" flexBasis={{ base: `calc(100% - ${ringSize}px - ${gap})`, sm: "0" }}>
-          <Text fontSize={titleSize} fontWeight="600" letterSpacing="-.01em">
+        <Box
+          as="output"
+          flex="1"
+          minW="0"
+          flexBasis={{ base: `calc(100% - ${ringSize}px - ${gap})`, sm: "0" }}
+        >
+          <Text
+            as="span"
+            display="block"
+            fontSize={titleSize}
+            fontWeight="600"
+            letterSpacing="-.01em"
+          >
             {title}
           </Text>
-          <Text fontSize={subSize} color="fgMuted" mt="2px">
-            {subtitle}
-          </Text>
+          {subtitle && (
+            <Text as="span" display="block" fontSize={subSize} color="fgMuted" mt="2px">
+              {subtitle}
+            </Text>
+          )}
         </Box>
 
         <Button
           onClick={onToggleDetails}
+          aria-label={t("detailsButton")}
+          aria-expanded={showDetails}
           variant="outline"
           h={btnH}
           px={btnPad}
@@ -273,18 +311,33 @@ export default function UploadTray({
           </Box>
         </Button>
 
-        <Button
-          onClick={active ? onCancel : onClear}
-          variant="subtle"
-          colorPalette={active ? "red" : "gray"}
-          h={btnH}
-          px="12px"
-          borderRadius="7px"
-          fontSize={btnFont}
-          fontWeight="500"
-        >
-          {active ? t("cancelButton") : t("clearButton")}
-        </Button>
+        {!stopping && (
+          <Button
+            onClick={active ? onCancel : onClear}
+            variant="subtle"
+            colorPalette={active ? "red" : "gray"}
+            h={btnH}
+            px="12px"
+            borderRadius="7px"
+            fontSize={btnFont}
+            fontWeight="500"
+          >
+            {active ? t("cancelButton") : t("clearButton")}
+          </Button>
+        )}
+        {stopped && onContinue && (
+          <Button
+            onClick={onContinue}
+            colorPalette="accent"
+            h={btnH}
+            px="12px"
+            borderRadius="control"
+            fontSize={btnFont}
+            fontWeight="500"
+          >
+            {t("continueButton")}
+          </Button>
+        )}
       </Flex>
 
       {/* Progress bar */}
