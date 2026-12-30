@@ -1,12 +1,20 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { API, authedFetch, createEvent, signInAdmin, type TestEvent } from "./helpers.js";
+import {
+  API,
+  S3_BUCKET,
+  authedFetch,
+  createEvent,
+  signInAdmin,
+  testS3,
+  unlockGallery,
+  type TestEvent,
+} from "./helpers.js";
 
-async function removeAlbumFixture(cookie: string, album: TestEvent) {
-  const response = await authedFetch(`/api/events/${album.id}`, cookie, { method: "DELETE" });
-  expect(response.status).toBe(200);
+function albumSQL(album: TestEvent, statement: string) {
   const project = process.env.PIXSHAR_CI_PROJECT;
   if (!project || !/^[a-z0-9_-]+$/.test(project) || !/^[a-z0-9]+$/.test(album.id)) {
     throw new Error("A disposable Compose project and album are required");
@@ -30,10 +38,19 @@ async function removeAlbumFixture(cookie: string, album: TestEvent) {
     "-v",
     "ON_ERROR_STOP=1",
     "-c",
+    statement,
+  ]);
+}
+
+async function removeAlbumFixture(cookie: string, album: TestEvent) {
+  const response = await authedFetch(`/api/events/${album.id}`, cookie, { method: "DELETE" });
+  expect(response.status).toBe(200);
+  albumSQL(
+    album,
     `DELETE FROM pixshar_album_activation WHERE purchase_id IN (SELECT id FROM pixshar_album_purchase WHERE deleted_album_prefix='${album.id}/');
      DELETE FROM pixshar_album_purchase WHERE deleted_album_prefix='${album.id}/';
      DELETE FROM pixshar_object_cleanup WHERE key='${album.id}/' AND prefix`,
-  ]);
+  );
 }
 
 describe("Approved album offers", () => {
@@ -166,6 +183,61 @@ describe.skipIf(
       body: JSON.stringify({ offerId: "25gb-365d", version: 1 }),
     });
     expect(conflict.status).toBe(409);
+  });
+
+  it("returns clean denial at the signed-grant expiry boundary", async () => {
+    const target = await createEvent(cookie, { name: "Expiry boundary wedding" });
+    const photoId = `boundary-${target.id}`;
+    const key = `${target.id}/${photoId}/original.jpg`;
+    try {
+      const created = await authedFetch(`/api/events/${target.id}/purchase`, cookie, {
+        method: "POST",
+        body: JSON.stringify({ offerId: "5gb-90d", version: 1 }),
+      });
+      expect(created.status).toBe(201);
+      albumSQL(
+        target,
+        `UPDATE pixshar_album_purchase SET paid_at=now()-interval '1 day',expires_at=now()+interval '89 days'
+        WHERE event_id='${target.id}'; INSERT INTO photo(id,"eventId","originalKey","displayKey","thumbKey",status,"updatedAt")
+        VALUES('${photoId}','${target.id}','${key}','${key}','${key}','PROCESSED',now())`,
+      );
+      const image = readFileSync("tests/fixtures/media/parity.jpg");
+      await testS3.send(
+        new PutObjectCommand({
+          Bucket: S3_BUCKET,
+          Key: key,
+          Body: image,
+          ContentType: "image/jpeg",
+        }),
+      );
+      const guestCookie = await unlockGallery(target.slug, "gallery-pass");
+      albumSQL(
+        target,
+        `WITH t AS (SELECT clock_timestamp()+interval '1 second' AS expiry)
+        UPDATE pixshar_album_purchase SET paid_at=t.expiry-interval '90 days',expires_at=t.expiry FROM t WHERE event_id='${target.id}'`,
+      );
+      const detail = await authedFetch(`/api/events/${target.id}`, cookie);
+      expect(detail.status).toBe(200);
+      const value = (await detail.json()) as {
+        accessState: string;
+        photos: unknown[];
+        password?: string;
+      };
+      expect(value.accessState).toBe("expired");
+      expect(value.photos).toEqual([]);
+      expect(value.password).toBeUndefined();
+      const download = await authedFetch(
+        `/api/events/${target.id}/photos/${photoId}/download`,
+        cookie,
+      );
+      expect(download.status).toBe(403);
+      const guest = await fetch(`${API}/api/gallery/${target.slug}`, {
+        headers: { Cookie: guestCookie },
+      });
+      expect([401, 403]).toContain(guest.status);
+    } finally {
+      await removeAlbumFixture(cookie, target);
+    }
   });
 
   it.skipIf(process.env.PIXSHAR_MANUAL_ALBUM_ACTIVATION_ENABLED !== "true")(

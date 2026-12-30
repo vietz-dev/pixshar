@@ -307,6 +307,13 @@
     }
   },
   "upload": {
+    "blocked": {
+      "quota": "There is not enough album storage for these photos. Free space or ask the album owner for help.",
+      "staging": "Upload space is temporarily full. Please try again later.",
+      "reconciling": "Album storage is being checked. Please try again later.",
+      "inactive": "This album is not currently available for uploads.",
+      "session": "Your session has ended or this album is no longer available."
+    },
     "modal": {
       "title": "Share your photos",
       "subtitle": "Add your shots to {galleryName}.",

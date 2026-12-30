@@ -51,36 +51,24 @@ func checkAlbumGrantDeadline(expiry *time.Time, deadline time.Time) error {
 
 // The event lock serializes every reservation against deletion and other uploads.
 func lockAlbumBudget(ctx context.Context, tx pgx.Tx, event string) (int64, error) {
-	var locked string
-	if err := tx.QueryRow(ctx, `SELECT id FROM event WHERE id=$1 FOR UPDATE`, event).Scan(&locked); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return 0, errAlbumInactive
-		}
-		return 0, err
-	}
-	var limit int64
-	var blocked bool
-	err := tx.QueryRow(ctx, `SELECT original_bytes,inventory_blocked FROM pixshar_album_purchase
-		WHERE event_id=$1 AND paid_at IS NOT NULL AND expires_at>clock_timestamp()`, event).Scan(&limit, &blocked)
-	if errors.Is(err, pgx.ErrNoRows) {
+	budget, err := lockAlbumUpload(ctx, tx, event)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !budget.required) {
 		return 0, errAlbumInactive
 	}
-	if err != nil {
-		return 0, err
-	}
-	if blocked {
-		return 0, errInventoryBlocked
-	}
-	return limit, nil
+	return budget.limit, err
 }
 
 func reserveOriginal(ctx context.Context, tx pgx.Tx, event, photo string, size int64) error {
-	if size <= 0 || size > maxPhotoBytes {
-		return errReservationMismatch
-	}
 	limit, err := lockAlbumBudget(ctx, tx, event)
 	if err != nil {
 		return err
+	}
+	return reserveOriginalWithinBudget(ctx, tx, event, photo, size, limit)
+}
+
+func reserveOriginalWithinBudget(ctx context.Context, tx pgx.Tx, event, photo string, size, limit int64) error {
+	if size <= 0 || size > maxPhotoBytes {
+		return errReservationMismatch
 	}
 	var photoEvent string
 	if err := tx.QueryRow(ctx, `SELECT "eventId" FROM photo WHERE id=$1`, photo).Scan(&photoEvent); err != nil {
@@ -91,7 +79,7 @@ func reserveOriginal(ctx context.Context, tx pgx.Tx, event, photo string, size i
 	}
 	var existingEvent string
 	var existingSize int64
-	err = tx.QueryRow(ctx, `SELECT event_id,bytes FROM pixshar_original_reservation WHERE photo_id=$1`, photo).Scan(&existingEvent, &existingSize)
+	err := tx.QueryRow(ctx, `SELECT event_id,bytes FROM pixshar_original_reservation WHERE photo_id=$1`, photo).Scan(&existingEvent, &existingSize)
 	if err == nil {
 		if existingEvent != event || existingSize != size {
 			return errReservationMismatch
@@ -113,13 +101,17 @@ func reserveOriginal(ctx context.Context, tx pgx.Tx, event, photo string, size i
 }
 
 func reserveStaging(ctx context.Context, tx pgx.Tx, event, photo, key string, size int64, grantUntil time.Time) error {
-	ext := strings.TrimPrefix(filepath.Ext(key), ".")
-	if size <= 0 || size > maxPhotoBytes || ext == "" || (ext != "jpg" && imageTypes["image/"+ext] != ext) || !validStagingKey(event, photo, ext, key) {
-		return errReservationMismatch
-	}
 	limit, err := lockAlbumBudget(ctx, tx, event)
 	if err != nil {
 		return err
+	}
+	return reserveStagingWithinBudget(ctx, tx, event, photo, key, size, grantUntil, limit)
+}
+
+func reserveStagingWithinBudget(ctx context.Context, tx pgx.Tx, event, photo, key string, size int64, grantUntil time.Time, limit int64) error {
+	ext := strings.TrimPrefix(filepath.Ext(key), ".")
+	if size <= 0 || size > maxPhotoBytes || ext == "" || (ext != "jpg" && imageTypes["image/"+ext] != ext) || !validStagingKey(event, photo, ext, key) {
+		return errReservationMismatch
 	}
 	var reserved bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pixshar_original_reservation WHERE event_id=$1 AND photo_id=$2 AND bytes=$3)`, event, photo, size).Scan(&reserved); err != nil {
@@ -130,7 +122,7 @@ func reserveStaging(ctx context.Context, tx pgx.Tx, event, photo, key string, si
 	}
 	var existingEvent, existingPhoto string
 	var existingSize int64
-	err = tx.QueryRow(ctx, `SELECT event_id,photo_id,bytes FROM pixshar_staging_reservation WHERE object_key=$1`, key).
+	err := tx.QueryRow(ctx, `SELECT event_id,photo_id,bytes FROM pixshar_staging_reservation WHERE object_key=$1`, key).
 		Scan(&existingEvent, &existingPhoto, &existingSize)
 	if err == nil {
 		if existingEvent != event || existingPhoto != photo || existingSize != size {

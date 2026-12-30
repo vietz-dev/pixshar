@@ -1,6 +1,7 @@
 package pixshar
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"time"
@@ -140,25 +141,26 @@ func DeletePhotos(r *web.Request, id string) *web.Response {
 }
 
 func RetryPhotos(r *web.Request, id string) *web.Response {
-	var count int64
-	err := pgx.BeginFunc(r, From(r).DB, func(tx pgx.Tx) error {
-		var required bool
-		if err := tx.QueryRow(r, `SELECT native_entitlement_required FROM event WHERE id=$1 FOR UPDATE`, id).Scan(&required); err != nil {
-			return err
-		}
-		if required {
-			if _, err := lockAlbumBudget(r, tx, id); err != nil {
-				return err
-			}
-		}
-		tag, err := tx.Exec(r, `UPDATE photo SET status='PENDING',native_ready_at=now(),native_claim=NULL,
-			native_lease_until=NULL,attempts=0,"lastError"=NULL WHERE "eventId"=$1 AND status='FAILED'
-			AND (NOT $2 OR EXISTS (SELECT 1 FROM pixshar_original_reservation r WHERE r.photo_id=photo.id))`, id, required)
-		count = tag.RowsAffected()
-		return err
-	})
+	count, err := From(r).retryPhotos(r, id)
 	if err != nil {
 		return uploadFailure(err)
 	}
 	return jsonResponse(Object{"success": true, "requeued": count})
+}
+
+func (a *App) retryPhotos(ctx context.Context, id string) (int64, error) {
+	var count int64
+	err := pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
+		budget, err := lockAlbumUpload(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE photo SET status='PENDING',native_ready_at=now(),native_claim=NULL,
+			native_lease_until=NULL,attempts=0,"lastError"=NULL WHERE "eventId"=$1 AND status='FAILED'
+			AND native_upload_key IS NULL
+			AND (NOT $2 OR EXISTS (SELECT 1 FROM pixshar_original_reservation r WHERE r.photo_id=photo.id))`, id, budget.required)
+		count = tag.RowsAffected()
+		return err
+	})
+	return count, err
 }

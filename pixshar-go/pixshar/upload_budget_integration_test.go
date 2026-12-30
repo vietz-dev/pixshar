@@ -45,8 +45,11 @@ func TestApprovedUploadRetriesReserveStagingAndBindPutSize(t *testing.T) {
 	start := func(actor, guest string) Object {
 		var result Object
 		err := pgx.BeginFunc(ctx, app.DB, func(tx pgx.Tx) error {
-			var err error
-			result, err = app.initUpload(ctx, tx, event, actor, guest, "", file, true)
+			budget, err := lockAlbumUpload(ctx, tx, event)
+			if err != nil {
+				return err
+			}
+			result, err = app.initUpload(ctx, tx, event, actor, guest, "", file, budget)
 			return err
 		})
 		if err != nil {

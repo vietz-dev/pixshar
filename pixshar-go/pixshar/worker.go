@@ -113,11 +113,18 @@ func (a *App) workPhoto(ctx context.Context) error {
 		failCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		a.count(`pixshar_worker_jobs_total{job="photo",result="failure"}`)
-		_, updateErr := a.DB.Exec(failCtx, `UPDATE photo SET status=CASE WHEN $4 THEN 'FAILED' ELSE 'PENDING' END,
+		terminal := errors.Is(err, invalidImage)
+		updateErr := pgx.BeginFunc(failCtx, a.DB, func(tx pgx.Tx) error {
+			tag, updateErr := tx.Exec(failCtx, `UPDATE photo SET status=CASE WHEN $4 THEN 'FAILED' ELSE 'PENDING' END,
             native_claim=NULL,native_lease_until=NULL,
             native_ready_at=CASE WHEN $4 THEN NULL ELSE now()+least(attempts,150)*interval '2 seconds' END,
             "lastError"=$3,"updatedAt"=now()
-            WHERE id=$1 AND native_claim=$2 AND native_lease_until>now()`, claim.ID, claim.Token, err.Error(), errors.Is(err, invalidImage))
+            WHERE id=$1 AND native_claim=$2 AND native_lease_until>now()`, claim.ID, claim.Token, err.Error(), terminal)
+			if updateErr != nil || tag.RowsAffected() == 0 || !terminal || !claim.Staged {
+				return updateErr
+			}
+			return enqueueCleanup(failCtx, tx, claim.Source, false, 16*time.Minute)
+		})
 		return errors.Join(err, updateErr)
 	}
 	a.count(`pixshar_worker_jobs_total{job="photo",result="success"}`)

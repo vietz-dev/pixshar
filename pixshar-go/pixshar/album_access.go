@@ -33,19 +33,34 @@ func lockAlbumForMedia(ctx context.Context, tx pgx.Tx, event string) error {
 	return nil
 }
 
+type albumUploadBudget struct {
+	required          bool
+	guestNameRequired bool
+	limit             int64
+}
+
+func lockAlbumUpload(ctx context.Context, tx pgx.Tx, event string) (albumUploadBudget, error) {
+	var budget albumUploadBudget
+	var active, blocked bool
+	err := tx.QueryRow(ctx, `SELECT e.native_entitlement_required,e."guestNameRequired",COALESCE(p.original_bytes,0),
+		COALESCE(p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp(),false),COALESCE(p.inventory_blocked,false)
+		FROM event e LEFT JOIN pixshar_album_purchase p ON p.event_id=e.id WHERE e.id=$1 FOR UPDATE OF e`, event).
+		Scan(&budget.required, &budget.guestNameRequired, &budget.limit, &active, &blocked)
+	if err != nil {
+		return budget, err
+	}
+	if budget.required && !active {
+		return budget, errAlbumInactive
+	}
+	if budget.required && blocked {
+		return budget, errInventoryBlocked
+	}
+	return budget, nil
+}
+
 func lockAlbumForUpload(ctx context.Context, tx pgx.Tx, event string) error {
-	if err := lockAlbumForMedia(ctx, tx, event); err != nil {
-		return err
-	}
-	var required bool
-	if err := tx.QueryRow(ctx, `SELECT native_entitlement_required FROM event WHERE id=$1`, event).Scan(&required); err != nil {
-		return err
-	}
-	if required {
-		_, err := lockAlbumBudget(ctx, tx, event)
-		return err
-	}
-	return nil
+	_, err := lockAlbumUpload(ctx, tx, event)
+	return err
 }
 
 func OwnerActive(next func(*web.Request, string) *web.Response) web.Handler {
@@ -67,7 +82,7 @@ func ownerActive(next func(*web.Request, string) *web.Response, hidden bool) web
 			return failure(err)
 		}
 		if !active {
-			return problem(403, "Album is not active")
+			return uploadFailure(errAlbumInactive)
 		}
 		return next(r, event)
 	})

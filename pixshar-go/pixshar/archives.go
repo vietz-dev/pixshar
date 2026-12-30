@@ -208,7 +208,7 @@ func GuestArchives(r *web.Request, id string) *web.Response {
 	}
 	value, err := guestArchives(r, id)
 	if err != nil {
-		return failure(err)
+		return uploadFailure(err)
 	}
 	return jsonResponse(value)
 }

@@ -307,6 +307,13 @@
     }
   },
   "upload": {
+    "blocked": {
+      "quota": "Für diese Fotos ist nicht genug Albumspeicher frei. Schaffe Platz oder bitte die Person, der das Album gehört, um Hilfe.",
+      "staging": "Der Upload-Speicher ist vorübergehend voll. Bitte versuche es später erneut.",
+      "reconciling": "Der Albumspeicher wird überprüft. Bitte versuche es später erneut.",
+      "inactive": "In dieses Album können derzeit keine Fotos hochgeladen werden.",
+      "session": "Deine Sitzung ist abgelaufen oder dieses Album ist nicht mehr verfügbar."
+    },
     "modal": {
       "title": "Fotos teilen",
       "subtitle": "Füge deine Fotos zu {galleryName} hinzu.",

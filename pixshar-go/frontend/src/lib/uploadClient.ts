@@ -22,6 +22,21 @@ export type ItemStatus = "uploading" | "done" | "error" | "skipped";
 
 export class GuestNameRequiredError extends Error {}
 
+export type UploadBlock = "quota" | "staging" | "reconciling" | "inactive" | "session";
+
+export class UploadBlockedError extends Error {
+  constructor(public readonly reason: UploadBlock) {
+    super(reason);
+  }
+}
+
+const UPLOAD_BLOCKS: Record<string, UploadBlock> = {
+  ALBUM_QUOTA_FULL: "quota",
+  ALBUM_STAGING_FULL: "staging",
+  ALBUM_RECONCILING: "reconciling",
+  ALBUM_INACTIVE: "inactive",
+};
+
 export interface UploadFileItem {
   uid: string;
   file: File;
@@ -177,6 +192,9 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
       for (const v of validBatch) onStatus(v.it.uid, "error");
       const error = (await res.json().catch(() => ({}))) as { code?: string };
       if (error.code === "GUEST_NAME_REQUIRED") throw new GuestNameRequiredError();
+      const block = error.code ? UPLOAD_BLOCKS[error.code] : undefined;
+      if (block) throw new UploadBlockedError(block);
+      if (res.status === 401) throw new UploadBlockedError("session");
       throw new Error("Upload init failed");
     }
     const { photos } = (await res.json()) as { photos: InitResult[] };

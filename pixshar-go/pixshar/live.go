@@ -3,6 +3,7 @@ package pixshar
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"maps"
 	"reflect"
 	"sync"
@@ -176,6 +177,9 @@ func live(r *web.Request, id string, release func(), poll bool, step func(func(w
 				return nil
 			}
 			changed, err := step(send)
+			if errors.Is(err, errAlbumInactive) {
+				return nil
+			}
 			if err != nil {
 				return err
 			}

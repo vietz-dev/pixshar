@@ -15,7 +15,12 @@ import {
   Text,
 } from "@chakra-ui/react";
 import UploadTray, { UploadItem, randomTint } from "./UploadTray";
-import { GuestNameRequiredError, presignedUpload } from "../lib/uploadClient";
+import {
+  GuestNameRequiredError,
+  UploadBlockedError,
+  presignedUpload,
+  type UploadBlock,
+} from "../lib/uploadClient";
 
 interface UploadModalProps {
   galleryName: string;
@@ -36,8 +41,10 @@ export default function UploadModal({
 }: UploadModalProps) {
   const t = useTranslations("upload.modal");
   const tCommon = useTranslations("common");
+  const tUploadBlock = useTranslations("upload.blocked");
   const [name, setName] = useState("");
   const [namePolicyChanged, setNamePolicyChanged] = useState(false);
+  const [uploadBlock, setUploadBlock] = useState<UploadBlock | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [queue, setQueue] = useState<UploadItem[]>([]);
   const [showDetails, setShowDetails] = useState(false);
@@ -90,6 +97,7 @@ export default function UploadModal({
 
     abortRef.current = false;
     setNamePolicyChanged(false);
+    setUploadBlock(null);
     setSubmitted(true);
     setUploading(true);
 
@@ -117,6 +125,7 @@ export default function UploadModal({
         },
       });
     } catch (error) {
+      if (error instanceof UploadBlockedError) setUploadBlock(error.reason);
       if (error instanceof GuestNameRequiredError) {
         onNameRequired(policyVersion);
         setNamePolicyChanged(true);
@@ -145,6 +154,7 @@ export default function UploadModal({
   }
 
   function handleClear() {
+    setUploadBlock(null);
     setQueue([]);
     setNamePolicyChanged(false);
     fileMapRef.current.clear();
@@ -311,6 +321,13 @@ export default function UploadModal({
                   {t("chooseDrag")}
                 </Text>
               </chakra.button>
+
+              {uploadBlock && (
+                <Alert.Root status="warning" mb="12px" borderRadius="card">
+                  <Alert.Indicator />
+                  <Alert.Description>{tUploadBlock(uploadBlock)}</Alert.Description>
+                </Alert.Root>
+              )}
 
               {total > 0 && (
                 <UploadTray

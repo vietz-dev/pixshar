@@ -29,7 +29,11 @@ import DownloadButton from "../../../../components/DownloadButton";
 import DownloadPanel from "../../../../components/DownloadPanel";
 import AlertDialog from "@/components/AlertDialog";
 import UploadTray, { UploadItem, randomTint } from "../../../../components/UploadTray";
-import { presignedUpload } from "../../../../lib/uploadClient";
+import {
+  UploadBlockedError,
+  presignedUpload,
+  type UploadBlock,
+} from "../../../../lib/uploadClient";
 
 interface Photo {
   id: string;
@@ -81,6 +85,7 @@ export default function EventDetailPage() {
   const t = useTranslations("admin.eventDetail");
   const tEvents = useTranslations("admin.events");
   const tCommon = useTranslations("common");
+  const tUploadBlock = useTranslations("upload.blocked");
   const params = useParams();
   const id = params.id as string;
   const router = useRouter();
@@ -117,6 +122,7 @@ export default function EventDetailPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [queue, setQueue] = useState<UploadItem[]>([]);
+  const [uploadBlock, setUploadBlock] = useState<UploadBlock | null>(null);
   const [showUpDetails, setShowUpDetails] = useState(false);
   const [uploaderName, setUploaderName] = useState("");
   const fileMapRef = useRef<Map<string, File>>(new Map());
@@ -141,7 +147,7 @@ export default function EventDetailPage() {
           router.push("/auth/login");
           return null;
         }
-        return res.json();
+        return res.ok ? res.json() : null;
       })
       .then((data) => {
         if (data) {
@@ -274,6 +280,7 @@ export default function EventDetailPage() {
   }
 
   async function runUploadBatch(items: UploadItem[]) {
+    setUploadBlock(null);
     const uploadItems = items
       .map((it) => {
         const file = fileMapRef.current.get(it.id);
@@ -303,7 +310,8 @@ export default function EventDetailPage() {
           );
         },
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof UploadBlockedError) setUploadBlock(error.reason);
       // Hard failure (e.g. init rejected / insecure context) — mark anything
       // still pending as errored so the user can retry.
       setQueue((prev) =>
@@ -333,6 +341,7 @@ export default function EventDetailPage() {
   }
 
   function handleClearUpload() {
+    setUploadBlock(null);
     setQueue([]);
     fileMapRef.current.clear();
   }
@@ -1439,6 +1448,13 @@ export default function EventDetailPage() {
               {t("upload.hint")}
             </Text>
           </Box>
+
+          {uploadBlock && (
+            <Alert.Root status="warning" mb="12px" borderRadius="card">
+              <Alert.Indicator />
+              <Alert.Description>{tUploadBlock(uploadBlock)}</Alert.Description>
+            </Alert.Root>
+          )}
 
           {/* Upload tray */}
           {queue.length > 0 && (

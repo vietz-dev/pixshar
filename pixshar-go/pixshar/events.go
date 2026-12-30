@@ -28,7 +28,11 @@ func Events(r *web.Request, admin adminSession) *web.Response {
 		return response
 	}
 	values, err := objects(r, `SELECT `+eventJSON+`||jsonb_build_object('_count',jsonb_build_object('photos',
-        (SELECT count(*) FROM photo WHERE "eventId"=event.id))) FROM event WHERE "createdById"=$1 ORDER BY "createdAt" DESC`, admin.ID)
+        (SELECT count(*) FROM photo WHERE "eventId"=event.id)), 'accessState', CASE
+        WHEN NOT event.native_entitlement_required THEN NULL
+        WHEN EXISTS (SELECT 1 FROM pixshar_album_purchase p WHERE p.event_id=event.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp()) THEN NULL
+        WHEN EXISTS (SELECT 1 FROM pixshar_album_purchase p WHERE p.event_id=event.id AND p.paid_at IS NOT NULL) THEN 'expired'
+        ELSE 'pending' END) FROM event WHERE "createdById"=$1 ORDER BY "createdAt" DESC`, admin.ID)
 	if err != nil {
 		return failure(err)
 	}
@@ -119,6 +123,12 @@ func EventDetail(r *web.Request, id string) *web.Response {
 		return jsonResponse(value)
 	}
 	photos, err := photosWithURLs(r, id, false)
+	if errors.Is(err, errAlbumInactive) {
+		value["photos"] = []Object{}
+		value["accessState"] = "expired"
+		delete(value, "password")
+		return jsonResponse(value)
+	}
 	if err != nil {
 		return failure(err)
 	}
@@ -392,7 +402,7 @@ func Gallery(r *web.Request, id string) *web.Response {
 	}
 	value["photos"], err = photosWithURLs(r, id, true)
 	if err != nil {
-		return failure(err)
+		return uploadFailure(err)
 	}
 	value["photoCounts"], err = counts(r, id)
 	if err != nil {

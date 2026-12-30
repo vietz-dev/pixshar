@@ -12,19 +12,19 @@ func (a *App) releaseAbandonedReservation(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
 		var event string
 		err := tx.QueryRow(ctx, `SELECT e.id FROM event e JOIN pixshar_original_reservation r ON r.event_id=e.id
-			JOIN photo p ON p.id=r.photo_id WHERE p.status='FAILED' AND p."lastError"=$1 AND r.reconcile_after<=now()
+			JOIN photo p ON p.id=r.photo_id WHERE p.status='FAILED' AND r.reconcile_after<=now()
 			AND NOT EXISTS (SELECT 1 FROM pixshar_staging_reservation s WHERE s.photo_id=p.id)
 			AND NOT EXISTS (SELECT 1 FROM pixshar_guest_upload g WHERE g.photo_id=p.id)
-			ORDER BY p."updatedAt",p.id FOR UPDATE OF e SKIP LOCKED LIMIT 1`, incompleteUploadMessage).Scan(&event)
+			ORDER BY p."updatedAt",p.id FOR UPDATE OF e SKIP LOCKED LIMIT 1`).Scan(&event)
 		if err != nil {
 			return err
 		}
 		var photo, original string
 		err = tx.QueryRow(ctx, `SELECT p.id,p."originalKey" FROM photo p JOIN pixshar_original_reservation r ON r.photo_id=p.id
-			WHERE r.event_id=$1 AND p.status='FAILED' AND p."lastError"=$2 AND r.reconcile_after<=now()
+			WHERE r.event_id=$1 AND p.status='FAILED' AND r.reconcile_after<=now()
 			AND NOT EXISTS (SELECT 1 FROM pixshar_staging_reservation s WHERE s.photo_id=p.id)
 			AND NOT EXISTS (SELECT 1 FROM pixshar_guest_upload g WHERE g.photo_id=p.id)
-			ORDER BY p."updatedAt",p.id FOR UPDATE OF p SKIP LOCKED LIMIT 1`, event, incompleteUploadMessage).Scan(&photo, &original)
+			ORDER BY p."updatedAt",p.id FOR UPDATE OF p SKIP LOCKED LIMIT 1`, event).Scan(&photo, &original)
 		if err != nil {
 			return err
 		}

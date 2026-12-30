@@ -3,6 +3,7 @@ import { test, expect } from "@playwright/test";
 import { API, WEB, apiCreateEvent, apiSignIn, uniqueSlug } from "./helpers.js";
 
 test.describe("Approved album entitlement owner view", () => {
+  test.use({ locale: "en-US", timezoneId: "UTC" });
   test.skip(
     process.env.PIXSHAR_HOSTED_MODE !== "true" ||
       process.env.PIXSHAR_PAID_ALBUMS_ENABLED !== "true",
@@ -11,6 +12,7 @@ test.describe("Approved album entitlement owner view", () => {
 
   let cookie: string;
   let eventId: string;
+  let slug: string;
   let purchaseId: string;
 
   function sql(statement: string) {
@@ -49,6 +51,7 @@ test.describe("Approved album entitlement owner view", () => {
       password: "wedding-guest",
     });
     eventId = album.id;
+    slug = album.slug;
     const response = await fetch(`${API}/api/events/${eventId}/purchase`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -64,43 +67,40 @@ test.describe("Approved album entitlement owner view", () => {
       method: "DELETE",
       headers: { Cookie: cookie },
     });
-    expect(response.status).toBe(200);
+    expect([200, 404]).toContain(response.status);
     sql(`DELETE FROM pixshar_album_purchase WHERE deleted_album_prefix='${eventId}/';
       DELETE FROM pixshar_object_cleanup WHERE key='${eventId}/' AND prefix`);
   });
 
-  test("shows reserved capacity and expiry and removes invalid actions at full and expired states", async ({
+  test("shows album status, upload limits and expiry across owner and guest views", async ({
     page,
+    browser,
   }) => {
+    await page.clock.setFixedTime(new Date("2040-04-01T00:00:00Z"));
+    await page.goto(`${WEB}/admin`);
+    const card = page.getByText("Wedding album capacity", { exact: true }).locator("../..");
+    await expect(card.getByText("Payment pending", { exact: true })).toBeVisible();
+    await expect(card.getByText("View gallery", { exact: true })).toHaveCount(0);
     await page.goto(`${WEB}/admin/events/${eventId}`);
     await expect(page.getByText("Payment pending", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Preview" })).toHaveCount(0);
 
-    sql(`UPDATE pixshar_album_purchase SET paid_at=now()-interval '10 days',expires_at=now()+interval '80 days',
-      inventory_next_at=now()+interval '1 day' WHERE event_id='${eventId}'`);
+    sql(`UPDATE pixshar_album_purchase SET paid_at=timestamptz '2040-06-01 12:34:56+00'-interval '90 days',
+      expires_at=timestamptz '2040-06-01 12:34:56+00',inventory_next_at=now()+interval '1 day' WHERE event_id='${eventId}'`);
     const response = await fetch(`${API}/api/events/${eventId}/entitlement`, {
       headers: { Cookie: cookie },
     });
     expect(response.status).toBe(200);
     const entitlement = (await response.json()) as { id: string; expiresAt: string };
     expect(entitlement.id).toBe(purchaseId);
-    const expectedExpiry = await page.evaluate(
-      (expiresAt) =>
-        new Intl.DateTimeFormat(undefined, {
-          year: "numeric",
-          month: "short",
-          day: "numeric",
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-          timeZoneName: "short",
-        }).format(new Date(expiresAt)),
-      entitlement.expiresAt,
-    );
-    await page.reload();
+    expect(Date.parse(entitlement.expiresAt)).toBe(Date.parse("2040-06-01T12:34:56Z"));
+    await page.goto(`${WEB}/admin`);
+    await expect(card.getByText("Ready", { exact: true })).toBeVisible();
+    await expect(card.getByText("View gallery", { exact: true })).toBeVisible();
+    await page.goto(`${WEB}/admin/events/${eventId}`);
     await expect(page.getByText("Storage used or reserved")).toBeVisible();
     await expect(page.getByText("0 B of 5 GB")).toBeVisible();
-    await expect(page.getByText(`Hosting ends on ${expectedExpiry}`)).toBeVisible();
+    await expect(page.getByText("Hosting ends on Jun 1, 2040, 12:34:56 PM UTC")).toBeVisible();
     await expect(page.getByRole("button", { name: "Preview" })).toBeVisible();
     await expect(page.getByText("browse", { exact: true })).toBeVisible();
 
@@ -124,12 +124,95 @@ test.describe("Approved album entitlement owner view", () => {
       headers: { Cookie: cookie },
     });
     expect(deletion.status).toBe(200);
+    await page.reload();
+
+    const guestErrors = await browser.newContext();
+    try {
+      const guestPage = await guestErrors.newPage();
+      await guestPage.goto(`${WEB}/gallery/${slug}`);
+      await guestPage.locator('input[type="password"]').fill("wedding-guest");
+      await guestPage.getByRole("button", { name: "Unlock gallery" }).click();
+      const openGuestUpload = async () => {
+        await guestPage.getByRole("button", { name: "Upload your photos" }).click();
+      };
+      const uploadGuest = async (message: string) => {
+        await guestPage
+          .locator('input[type="file"]')
+          .setInputFiles("tests/fixtures/media/parity.jpg");
+        await guestPage.getByRole("button", { name: "Upload 1 photo" }).click();
+        await expect(guestPage.getByText(message)).toBeVisible();
+      };
+      const uploadOwner = async (message: string) => {
+        await page.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.jpg");
+        await expect(page.getByText(message)).toBeVisible();
+      };
+      await openGuestUpload();
+      sql(`INSERT INTO photo(id,"eventId","originalKey","displayKey","thumbKey",status,"updatedAt")
+        VALUES('stage-${eventId}','${eventId}','','','','PENDING',now());
+        INSERT INTO pixshar_original_reservation(photo_id,event_id,bytes,reconcile_after)
+        VALUES('stage-${eventId}','${eventId}',50000000,now()+interval '1 hour');
+        INSERT INTO pixshar_staging_reservation(object_key,event_id,photo_id,bytes,grant_until)
+        SELECT '${eventId}/stage-${eventId}/incoming-'||lpad(to_hex(n),64,'0')||'.jpg','${eventId}','stage-${eventId}',50000000,now()+interval '1 hour'
+        FROM generate_series(1,100) AS n`);
+      const stagingMessage = "Upload space is temporarily full. Please try again later.";
+      await uploadOwner(stagingMessage);
+      await uploadGuest(stagingMessage);
+      sql(`DELETE FROM photo WHERE id='stage-${eventId}'`);
+      await page.reload();
+      await guestPage.reload();
+      await openGuestUpload();
+      sql(`UPDATE pixshar_album_purchase SET inventory_blocked=true WHERE event_id='${eventId}'`);
+      const inventoryMessage = "Album storage is being checked. Please try again later.";
+      await uploadOwner(inventoryMessage);
+      await uploadGuest(inventoryMessage);
+      sql(`UPDATE pixshar_album_purchase SET inventory_blocked=false WHERE event_id='${eventId}'`);
+      await page.reload();
+      await expect(page.getByText("Hosting ends on Jun 1, 2040, 12:34:56 PM UTC")).toBeVisible();
+      await guestPage.reload();
+      await openGuestUpload();
+      sql(`UPDATE pixshar_album_purchase SET paid_at=now()-interval '91 days',expires_at=now()-interval '1 day'
+        WHERE event_id='${eventId}'`);
+      await page.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.jpg");
+      await expect(
+        page.getByText("This album has expired. Photos and downloads are no longer available."),
+      ).toBeVisible();
+      await uploadGuest("Your session has ended or this album is no longer available.");
+      sql(`UPDATE pixshar_album_purchase SET paid_at=timestamptz '2040-06-01 12:34:56+00'-interval '90 days',
+        expires_at=timestamptz '2040-06-01 12:34:56+00' WHERE event_id='${eventId}'`);
+      await page.reload();
+    } finally {
+      await guestErrors.close();
+    }
 
     sql(`INSERT INTO photo(id,"eventId","originalKey","displayKey","thumbKey",status,"updatedAt")
       SELECT 'quota-'||n||'-${eventId}','${eventId}','${eventId}/quota-'||n||'-${eventId}/original.jpg','','','PENDING',now()
-      FROM generate_series(1,10) AS n;
+      FROM generate_series(1,100) AS n;
       INSERT INTO pixshar_original_reservation(photo_id,event_id,bytes,reconcile_after)
-      SELECT id,'${eventId}',500000000,now()+interval '1 hour' FROM photo WHERE "eventId"='${eventId}'`);
+      SELECT id,'${eventId}',CASE WHEN id='quota-100-${eventId}' THEN 49999900 ELSE 50000000 END,
+      now()+interval '1 hour' FROM photo WHERE "eventId"='${eventId}'`);
+    await page.reload();
+    await page.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.jpg");
+    const quotaMessage =
+      "There is not enough album storage for these photos. Free space or ask the album owner for help.";
+    await expect(page.getByText(quotaMessage)).toBeVisible();
+    const guest = await browser.newContext();
+    try {
+      const guestPage = await guest.newPage();
+      await guestPage.goto(`${WEB}/gallery/${slug}`);
+      await guestPage.locator('input[type="password"]').fill("wedding-guest");
+      await guestPage.getByRole("button", { name: "Unlock gallery" }).click();
+      await guestPage.getByRole("button", { name: "Upload your photos" }).click();
+      await guestPage
+        .locator('input[type="file"]')
+        .setInputFiles("tests/fixtures/media/parity.jpg");
+      await guestPage.getByRole("button", { name: "Upload 1 photo" }).click();
+      await expect(guestPage.getByText(quotaMessage)).toBeVisible();
+    } finally {
+      await guest.close();
+    }
+    sql(
+      `UPDATE pixshar_original_reservation SET bytes=50000000 WHERE photo_id='quota-100-${eventId}'`,
+    );
     await page.reload();
     await expect(page.getByText("5 GB of 5 GB")).toBeVisible();
     await expect(
@@ -147,5 +230,37 @@ test.describe("Approved album entitlement owner view", () => {
     ).toBeVisible();
     await expect(page.getByRole("button", { name: "Preview" })).toHaveCount(0);
     await expect(page.getByText("browse", { exact: true })).toHaveCount(0);
+    await page.goto(`${WEB}/admin`);
+    await expect(card.getByText("Expired", { exact: true })).toBeVisible();
+    await expect(card.getByText("View gallery", { exact: true })).toHaveCount(0);
+
+    sql(`UPDATE pixshar_album_purchase SET paid_at=timestamptz '2040-06-01 12:34:56+00'-interval '90 days',
+      expires_at=timestamptz '2040-06-01 12:34:56+00' WHERE event_id='${eventId}'`);
+    const refreshPage = await page.context().newPage();
+    try {
+      await refreshPage.clock.install({ time: new Date("2040-06-01T12:34:00Z") });
+      await refreshPage.goto(`${WEB}/admin/events/${eventId}`);
+      await expect(
+        refreshPage.getByRole("heading", { name: "Wedding album capacity" }),
+      ).toBeVisible();
+      await expect(
+        refreshPage.getByText("Hosting ends on Jun 1, 2040, 12:34:56 PM UTC"),
+      ).toBeVisible();
+      const deleted = await fetch(`${API}/api/events/${eventId}`, {
+        method: "DELETE",
+        headers: { Cookie: cookie },
+      });
+      expect(deleted.status).toBe(200);
+      const failedRefresh = refreshPage.waitForResponse(
+        (result) => result.url().endsWith(`/api/events/${eventId}`) && result.status() === 404,
+      );
+      await refreshPage.clock.fastForward(57_000);
+      await failedRefresh;
+      await expect(
+        refreshPage.getByRole("heading", { name: "Wedding album capacity" }),
+      ).toBeVisible();
+    } finally {
+      await refreshPage.close();
+    }
   });
 });

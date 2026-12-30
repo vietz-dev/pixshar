@@ -12,7 +12,7 @@ The standalone Go binary serves both the Inertia frontend and API. Its compiled 
 
 # Processes
 
-`serve` handles HTTP requests and gallery/admin authorization. `pixshar:work` runs two photo processors, an archive processor, upload-recovery probes and object cleanup. Both processes use the same binary and database. PostgreSQL row claims, leases and fenced publication coordinate worker replicas.
+`serve` handles HTTP requests and gallery/admin authorization. `pixshar:work` runs two photo processors, an archive processor, upload-recovery probes and object cleanup, plus paid-album inventory reconciliation, abandoned-reservation release, expiry and deleted-album purge, and export reminders. Both processes use the same binary and database. PostgreSQL row claims, leases and fenced publication coordinate worker replicas.
 
 # Live updates
 

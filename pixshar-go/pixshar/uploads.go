@@ -155,15 +155,15 @@ var (
 func uploadFailure(err error) *web.Response {
 	switch {
 	case errors.Is(err, errAlbumInactive):
-		return problem(403, "Album is not active")
+		return jsonResponse(Object{"error": "Album is not active", "code": "ALBUM_INACTIVE"}).WithStatus(403)
 	case errors.Is(err, errAlbumQuotaFull):
-		return problem(409, "Album capacity is full")
+		return jsonResponse(Object{"error": "Album capacity is full", "code": "ALBUM_QUOTA_FULL"}).WithStatus(409)
 	case errors.Is(err, errAlbumStagingFull):
-		return problem(409, "Upload staging capacity is full")
+		return jsonResponse(Object{"error": "Upload staging capacity is full", "code": "ALBUM_STAGING_FULL"}).WithStatus(409)
 	case errors.Is(err, errReservationMismatch):
 		return problem(409, "Upload reservation does not match")
 	case errors.Is(err, errInventoryBlocked):
-		return problem(503, "Album storage is being reconciled; please try again later")
+		return jsonResponse(Object{"error": "Album storage is being reconciled; please try again later", "code": "ALBUM_RECONCILING"}).WithStatus(503)
 	}
 	var rejection uploadProblem
 	if errors.As(err, &rejection) {
@@ -225,25 +225,18 @@ func InitUpload(actor string) func(*web.Request, string) *web.Response {
 		}
 		photos := make([]Object, len(input.Files))
 		err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
-			var paidAlbum, guestNameRequiredByAlbum bool
-			err := tx.QueryRow(r, `SELECT native_entitlement_required,"guestNameRequired" FROM event WHERE id=$1 FOR UPDATE`, id).
-				Scan(&paidAlbum, &guestNameRequiredByAlbum)
+			albumBudget, err := lockAlbumUpload(r, tx, id)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return uploadMissing
 			}
 			if err != nil {
 				return err
 			}
-			if actor == "GUEST" && guestNameRequiredByAlbum && strings.TrimSpace(input.Photographer) == "" {
+			if actor == "GUEST" && albumBudget.guestNameRequired && strings.TrimSpace(input.Photographer) == "" {
 				return guestNameRequired
 			}
-			if paidAlbum {
-				if _, err := lockAlbumBudget(r, tx, id); err != nil {
-					return err
-				}
-			}
 			for _, i := range order {
-				result, err := a.initUpload(r, tx, id, actor, guest, strings.TrimSpace(input.Photographer), input.Files[i], paidAlbum)
+				result, err := a.initUpload(r, tx, id, actor, guest, strings.TrimSpace(input.Photographer), input.Files[i], albumBudget)
 				if err != nil {
 					return err
 				}
@@ -258,7 +251,8 @@ func InitUpload(actor string) func(*web.Request, string) *web.Response {
 	}
 }
 
-func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, photographer string, file uploadFile, paidAlbum bool) (Object, error) {
+func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, photographer string, file uploadFile, budget albumUploadBudget) (Object, error) {
+	paidAlbum := budget.required
 	photoID, ext := ID(), imageTypes[file.ContentType]
 	canonical := stagingKey(event, photoID, ext, "")
 	_, err := tx.Exec(ctx, `INSERT INTO photo(id,"eventId","photographerName","originalKey","displayKey","thumbKey",
@@ -279,7 +273,7 @@ func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, ph
 		return nil, uploadMetadata
 	}
 	if paidAlbum {
-		if err := reserveOriginal(ctx, tx, event, p.ID, file.Size); err != nil {
+		if err := reserveOriginalWithinBudget(ctx, tx, event, p.ID, file.Size, budget.limit); err != nil {
 			return nil, err
 		}
 	}
@@ -325,7 +319,7 @@ func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, ph
 		if err := enqueueCleanup(ctx, tx, key, false, 16*time.Minute); err != nil {
 			return nil, err
 		}
-		if err := reserveStaging(ctx, tx, event, p.ID, key, file.Size, time.Now().Add(lifetime+time.Minute)); err != nil {
+		if err := reserveStagingWithinBudget(ctx, tx, event, p.ID, key, file.Size, time.Now().Add(lifetime+time.Minute), budget.limit); err != nil {
 			return nil, err
 		}
 	}
@@ -757,7 +751,7 @@ func PhotoDownload(r *web.Request, id string) *web.Response {
 	}
 	url, err := a.getURL(r, id, key, safeFilename(name)+"-"+safeFilename(photo)+".jpg")
 	if err != nil {
-		return failure(err)
+		return uploadFailure(err)
 	}
 	return jsonResponse(Object{"url": url})
 }
