@@ -1,0 +1,64 @@
+package pixshar
+
+import (
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+	"go.laravel.com/web"
+)
+
+func AlbumOffers(r *web.Request) *web.Response {
+	return jsonResponse(AlbumCatalogue())
+}
+
+func CreateAlbumPurchase(r *web.Request, admin adminSession) *web.Response {
+	a := From(r)
+	if !a.HostedMode {
+		return problem(404, "Not found")
+	}
+	if response := throttle(r, "purchase-create:"+admin.ID, 30); response != nil {
+		return response
+	}
+	var input struct {
+		OfferID string `json:"offerId"`
+		Version int    `json:"version"`
+	}
+	if r.JSONInto(&input) != nil || len(input.OfferID) == 0 || len(input.OfferID) > 40 || input.Version < 1 {
+		return problem(400, "Invalid offer")
+	}
+	var purchase string
+	err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+		var err error
+		purchase, err = createAlbumPurchase(r, tx, r.PathValue("id"), admin.ID, input.OfferID, input.Version)
+		return err
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return problem(404, "Event not found")
+	case errors.Is(err, errUnknownAlbumOffer):
+		return problem(400, "Unknown offer")
+	case errors.Is(err, errAlbumPurchaseExists):
+		return problem(409, "Album already has a purchase")
+	case err != nil:
+		return failure(err)
+	}
+	return jsonResponse(Object{"id": purchase}).WithStatus(201)
+}
+
+func AlbumEntitlement(r *web.Request, event string) *web.Response {
+	if !From(r).HostedMode {
+		return problem(404, "Not found")
+	}
+	value, err := object(r, `SELECT jsonb_build_object(
+		'id',id,'offerId',offer_id,'version',offer_version,'currency',currency,
+		'grossCents',gross_cents,'originalBytes',original_bytes,'termDays',term_days,
+		'paidAt',paid_at,'expiresAt',expires_at)
+		FROM pixshar_album_purchase WHERE event_id=$1`, event)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return problem(404, "Album has no purchase")
+	}
+	if err != nil {
+		return failure(err)
+	}
+	return jsonResponse(value)
+}

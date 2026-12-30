@@ -40,6 +40,9 @@ func API(r *routing.Router, _ *config.Config) {
 		r.Post("/auth/"+path, pixshar.AuthDisabled)
 	}
 	r.Get("/auth/delete-user/callback", pixshar.AuthDisabled)
+	r.Get("/album-offers", pixshar.AlbumOffers)
+	r.Post("/events/{id}/purchase", pixshar.Admin(pixshar.CreateAlbumPurchase))
+	r.Get("/events/{id}/entitlement", pixshar.Owner(pixshar.AlbumEntitlement))
 	r.Get("/events", pixshar.Admin(pixshar.Events))
 	r.Post("/events", pixshar.Admin(pixshar.CreateEvent))
 	r.Get("/events/{id}", pixshar.Owner(pixshar.EventDetail))
