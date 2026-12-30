@@ -28,7 +28,12 @@ import Lightbox from "../../../../components/Lightbox";
 import DownloadButton from "../../../../components/DownloadButton";
 import DownloadPanel from "../../../../components/DownloadPanel";
 import AlertDialog from "@/components/AlertDialog";
-import UploadTray, { UploadItem, randomTint } from "../../../../components/UploadTray";
+import UploadTray, {
+  markCancelledUploads,
+  randomTint,
+  type UploadItem,
+  type UploadPhase,
+} from "../../../../components/UploadTray";
 import {
   UploadBlockedError,
   presignedUpload,
@@ -122,6 +127,8 @@ export default function EventDetailPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [queue, setQueue] = useState<UploadItem[]>([]);
+  const [uploadPhase, setUploadPhase] = useState<UploadPhase>("idle");
+  const uploadInProgress = uploadPhase !== "idle";
   const [uploadBlock, setUploadBlock] = useState<UploadBlock | null>(null);
   const [showUpDetails, setShowUpDetails] = useState(false);
   const [uploaderName, setUploaderName] = useState("");
@@ -257,8 +264,8 @@ export default function EventDetailPage() {
     }
   }, [uploadStatus.processed, fetchEvent]);
 
-  async function handleUpload(files: FileList | null) {
-    if (!files || !files.length) return;
+  function handleUpload(files: FileList | null) {
+    if (uploadInProgress || !files?.length) return;
 
     const newItems: UploadItem[] = Array.from(files).map((f) => {
       const uid = Math.random().toString(36).slice(2);
@@ -273,21 +280,26 @@ export default function EventDetailPage() {
     });
     setQueue((prev) => [...prev, ...newItems]);
     setShowUpDetails(false);
-    abortRef.current = false;
-
-    // Start upload after a tick so state is updated
-    setTimeout(() => runUploadBatch(newItems), 0);
+    void runUploadBatch(newItems);
   }
 
   async function runUploadBatch(items: UploadItem[]) {
-    setUploadBlock(null);
+    if (uploadInProgress) return;
     const uploadItems = items
       .map((it) => {
         const file = fileMapRef.current.get(it.id);
         return file ? { uid: it.id, file } : null;
       })
       .filter((x): x is { uid: string; file: File } => x !== null);
+    if (uploadItems.length === 0) return;
 
+    const targetIds = new Set(uploadItems.map((it) => it.uid));
+    abortRef.current = false;
+    setUploadBlock(null);
+    setUploadPhase("uploading");
+    setQueue((prev) =>
+      prev.map((q) => (targetIds.has(q.id) ? { ...q, status: "queued", progress: 0 } : q)),
+    );
     try {
       await presignedUpload({
         items: uploadItems,
@@ -316,11 +328,14 @@ export default function EventDetailPage() {
       // still pending as errored so the user can retry.
       setQueue((prev) =>
         prev.map((q) =>
-          q.status === "queued" || q.status === "uploading"
+          targetIds.has(q.id) && (q.status === "queued" || q.status === "uploading")
             ? { ...q, status: "error" as const, progress: 0 }
             : q,
         ),
       );
+    } finally {
+      if (abortRef.current) setQueue((prev) => markCancelledUploads(prev, targetIds));
+      setUploadPhase("idle");
     }
 
     fetchEvent();
@@ -328,6 +343,7 @@ export default function EventDetailPage() {
 
   function handleCancelUpload() {
     abortRef.current = true;
+    setUploadPhase("stopping");
   }
 
   async function handleRetryFailed() {
@@ -347,15 +363,11 @@ export default function EventDetailPage() {
   }
 
   function handleRetryUpload() {
-    const retryItems = queue.filter((q) => q.status === "error");
-    if (retryItems.length === 0) return;
-    setQueue((prev) =>
-      prev.map((q) =>
-        q.status === "error" ? { ...q, status: "queued" as const, progress: 0 } : q,
-      ),
-    );
-    abortRef.current = false;
-    setTimeout(() => runUploadBatch(retryItems), 0);
+    void runUploadBatch(queue.filter((q) => q.status === "error"));
+  }
+
+  function handleContinueUpload() {
+    void runUploadBatch(queue.filter((q) => q.status === "cancelled"));
   }
 
   async function handleDeleteEvent() {
@@ -1400,13 +1412,13 @@ export default function EventDetailPage() {
             py="30px"
             mb="16px"
             textAlign="center"
-            cursor="pointer"
+            cursor={uploadInProgress ? "default" : "pointer"}
             transition="border-color .15s, background .15s"
-            _hover={{ borderColor: "accent", bg: "accent.subtle" }}
+            _hover={uploadInProgress ? undefined : { borderColor: "accent", bg: "accent.subtle" }}
           >
             <chakra.input
               type="file"
-              disabled={uploadUnavailable}
+              disabled={uploadUnavailable || uploadInProgress}
               accept="image/*"
               multiple
               ref={fileInputRef}
@@ -1463,11 +1475,13 @@ export default function EventDetailPage() {
           {queue.length > 0 && (
             <UploadTray
               queue={queue}
+              phase={uploadPhase}
               showDetails={showUpDetails}
               onToggleDetails={() => setShowUpDetails((s) => !s)}
               onClear={handleClearUpload}
               onCancel={handleCancelUpload}
               onRetry={handleRetryUpload}
+              onContinue={handleContinueUpload}
               size="large"
             />
           )}

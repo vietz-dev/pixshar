@@ -14,7 +14,12 @@ import {
   Portal,
   Text,
 } from "@chakra-ui/react";
-import UploadTray, { UploadItem, randomTint } from "./UploadTray";
+import UploadTray, {
+  markCancelledUploads,
+  randomTint,
+  type UploadItem,
+  type UploadPhase,
+} from "./UploadTray";
 import {
   GuestNameRequiredError,
   UploadBlockedError,
@@ -49,7 +54,8 @@ export default function UploadModal({
   const [queue, setQueue] = useState<UploadItem[]>([]);
   const [showDetails, setShowDetails] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [uploadPhase, setUploadPhase] = useState<UploadPhase>("idle");
+  const uploading = uploadPhase !== "idle";
   const abortRef = useRef(false);
 
   useEffect(() => {
@@ -57,16 +63,20 @@ export default function UploadModal({
   }, [nameRequired]);
 
   const total = queue.length;
-  const actionableCount = queue.filter((q) => q.status === "queued" || q.status === "error").length;
+  const pendingItems = queue.filter(
+    (q) => q.status === "queued" || q.status === "cancelled" || q.status === "error",
+  );
+  const actionableCount = pendingItems.length;
   const allDone = total > 0 && !uploading && actionableCount === 0;
 
-  const submitLabel = uploading
-    ? t("uploading")
-    : submitted && allDone
-      ? t("uploaded")
-      : actionableCount > 0
-        ? t("uploadCount", { count: actionableCount })
-        : t("chooseFirst");
+  const submitLabel =
+    uploadPhase === "uploading"
+      ? t("uploading")
+      : submitted && allDone
+        ? t("uploaded")
+        : actionableCount > 0
+          ? t("uploadCount", { count: actionableCount })
+          : t("chooseFirst");
 
   const fileMapRef = useRef<Map<string, File>>(new Map());
 
@@ -87,6 +97,7 @@ export default function UploadModal({
   }
 
   async function runUploadItems(itemsToRun: UploadItem[]) {
+    if (uploading) return;
     const uploadItems = itemsToRun
       .map((it) => {
         const file = fileMapRef.current.get(it.id);
@@ -95,11 +106,15 @@ export default function UploadModal({
       .filter((x): x is { uid: string; file: File } => x !== null);
     if (uploadItems.length === 0) return;
 
+    const targetIds = new Set(uploadItems.map((it) => it.uid));
     abortRef.current = false;
     setNamePolicyChanged(false);
     setUploadBlock(null);
     setSubmitted(true);
-    setUploading(true);
+    setUploadPhase("uploading");
+    setQueue((prev) =>
+      prev.map((q) => (targetIds.has(q.id) ? { ...q, status: "queued", progress: 0 } : q)),
+    );
 
     const policyVersion = getPolicyVersion();
     try {
@@ -130,7 +145,6 @@ export default function UploadModal({
         onNameRequired(policyVersion);
         setNamePolicyChanged(true);
       }
-      const targetIds = new Set(uploadItems.map((it) => it.uid));
       setQueue((prev) =>
         prev.map((q) =>
           targetIds.has(q.id) && (q.status === "queued" || q.status === "uploading")
@@ -139,18 +153,19 @@ export default function UploadModal({
         ),
       );
     } finally {
-      setUploading(false);
+      if (abortRef.current) setQueue((prev) => markCancelledUploads(prev, targetIds));
+      setUploadPhase("idle");
     }
   }
 
-  async function doUpload() {
-    const pendingItems = queue.filter((q) => q.status === "queued" || q.status === "error");
-    if (pendingItems.length === 0 || (nameRequired && !name.trim())) return;
-    await runUploadItems(pendingItems);
+  function doUpload() {
+    if (nameRequired && !name.trim()) return;
+    void runUploadItems(pendingItems);
   }
 
   function handleCancel() {
     abortRef.current = true;
+    setUploadPhase("stopping");
   }
 
   function handleClear() {
@@ -162,14 +177,8 @@ export default function UploadModal({
   }
 
   function handleRetry() {
-    const failedItems = queue.filter((q) => q.status === "error");
-    if (failedItems.length === 0 || (nameRequired && !name.trim())) return;
-    setQueue((prev) =>
-      prev.map((q) =>
-        q.status === "error" ? { ...q, status: "queued" as const, progress: 0 } : q,
-      ),
-    );
-    void runUploadItems(failedItems);
+    if (nameRequired && !name.trim()) return;
+    void runUploadItems(queue.filter((q) => q.status === "error"));
   }
 
   return (
@@ -335,19 +344,19 @@ export default function UploadModal({
               {total > 0 && (
                 <UploadTray
                   queue={queue}
+                  phase={uploadPhase}
                   showDetails={showDetails}
                   onToggleDetails={() => setShowDetails((s) => !s)}
                   onClear={handleClear}
                   onCancel={handleCancel}
                   onRetry={handleRetry}
                   size="small"
-                  uploading={uploading}
                   retryDisabled={nameRequired && !name.trim()}
                 />
               )}
 
               {/* Disclaimer during active upload */}
-              {uploading && (
+              {uploadPhase === "uploading" && (
                 <Flex
                   align="center"
                   gap="8px"
