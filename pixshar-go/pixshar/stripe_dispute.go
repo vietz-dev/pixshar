@@ -23,9 +23,13 @@ type stripeDispute struct {
 	Status        string `json:"status"`
 }
 
+func validStripeChargeID(id string) bool {
+	return (strings.HasPrefix(id, "ch_") || strings.HasPrefix(id, "py_")) && paymentRefPattern.MatchString(id)
+}
+
 func (c stripeCheckoutClient) retrieveCharge(ctx context.Context, id string) (stripeCharge, error) {
 	var charge stripeCharge
-	if !strings.HasPrefix(c.key, "sk_test_") || !strings.HasPrefix(id, "ch_") || !paymentRefPattern.MatchString(id) {
+	if !strings.HasPrefix(c.key, "sk_test_") || !validStripeChargeID(id) {
 		return charge, errors.New("invalid test charge lookup")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -58,8 +62,8 @@ func (a *App) resolveStripeDispute(ctx context.Context, eventType string, raw js
 	if err := json.Unmarshal(raw, &dispute); err != nil {
 		return stripeAdversePayment{}, err
 	}
-	if dispute.Object != "dispute" || dispute.Livemode || !strings.HasPrefix(dispute.ID, "dp_") || !paymentRefPattern.MatchString(dispute.ID) ||
-		!strings.HasPrefix(dispute.Charge, "ch_") || !paymentRefPattern.MatchString(dispute.Charge) || dispute.Amount <= 0 ||
+	if dispute.Object != "dispute" || dispute.Livemode || !(strings.HasPrefix(dispute.ID, "dp_") || strings.HasPrefix(dispute.ID, "du_")) || !paymentRefPattern.MatchString(dispute.ID) ||
+		!validStripeChargeID(dispute.Charge) || dispute.Amount <= 0 ||
 		(dispute.PaymentIntent != "" && (!strings.HasPrefix(dispute.PaymentIntent, "pi_") || !paymentRefPattern.MatchString(dispute.PaymentIntent))) {
 		return stripeAdversePayment{}, errStripePaymentMismatch
 	}

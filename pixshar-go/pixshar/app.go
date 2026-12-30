@@ -38,25 +38,24 @@ type App struct {
 	Secure, FlyClientIP, HostedMode, PaidAlbumsEnabled  bool
 	ManualAlbumActivationEnabled                        bool
 	StripeTestCheckoutEnabled                           bool
-	// Activation stays inaccessible to runtime configuration until reconciliation and receipt proof exist.
-	stripeActivationReady               bool
-	stripeWebhookSecret, stripeTaxBasis string
-	stripeCheckout                      stripeCheckoutClient
-	Mail                                Mailer
-	HashSlots                           chan struct{}
-	StreamSlots                         chan struct{}
-	liveMu                              sync.Mutex
-	livePhotos                          map[string]*photoSnapshot
-	guestStreams                        map[[32]byte]int
-	limitsMu                            sync.Mutex
-	limits                              map[string]quota
-	sweptAt                             time.Time
-	initErr, settingsErr                error
-	Tool, AdminEmail, AdminPassword     string
-	SupportEmail                        string
-	PartBytes                           int64
-	DebounceMax                         time.Duration
-	Debounce                            time.Duration
+	stripeActivationReady                               bool
+	stripeWebhookSecret, stripeTaxBasis                 string
+	stripeCheckout                                      stripeCheckoutClient
+	Mail                                                Mailer
+	HashSlots                                           chan struct{}
+	StreamSlots                                         chan struct{}
+	liveMu                                              sync.Mutex
+	livePhotos                                          map[string]*photoSnapshot
+	guestStreams                                        map[[32]byte]int
+	limitsMu                                            sync.Mutex
+	limits                                              map[string]quota
+	sweptAt                                             time.Time
+	initErr, settingsErr                                error
+	Tool, AdminEmail, AdminPassword                     string
+	SupportEmail                                        string
+	PartBytes                                           int64
+	DebounceMax                                         time.Duration
+	Debounce                                            time.Duration
 }
 
 func New(env *config.Env) *App {
@@ -87,6 +86,7 @@ func New(env *config.Env) *App {
 		DebounceMax: time.Duration(env.Int("DOWNLOAD_MAX_WAIT_SECONDS", 120)) * time.Second,
 	}
 	app.StripeTestCheckoutEnabled = env.Bool("PIXSHAR_STRIPE_TEST_CHECKOUT_ENABLED", false)
+	app.stripeActivationReady = env.Bool("PIXSHAR_STRIPE_TEST_ACTIVATION_ENABLED", false)
 	app.stripeWebhookSecret = env.String("PIXSHAR_STRIPE_WEBHOOK_SECRET", "")
 	app.stripeTaxBasis = env.String("PIXSHAR_STRIPE_TAX_BASIS", "")
 	app.stripeCheckout = stripeCheckoutClient{
@@ -129,6 +129,9 @@ func validateRuntime(env *config.Env) error {
 				return errors.New("invalid PIXSHAR_SUPPORT_EMAIL")
 			}
 		}
+	}
+	if env.Bool("PIXSHAR_STRIPE_TEST_ACTIVATION_ENABLED", false) && !env.Bool("PIXSHAR_STRIPE_TEST_CHECKOUT_ENABLED", false) {
+		return errors.New("Stripe test activation requires test checkout")
 	}
 	if env.Bool("PIXSHAR_STRIPE_TEST_CHECKOUT_ENABLED", false) {
 		if !env.Bool("PIXSHAR_PAID_ALBUMS_ENABLED", false) || !env.Bool("PIXSHAR_HOSTED_MODE", false) || env.Bool("PIXSHAR_MANUAL_ALBUM_ACTIVATION_ENABLED", false) ||

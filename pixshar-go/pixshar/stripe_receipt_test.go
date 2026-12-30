@@ -24,6 +24,11 @@ func TestApprovedStripeReceiptMatchesVerifiedPayment(t *testing.T) {
 	if err != nil || receipt != "https://pay.stripe.com/receipts/payment/test_wedding" {
 		t.Fatalf("verified receipt=%q error=%v", receipt, err)
 	}
+	nonCard := fixture
+	nonCard.LatestCharge.ID = "py_3QweddingReceipt"
+	if receipt, err := validateStripeReceipt(nonCard, "payment-wedding", "pi_3QweddingReceipt", "EUR", 2400); err != nil || receipt != "https://pay.stripe.com/receipts/payment/test_wedding" {
+		t.Fatalf("non-card receipt=%q error=%v", receipt, err)
+	}
 	for name, mutate := range map[string]func(*stripeReceiptIntent){
 		"wrong amount":   func(value *stripeReceiptIntent) { value.AmountReceived = 2399 },
 		"wrong currency": func(value *stripeReceiptIntent) { value.LatestCharge.Currency = "usd" },

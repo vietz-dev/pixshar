@@ -424,6 +424,7 @@ func (a *App) probeUploads(ctx context.Context) error {
 	var putExpiry *time.Time
 	err := a.DB.QueryRow(ctx, `WITH next AS (
         SELECT id FROM photo WHERE status='PENDING' AND native_ready_at IS NULL AND native_probe_at<=now()
+        AND NOT EXISTS (SELECT 1 FROM pixshar_album_purchase a WHERE a.event_id=photo."eventId" AND a.payment_hold_reason IS NOT NULL)
         ORDER BY native_probe_at,id FOR UPDATE SKIP LOCKED LIMIT 1
         ) UPDATE photo p SET native_probe_at=clock_timestamp()+interval '2 minutes' FROM next WHERE p.id=next.id
         RETURNING p.id,p."eventId",p."updatedAt",statement_timestamp()::timestamp,p.native_probe_at,p.native_put_expires_at,
@@ -446,13 +447,14 @@ func (a *App) probeUploads(ctx context.Context) error {
 	const claimFilter = `WHERE id=$1 AND status='PENDING' AND native_ready_at IS NULL AND "updatedAt"=$2
         AND native_probe_at=$3 AND native_probe_at>clock_timestamp() AND native_put_expires_at IS NOT DISTINCT FROM $4
         AND "originalKey"=$5 AND native_upload_key IS NOT DISTINCT FROM $6
-        AND COALESCE("fileHash",'')=$7 AND native_expected_size IS NOT DISTINCT FROM $8`
+        AND COALESCE("fileHash",'')=$7 AND native_expected_size IS NOT DISTINCT FROM $8
+        AND NOT EXISTS (SELECT 1 FROM pixshar_album_purchase a WHERE a.event_id=photo."eventId" AND a.payment_hold_reason IS NOT NULL)`
 	args := []any{photo.ID, updated, lease, putExpiry, photo.Original, photo.Staging, photo.Hash, photo.Expected}
 	if err == nil {
 		_, err = a.DB.Exec(finish, `UPDATE photo SET native_ready_at=now() `+claimFilter+`
 			AND EXISTS (SELECT 1 FROM event e WHERE e.id=photo."eventId" AND
 				(NOT e.native_entitlement_required OR EXISTS (SELECT 1 FROM pixshar_album_purchase p
-					WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp() AND NOT p.inventory_blocked)))`, args...)
+					WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp() AND NOT p.inventory_blocked AND p.payment_hold_reason IS NULL)))`, args...)
 		return err
 	}
 	var rejected uploadProblem

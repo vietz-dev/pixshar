@@ -83,7 +83,7 @@ test.describe("Approved owner receipt and support actions", () => {
     await expect(page.getByRole("button", { name: "Find receipt" })).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Contact support" })).toHaveAttribute(
       "href",
-      "mailto:support%40example.com?subject=Pixshar%20album",
+      "mailto:support@example.com?subject=Pixshar%20album",
     );
 
     sql(`UPDATE pixshar_album_purchase SET paid_at=now(),expires_at=now()+interval '90 days',payment_hold_reason='refunded' WHERE id='${purchaseId}';
@@ -96,7 +96,7 @@ test.describe("Approved owner receipt and support actions", () => {
       await expect(page.getByText("Payment refunded", { exact: true })).toBeVisible();
       await expect(page.getByRole("link", { name: "Contact support" })).toHaveAttribute(
         "href",
-        "mailto:support%40example.com?subject=Pixshar%20album",
+        "mailto:support@example.com?subject=Pixshar%20album",
       );
       const receipt = page.waitForResponse((response) =>
         response.url().endsWith(`/api/events/${eventId}/receipt`),

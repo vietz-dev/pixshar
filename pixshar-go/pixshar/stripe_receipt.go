@@ -30,7 +30,7 @@ func validateStripeReceipt(intent stripeReceiptIntent, payment, reference, curre
 	charge := intent.LatestCharge
 	if intent.ID != reference || intent.Object != "payment_intent" || intent.Livemode || intent.Status != "succeeded" ||
 		intent.Amount != cents || intent.AmountReceived != cents || !strings.EqualFold(intent.Currency, currency) || intent.Metadata["payment_id"] != payment ||
-		charge.Object != "charge" || charge.Livemode || !charge.Paid || !strings.HasPrefix(charge.ID, "ch_") || !paymentRefPattern.MatchString(charge.ID) ||
+		charge.Object != "charge" || charge.Livemode || !charge.Paid || !validStripeChargeID(charge.ID) ||
 		charge.PaymentIntent != reference || charge.Amount != cents || charge.AmountCaptured != cents || !strings.EqualFold(charge.Currency, currency) ||
 		charge.Metadata["payment_id"] != payment {
 		return "", errStripePaymentMismatch

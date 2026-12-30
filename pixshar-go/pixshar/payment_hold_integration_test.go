@@ -2,10 +2,41 @@ package pixshar
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 )
+
+func TestApprovedPaymentHoldsSkipUploadProbes(t *testing.T) {
+	app, ctx, event := activePurchaseFixture(t)
+	photo := pendingReservationPhoto(t, app, ctx, event)
+	guest := strings.Repeat("a", 64)
+	if _, err := app.DB.Exec(ctx, `UPDATE photo SET native_probe_at='2000-01-01' WHERE id=$1`, photo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.DB.Exec(ctx, `INSERT INTO pixshar_guest_upload(photo_id,guest,object_key,probe_at,expires_at)
+		VALUES($1,$2,$3,'2000-01-01',now()+interval '15 minutes')`, photo, guest, stagingKey(event, photo, "jpg", guest)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.DB.Exec(ctx, `UPDATE pixshar_album_purchase SET payment_hold_reason='disputed' WHERE event_id=$1`, event); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.probeUploads(ctx); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("held admin probe = %v, want no eligible work", err)
+	}
+	if err := app.probeGuestUploads(ctx); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("held guest probe = %v, want no eligible work", err)
+	}
+	var adminDue, guestDue, ready bool
+	if err := app.DB.QueryRow(ctx, `SELECT p.native_probe_at='2000-01-01',g.probe_at='2000-01-01',p.native_ready_at IS NOT NULL
+		FROM photo p JOIN pixshar_guest_upload g ON g.photo_id=p.id WHERE p.id=$1`, photo).Scan(&adminDue, &guestDue, &ready); err != nil {
+		t.Fatal(err)
+	}
+	if !adminDue || !guestDue || ready {
+		t.Fatalf("held probes changed work: adminDue=%v guestDue=%v ready=%v", adminDue, guestDue, ready)
+	}
+}
 
 func TestApprovedPaymentHoldsBlockUploadsWithoutRemovingMedia(t *testing.T) {
 	for _, reason := range []string{"failed", "refunded", "disputed"} {

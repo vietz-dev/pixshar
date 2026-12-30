@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"net/url"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"go.laravel.com/web"
@@ -21,14 +20,16 @@ func AlbumPaymentState(r *web.Request, event string) *web.Response {
 		'status',COALESCE(latest.status,CASE WHEN p.paid_at IS NULL THEN 'not_started' ELSE 'paid' END),
 		'reviewRequired',COALESCE(latest.review_required,false),
 		'checkoutAvailable',$2 AND p.paid_at IS NULL AND NOT COALESCE(latest.review_required,false)
-			AND (latest.status IS NULL OR latest.status IN ('pending','failed','cancelled')),
+			AND NOT EXISTS (SELECT 1 FROM pixshar_checkout_payment active WHERE active.purchase_id=p.id
+				AND (active.status='paid' OR (active.status='pending' AND active.provider_session_id IS NOT NULL
+					AND active.created_at<=clock_timestamp()-interval '23 hours'))),
 		'receiptAvailable',p.paid_at IS NOT NULL AND EXISTS (SELECT 1 FROM pixshar_album_activation activation
 			JOIN pixshar_checkout_payment paid ON paid.purchase_id=activation.purchase_id AND paid.provider_payment_id=activation.reference
 			WHERE activation.purchase_id=p.id AND activation.method='stripe'),
 		'supportEmail',$3::text)
 		FROM pixshar_album_purchase p LEFT JOIN LATERAL (
 			SELECT status,review_required FROM pixshar_checkout_payment WHERE purchase_id=p.id ORDER BY created_at DESC,id DESC LIMIT 1
-		) latest ON true WHERE p.event_id=$1`, event, a.StripeTestCheckoutEnabled && a.stripeActivationReady, a.SupportEmail)
+		) latest ON true WHERE p.event_id=$1`, event, a.StripeTestCheckoutEnabled, a.SupportEmail)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return problem(404, "Album purchase not found")
 	}
@@ -57,15 +58,32 @@ func StartStripeCheckout(r *web.Request, event string) *web.Response {
 		if paid {
 			return errCheckoutUnavailable
 		}
-		var created time.Time
+		var review bool
+		if err := tx.QueryRow(r, `SELECT COALESCE((SELECT review_required FROM pixshar_checkout_payment
+			WHERE purchase_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1),false)`, purchase).Scan(&review); err != nil {
+			return err
+		}
+		if review {
+			return errCheckoutUnavailable
+		}
 		var status string
-		err := tx.QueryRow(r, `SELECT id,status,created_at FROM pixshar_checkout_payment
-			WHERE purchase_id=$1 AND status IN ('pending','paid') ORDER BY created_at DESC LIMIT 1`, purchase).Scan(&payment, &status, &created)
+		var fresh, sessionless bool
+		err := tx.QueryRow(r, `SELECT id,status,created_at>clock_timestamp()-interval '23 hours',provider_session_id IS NULL
+			FROM pixshar_checkout_payment WHERE purchase_id=$1 AND status IN ('pending','paid')
+			ORDER BY created_at DESC,id DESC LIMIT 1`, purchase).Scan(&payment, &status, &fresh, &sessionless)
 		if err == nil {
-			if status != "pending" || time.Since(created) >= 23*time.Hour {
+			if status != "pending" || (!fresh && !sessionless) {
 				return errCheckoutUnavailable
 			}
-			return nil
+			if fresh {
+				return nil
+			}
+			if _, err := tx.Exec(r, `UPDATE pixshar_checkout_payment SET status='cancelled',updated_at=clock_timestamp()
+				WHERE id=$1 AND status='pending' AND provider_session_id IS NULL`, payment); err != nil {
+				return err
+			}
+			payment, err = createCheckoutPayment(r, tx, purchase, a.stripeTaxBasis)
+			return err
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err

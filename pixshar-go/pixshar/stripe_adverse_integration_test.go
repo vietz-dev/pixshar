@@ -159,7 +159,11 @@ func TestApprovedRefundHoldsUploadsWithoutDeletingMedia(t *testing.T) {
 	if err := app.acceptStripePaidWebhook(ctx, paid.Payload, paid.Header, "whsec_local_fixture_only", true); err != nil {
 		t.Fatal(err)
 	}
-	refunded := refundFixture(t, "evt_test_refund", payment, "pi_test_refund", 2400)
+	refunded := signedAdverseFixture(t, "evt_test_refund", "charge.refunded", map[string]interface{}{
+		"id": "py_test_wedding", "object": "charge", "livemode": false, "paid": true,
+		"payment_intent": "pi_test_refund", "currency": "eur", "amount": 2400, "amount_captured": 2400,
+		"amount_refunded": 2400, "refunded": true, "metadata": map[string]string{"payment_id": payment},
+	})
 	for range 2 {
 		if err := app.acceptStripePaidWebhook(ctx, refunded.Payload, refunded.Header, "whsec_local_fixture_only", true); err != nil {
 			t.Fatal(err)

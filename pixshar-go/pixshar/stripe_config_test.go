@@ -24,9 +24,16 @@ func TestRequestedStripeCheckoutIsTestOnlyAndOffByDefault(t *testing.T) {
 	if err := validateRuntime(test); err != nil {
 		t.Fatalf("test checkout configuration rejected: %v", err)
 	}
-	configured := New(test.With(map[string]string{"PIXSHAR_STRIPE_AUTOMATIC_TAX_ENABLED": "true", "PIXSHAR_STRIPE_INVOICE_CREATION_ENABLED": "true"}))
-	if !configured.stripeCheckout.automaticTax || !configured.stripeCheckout.invoiceCreation {
-		t.Fatal("explicit tax and invoice settings were not loaded")
+	configuredEnv := test.With(map[string]string{"PIXSHAR_STRIPE_AUTOMATIC_TAX_ENABLED": "true", "PIXSHAR_STRIPE_INVOICE_CREATION_ENABLED": "true", "PIXSHAR_STRIPE_TEST_ACTIVATION_ENABLED": "true"})
+	configured := New(configuredEnv)
+	if !configured.stripeCheckout.automaticTax || !configured.stripeCheckout.invoiceCreation || !configured.stripeActivationReady {
+		t.Fatal("explicit tax, invoice and test activation settings were not loaded")
+	}
+	if err := validateRuntime(configuredEnv); err != nil {
+		t.Fatalf("test activation configuration rejected: %v", err)
+	}
+	if err := validateRuntime(configuredEnv.With(map[string]string{"PIXSHAR_STRIPE_TEST_CHECKOUT_ENABLED": "false"})); err == nil {
+		t.Fatal("test activation without test checkout accepted")
 	}
 	if err := validateRuntime(test.With(map[string]string{"PIXSHAR_STRIPE_TEST_SECRET_KEY": "sk_live_notallowed"})); err == nil {
 		t.Fatal("live Stripe key accepted")

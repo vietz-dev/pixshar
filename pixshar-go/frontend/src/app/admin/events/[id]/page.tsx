@@ -774,13 +774,15 @@ export default function EventDetailPage() {
       : t("quota.pendingDescription");
   const statusLabel = expired
     ? t("quota.expired")
-    : pending
+    : paymentHold
       ? paymentLabel
-      : event.status === "DRAFT"
-        ? t("status.draft")
-        : event.status === "READY"
-          ? t("status.ready")
-          : t("status.processing");
+      : pending
+        ? paymentLabel
+        : event.status === "DRAFT"
+          ? t("status.draft")
+          : event.status === "READY"
+            ? t("status.ready")
+            : t("status.processing");
   const expiryLabel = entitlement?.expiresAt
     ? new Intl.DateTimeFormat(undefined, {
         year: "numeric",
@@ -817,15 +819,6 @@ export default function EventDetailPage() {
   const receipt = receiptResult?.eventId === id ? receiptResult : null;
   const paymentActions = payment && (
     <Box mb="16px">
-      {!inactive &&
-        paymentHold &&
-        (paymentStatus === "refunded" ||
-          paymentStatus === "disputed" ||
-          paymentStatus === "review") && (
-          <Text fontSize="13px" fontWeight="600" mb="8px">
-            {t(`payment.${paymentStatus}`)}
-          </Text>
-        )}
       <Flex gap="10px" align="center" wrap="wrap">
         {payment.receiptAvailable && (
           <Button
@@ -837,16 +830,14 @@ export default function EventDetailPage() {
             {t("payment.findReceipt")}
           </Button>
         )}
-        {payment.supportEmail ? (
+        {payment.supportEmail && (
           <Button asChild variant="outline" borderRadius="control">
-            <a href={`mailto:${encodeURIComponent(payment.supportEmail)}?subject=Pixshar%20album`}>
+            <a
+              href={`mailto:${encodeURIComponent(payment.supportEmail).replace("%40", "@")}?subject=Pixshar%20album`}
+            >
               {t("payment.contactSupport")}
             </a>
           </Button>
-        ) : (
-          <Text fontSize="13px" color="fgMuted">
-            {t("payment.supportUnavailable")}
-          </Text>
         )}
       </Flex>
       {receipt?.url && (
@@ -1034,7 +1025,9 @@ export default function EventDetailPage() {
                   {event.name}
                 </Heading>
                 <Badge
-                  colorPalette={EVENT_STATUS_PALETTE[event.status] ?? "gray"}
+                  colorPalette={
+                    paymentHold ? "orange" : (EVENT_STATUS_PALETTE[event.status] ?? "gray")
+                  }
                   variant="subtle"
                   h="24px"
                   px="10px"

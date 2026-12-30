@@ -121,9 +121,11 @@ test.describe("Approved owner payment states", () => {
         await expect(page.getByText(label, { exact: true })).toBeVisible();
         await Promise.all([
           expect(page.getByText(description, { exact: true })).toBeVisible(),
-          expect(page.getByText("A support contact has not been configured.")).toBeVisible(),
+          expect(page.getByText("A support contact has not been configured.")).toHaveCount(0),
           expect(page.getByRole("button", { name: "Preview" })).toHaveCount(0),
-          expect(page.getByRole("button", { name: "Continue to payment" })).toHaveCount(0),
+          expect(page.getByRole("button", { name: "Continue to payment" })).toHaveCount(
+            process.env.PIXSHAR_STRIPE_TEST_CHECKOUT_ENABLED === "true" && !review ? 1 : 0,
+          ),
         ]);
       }
     }

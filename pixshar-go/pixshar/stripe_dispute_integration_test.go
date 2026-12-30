@@ -24,7 +24,10 @@ func TestApprovedDisputeHoldsUploadsWithoutDeletingMedia(t *testing.T) {
 	if err := app.acceptStripePaidWebhook(ctx, paid.Payload, paid.Header, "whsec_local_fixture_only", true); err != nil {
 		t.Fatal(err)
 	}
-	dispute := disputeFixture(t, "evt_test_dispute", "charge.dispute.created", "dp_test_wedding", "pi_test_dispute", "needs_response", "eur", 2400)
+	dispute := signedAdverseFixture(t, "evt_test_dispute", "charge.dispute.created", map[string]interface{}{
+		"id": "du_test_wedding", "object": "dispute", "livemode": false, "charge": "py_test_disputed",
+		"payment_intent": "pi_test_dispute", "currency": "eur", "amount": 2400, "status": "needs_response",
+	})
 	for range 2 {
 		if err := app.acceptStripePaidWebhook(ctx, dispute.Payload, dispute.Header, "whsec_local_fixture_only", true); err != nil {
 			t.Fatal(err)
@@ -225,6 +228,10 @@ func TestApprovedDisputeRejectsIncompleteStripeMockCharge(t *testing.T) {
 	endpoint := stripeMockEndpoint(t)
 	app, ctx, event, _, payment := adversePaymentFixture(t)
 	app.stripeCheckout = stripeCheckoutClient{endpoint: endpoint, key: "sk_test_fixture"}
+	charge, err := app.stripeCheckout.retrieveCharge(ctx, "py_test_wedding")
+	if err != nil || charge.ID != "py_test_wedding" || charge.Object != "charge" {
+		t.Fatalf("non-card mock lookup: charge=%#v error=%v", charge, err)
+	}
 	fixture := disputeFixture(t, "evt_test_unknown_dispute", "charge.dispute.created", "dp_test_unknown", "", "needs_response", "eur", 2400)
 	if err := app.acceptStripePaidWebhook(ctx, fixture.Payload, fixture.Header, "whsec_local_fixture_only", true); !errors.Is(err, errStripePaymentMismatch) {
 		t.Fatalf("incomplete mock charge error=%v", err)

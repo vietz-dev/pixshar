@@ -12,9 +12,9 @@ The standalone Go binary serves both the Inertia frontend and API. Its compiled 
 
 # Processes
 
-`serve` handles HTTP requests and gallery/admin authorization. `pixshar:work` runs two photo processors, an archive processor, upload-recovery probes and object cleanup, plus paid-album inventory reconciliation, abandoned-reservation release, expiry and deleted-album purge, export reminders, Stripe session reconciliation and retryable payment notifications. Both processes use the same binary and database. PostgreSQL row claims, leases and fenced publication coordinate worker replicas.
+`serve` handles HTTP requests and gallery/admin authorization. `pixshar:work` runs two photo processors, an archive processor, upload-recovery probes and object cleanup, plus paid-album inventory reconciliation, abandoned-reservation release, expiry and deleted-album purge, export reminders, Stripe session reconciliation (`reconcileStripePayment`) and retryable payment notifications (`sendPaymentNotification`). Both processes use the same binary and database. PostgreSQL row claims, leases and fenced publication coordinate worker replicas.
 
-Stripe Checkout is test-only and off by default. Server-owned purchase snapshots drive the hosted session; return URLs and provider lookup alone never activate an album. Signed, matching paid webhook evidence is required, and runtime Stripe activation remains held pending provider, tax and receipt, reconciliation and adverse-event proof. Refund and dispute events place upload holds without deleting media. See [paid album operations](../../docs/paid-albums.md).
+Stripe Checkout is test-only and off by default. Server-owned purchase snapshots drive the hosted session; return URLs and provider lookup alone never activate an album. Signed, matching paid webhook evidence is required, and test-mode Stripe activation is separately disabled by default and must remain held pending provider, tax and receipt, reconciliation and adverse-event proof. Refund and dispute events place upload holds without deleting media. See [paid album operations](../../docs/paid-albums.md).
 
 # Live updates
 

@@ -129,13 +129,38 @@ func TestApprovedCheckoutRoutesAreOwnerScopedAndActivationIsHeld(t *testing.T) {
 	if status, _ := getPayment(other); status != http.StatusForbidden {
 		t.Fatalf("other owner payment status = %d, want 403", status)
 	}
+	if _, err := a.DB.Exec(ctx, `UPDATE pixshar_checkout_payment SET created_at=clock_timestamp()-interval '23 hours 30 minutes' WHERE id=$1`, payment); err != nil {
+		t.Fatal(err)
+	}
+	if status, state := getPayment(owner); status != http.StatusOK || state["checkoutAvailable"] != false {
+		t.Fatalf("old session state = %v, status = %d", state, status)
+	}
+	if status, _ := post(path, owner, nil, ""); status != http.StatusConflict {
+		t.Fatalf("old session checkout status = %d, want 409", status)
+	}
+	if _, err := a.DB.Exec(ctx, `UPDATE pixshar_checkout_payment SET provider_session_id=NULL,checkout_url=NULL WHERE id=$1`, payment); err != nil {
+		t.Fatal(err)
+	}
+	if status, state := getPayment(owner); status != http.StatusOK || state["checkoutAvailable"] != true {
+		t.Fatalf("old sessionless state = %v, status = %d", state, status)
+	}
+	if status, response := post(path, owner, nil, ""); status != http.StatusOK {
+		t.Fatalf("old sessionless checkout status = %d: %s", status, response)
+	}
+	var oldStatus string
+	if err := a.DB.QueryRow(ctx, `SELECT status FROM pixshar_checkout_payment WHERE id=$1`, payment).Scan(&oldStatus); err != nil || oldStatus != "cancelled" {
+		t.Fatalf("old sessionless payment status = %q, error = %v", oldStatus, err)
+	}
+	if err := a.DB.QueryRow(ctx, `SELECT id,provider_session_id FROM pixshar_checkout_payment WHERE purchase_id=$1 AND status='pending'`, purchase).Scan(&payment, &session); err != nil {
+		t.Fatal(err)
+	}
 	for _, state := range []string{"pending", "failed", "cancelled"} {
 		if _, err := a.DB.Exec(ctx, `UPDATE pixshar_checkout_payment SET status=$2 WHERE id=$1`, payment, state); err != nil {
 			t.Fatal(err)
 		}
 		status, body := getPayment(owner)
-		if status != http.StatusOK || body["status"] != state || body["checkoutAvailable"] != false || body["reviewRequired"] != false {
-			t.Fatalf("payment state = %v, status = %d; want %s and held checkout", body, status, state)
+		if status != http.StatusOK || body["status"] != state || body["checkoutAvailable"] != true || body["reviewRequired"] != false {
+			t.Fatalf("payment state = %v, status = %d; want %s and available test checkout", body, status, state)
 		}
 	}
 	if _, err := a.DB.Exec(ctx, `UPDATE pixshar_checkout_payment SET status='pending' WHERE id=$1`, payment); err != nil {

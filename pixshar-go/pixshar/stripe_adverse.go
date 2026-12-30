@@ -56,7 +56,7 @@ func (a *App) acceptStripeAdverseEvent(ctx context.Context, eventID, eventType s
 		if err := json.Unmarshal(raw, &charge); err != nil {
 			return err
 		}
-		if charge.Object != "charge" || charge.Livemode || !charge.Paid || !strings.HasPrefix(charge.ID, "ch_") ||
+		if charge.Object != "charge" || charge.Livemode || !charge.Paid || !validStripeChargeID(charge.ID) ||
 			!strings.HasPrefix(charge.PaymentIntent, "pi_") || !paymentRefPattern.MatchString(charge.PaymentIntent) ||
 			charge.Metadata["payment_id"] == "" || charge.Amount <= 0 || charge.AmountCaptured != charge.Amount ||
 			charge.AmountRefunded <= 0 || charge.AmountRefunded > charge.AmountCaptured {

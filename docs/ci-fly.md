@@ -1,10 +1,10 @@
 # CI and Fly deployment
 
-Every pull request runs the full gate on its merge commit using disposable PostgreSQL and Silo. It receives no production credentials. There are no hosted pull-request previews. A push to main runs the same gate on that exact commit. The image used for the worker-memory check is retained by that run and loaded without rebuilding. Release-please continues to create releases; a release resolves its new tag to its commit, runs the same gate in the release workflow, and publishes that tested image and the Helm chart to GHCR. It does not depend on a tag event from `GITHUB_TOKEN`.
+Every pull request runs the full gate on its merge commit using disposable PostgreSQL, Silo and Stripe mock. It receives no production credentials. There are no hosted pull-request previews. A push to main runs the same gate on that exact commit. The image used for the worker-memory check is retained by that run and loaded without rebuilding. Release-please continues to create releases; a release resolves its new tag to its commit, runs the same gate in the release workflow, and publishes that tested image and the Helm chart to GHCR. It does not depend on a tag event from `GITHUB_TOKEN`.
 
 ## Local fallback
 
-Use Linux with Go 1.27.5, Node 26.8.1, Bun 1.4.4, Helm 3.22.1, Docker Compose, Chromium, Python 3, and ImageMagick with JPEG, PNG, WebP, and HEIF support. Resolve `pixshar-ci.localhost` to loopback. Install the same OS packages and Playwright Chromium dependencies shown in `.github/workflows/verify.yml`. Ports 35432, 39000, and 38100 must be free. Run from a clean checkout of the exact commit:
+Use Linux with Go 1.27.5, Node 26.8.1, Bun 1.4.4, Helm 3.22.1, Docker Compose, Chromium, Python 3, and ImageMagick with JPEG, PNG, WebP, and HEIF support. Resolve `pixshar-ci.localhost` to loopback. Install the same OS packages and Playwright Chromium dependencies shown in `.github/workflows/verify.yml`. Ports 35432 (PostgreSQL), 39000 (Silo), 31211 (Stripe mock), and 38100 (web server) must be free. Run from a clean checkout of the exact commit:
 
 ```sh
 export PIXSHAR_CI_PROJECT=pixshar-ci-local
