@@ -20,6 +20,6 @@
     "@types/bun": "latest",
     "oxfmt": "^0.68.0",
     "oxlint": "^1.83.0",
-    "vitest": "^4.1.9"
+    "vitest": "^4.1.12"
   }
 }
