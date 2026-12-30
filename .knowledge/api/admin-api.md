@@ -39,6 +39,8 @@ Deletes the event and its photo and archive rows. Storage cleanup is scheduled a
 
 Stripe test checkout is disabled by default. When explicitly configured for hosted paid albums, `POST /api/events/:id/checkout` is owner-scoped and returns a hosted test-session URL. `GET /api/events/:id/payment` reports payment status, review and checkout availability, whether a recorded Stripe activation can be checked for a receipt, and the configured support address. `GET /api/events/:id/receipt` checks that activation against the test-mode provider payment and returns only a verified Stripe-hosted receipt URL; missing or unverifiable receipts are not returned. Both reads are owner-scoped and non-cacheable. The webhook activation route remains held unavailable pending checkout, tax and receipt, reconciliation, refund and dispute proof; a return URL never activates an album.
 
+`GET /api/admin/draft-refund-policy` returns the clearly provisional policy to signed-in installation administrators only; it is not approved customer-facing terms.
+
 Manual verified-payment attestation is disabled unless both paid albums and manual activation are explicitly enabled. `POST /api/admin/album-purchases/:id/verify-paid` requires a verified installation administrator, `verified: true` and a stable payment reference; a trusted administrator must verify payment outside Pixshar. A repeated reference for the same purchase is idempotent and a reference used for another purchase conflicts. `GET /api/admin/album-purchases/:id/inventory` exposes internal versioned-object and multipart byte totals and reconciliation status to installation administrators only. See [paid album operations](../../docs/paid-albums.md) for retention and safety gates.
 
 # Processing Status & SSE

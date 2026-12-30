@@ -1,6 +1,6 @@
 # Draft cancellation and refund policy — placeholder
 
-> **Not approved, not final and not for publication.** This draft is for the seller and legal adviser to review before any paid launch. It does not replace applicable consumer rights or establish the terms of a customer purchase. Paid Stripe activation remains disabled while the policy, seller setup and payment proof are unresolved.
+> NOT APPROVED — NOT FINAL — NOT FOR PUBLICATION. This draft is for the seller and legal adviser to review before any paid launch. It does not replace applicable consumer rights or establish the terms of a customer purchase. Paid Stripe activation remains disabled while the policy, seller setup and payment proof are unresolved.
 
 ## Proposed customer-facing outline
 

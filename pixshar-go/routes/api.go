@@ -82,6 +82,7 @@ func API(r *routing.Router, _ *config.Config) {
 	r.Get("/gallery/{slug}/download/stream", pixshar.Guest(pixshar.ArchiveStream)).Timeout(0)
 	r.Post("/admin/album-purchases/{id}/verify-paid", pixshar.SuperAdmin(pixshar.ActivateVerifiedAlbum))
 	r.Get("/admin/album-purchases/{id}/inventory", pixshar.SuperAdmin(pixshar.AlbumStorageInventory))
+	r.Get("/admin/draft-refund-policy", pixshar.SuperAdmin(pixshar.DraftRefundPolicy))
 	r.Get("/admin/backfill/status", pixshar.SuperAdmin(pixshar.BackfillStatus))
 	r.Post("/admin/backfill/start", pixshar.SuperAdmin(pixshar.Backfill)).Timeout(0)
 }

@@ -6,6 +6,10 @@
     "close": "Close",
     "anonymous": "Anonymous"
   },
+  "draftPolicy": {
+    "back": "Back to events",
+    "unavailable": "This draft is available only to installation administrators."
+  },
   "auth": {
     "login": {
       "subtitle": "Sign in to your studio",

@@ -18,6 +18,7 @@ func Web(r *routing.Router, _ *config.Config) {
 	r.Get("/auth/reset-password", page("ResetPassword", ""))
 	r.Get("/admin", page("Events", ""))
 	r.Get("/admin/tools", page("Tools", ""))
+	r.Get("/admin/draft-refund-policy", page("DraftRefundPolicy", ""))
 	r.Get("/admin/events/new", page("NewEvent", ""))
 	r.Get("/admin/events/{id}", page("Event", "id"))
 	r.Get("/admin/events/{id}/download", pixshar.OwnerActive(func(r *web.Request, id string) *web.Response {

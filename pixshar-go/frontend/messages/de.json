@@ -6,6 +6,10 @@
     "close": "Schließen",
     "anonymous": "Anonym"
   },
+  "draftPolicy": {
+    "back": "Zurück zu den Alben",
+    "unavailable": "Dieser Entwurf ist nur für Installationsadministratoren verfügbar."
+  },
   "auth": {
     "login": {
       "subtitle": "In dein Studio einloggen",

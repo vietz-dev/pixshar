@@ -84,6 +84,11 @@ case "${1:-}" in
     wait "$web" || true
     "$output/pixshar" serve >"$output/pixshar-web.log" 2>&1 & web=$!
     ready
+    bun run test:e2e tests/e2e/draft-policy.spec.ts
+    kill "$web"
+    wait "$web" || true
+    "$output/pixshar" serve >"$output/pixshar-web.log" 2>&1 & web=$!
+    ready
     bun run test:e2e tests/e2e/payment-holds.spec.ts
     kill "$web"
     wait "$web" || true
