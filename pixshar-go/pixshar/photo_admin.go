@@ -18,14 +18,29 @@ func PhotoCredit(r *web.Request, id string) *web.Response {
 	if r.JSONInto(&input) != nil || !input.valid(1000) || textLength(input.Name) > 100 {
 		return problem(400, "Invalid photographer or photo selection")
 	}
+	a := From(r)
 	var updated int64
-	err := pgx.BeginFunc(r, From(r).DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
 		if err := lockAlbumForMedia(r, tx, id); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(r, `UPDATE photo SET "photographerName"=NULLIF($3,''),"updatedAt"=now()
-			WHERE "eventId"=$1 AND id=ANY($2)`, id, input.IDs, strings.TrimSpace(input.Name))
-		updated = tag.RowsAffected()
+		var changed []string
+		err := tx.QueryRow(r, `WITH renamed AS (
+			UPDATE photo SET "photographerName"=NULLIF($3,''),"updatedAt"=now()
+			WHERE "eventId"=$1 AND id=ANY($2) AND "photographerName" IS DISTINCT FROM NULLIF($3,'')
+			RETURNING id,status
+		) SELECT count(*), ARRAY(SELECT id FROM renamed WHERE status='PROCESSED')
+		FROM photo WHERE "eventId"=$1 AND id=ANY($2)`, id, input.IDs, strings.TrimSpace(input.Name)).Scan(&updated, &changed)
+		if err != nil || len(changed) == 0 {
+			return err
+		}
+		// Fence old snapshots before reading membership, including parts just published by a worker.
+		if err := a.scheduleArchives(r, tx, id, true); err != nil {
+			return err
+		}
+		_, err = tx.Exec(r, `UPDATE download_archive_part p SET status='STALE',"updatedAt"=now()
+			FROM download_job j WHERE j.id=p."jobId" AND j."eventId"=$1
+			AND p.id IN (SELECT "partId" FROM download_archive_part_entry WHERE "photoId"=ANY($2))`, id, changed)
 		return err
 	})
 	if err != nil {
