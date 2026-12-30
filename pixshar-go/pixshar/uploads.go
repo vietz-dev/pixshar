@@ -123,16 +123,20 @@ type uploadProblem struct {
 func (p uploadProblem) Error() string { return p.msg }
 
 var (
-	uploadMissing  = uploadProblem{404, "Photo not found"}
-	uploadScope    = uploadProblem{409, "Original has invalid object scope"}
-	uploadMetadata = uploadProblem{409, "Existing upload has different metadata"}
-	uploadSize     = uploadProblem{409, "Original was not uploaded with the expected size"}
-	uploadHash     = uploadProblem{409, "Original was not uploaded with the expected SHA-256"}
+	guestNameRequired = uploadProblem{400, "A guest name is required"}
+	uploadMissing     = uploadProblem{404, "Photo not found"}
+	uploadScope       = uploadProblem{409, "Original has invalid object scope"}
+	uploadMetadata    = uploadProblem{409, "Existing upload has different metadata"}
+	uploadSize        = uploadProblem{409, "Original was not uploaded with the expected size"}
+	uploadHash        = uploadProblem{409, "Original was not uploaded with the expected SHA-256"}
 )
 
 func uploadFailure(err error) *web.Response {
 	var rejection uploadProblem
 	if errors.As(err, &rejection) {
+		if rejection == guestNameRequired {
+			return jsonResponse(Object{"error": rejection.msg, "code": "GUEST_NAME_REQUIRED"}).WithStatus(rejection.status)
+		}
 		return problem(rejection.status, rejection.msg)
 	}
 	return failure(err)
@@ -188,6 +192,15 @@ func InitUpload(actor string) func(*web.Request, string) *web.Response {
 		}
 		photos := make([]Object, len(input.Files))
 		err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+			if actor == "GUEST" {
+				var required bool
+				if err := tx.QueryRow(r, `SELECT "guestNameRequired" FROM event WHERE id=$1 FOR SHARE`, id).Scan(&required); err != nil {
+					return err
+				}
+				if required && strings.TrimSpace(input.Photographer) == "" {
+					return guestNameRequired
+				}
+			}
 			for _, i := range order {
 				result, err := a.initUpload(r, tx, id, actor, guest, strings.TrimSpace(input.Photographer), input.Files[i])
 				if err != nil {
@@ -244,22 +257,25 @@ func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, ph
 		return nil, err
 	}
 	key := canonical
+	attempt := ""
 	if guest != "" {
-		key = stagingKey(event, p.ID, ext, guest)
+		digest := sha256.Sum256([]byte(ID()))
+		attempt = hex.EncodeToString(digest[:])
+		key = stagingKey(event, p.ID, ext, guest+"-"+attempt)
 	}
 	link, signedExpiry, err := a.putURL(ctx, key, file.ContentType, file.Size)
 	if err != nil {
 		return nil, err
 	}
 	if guest != "" {
-		if _, err := tx.Exec(ctx, `INSERT INTO pixshar_guest_upload(photo_id,guest,object_key,probe_at,expires_at,put_expires_at)
-			VALUES ($1,$2,$3,statement_timestamp()+interval '30 seconds',statement_timestamp()+interval '15 minutes',
+		if _, err := tx.Exec(ctx, `INSERT INTO pixshar_guest_upload(photo_id,guest,object_key,photographer_name,attempt,probe_at,expires_at,put_expires_at)
+			VALUES ($1,$2,$3,$5,$6,statement_timestamp()+interval '30 seconds',statement_timestamp()+interval '15 minutes',
 				GREATEST(statement_timestamp()+interval '15 minutes',$4::timestamptz))
-			ON CONFLICT (photo_id,guest) DO UPDATE SET object_key=excluded.object_key,
-				probe_at=excluded.probe_at,expires_at=excluded.expires_at,
+			ON CONFLICT (photo_id,guest,attempt) DO UPDATE SET object_key=excluded.object_key,
+				photographer_name=excluded.photographer_name,probe_at=excluded.probe_at,expires_at=excluded.expires_at,
 				put_expires_at=GREATEST(excluded.put_expires_at,
 					COALESCE(pixshar_guest_upload.put_expires_at,pixshar_guest_upload.expires_at+interval '30 seconds'))`,
-			p.ID, guest, key, signedExpiry); err != nil {
+			p.ID, guest, key, signedExpiry, photographer, attempt); err != nil {
 			return nil, err
 		}
 		if err := enqueueCleanup(ctx, tx, key, false, 16*time.Minute); err != nil {
@@ -272,7 +288,7 @@ func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, ph
 			return nil, err
 		}
 	}
-	return Object{"fileHash": file.Hash, "duplicate": false, "status": "PENDING", "id": p.ID, "uploadUrl": link, "contentType": file.ContentType}, nil
+	return Object{"fileHash": file.Hash, "duplicate": false, "status": "PENDING", "id": p.ID, "uploadUrl": link, "contentType": file.ContentType, "uploadToken": attempt}, nil
 }
 
 func validStagingKey(event, photo, ext, key string) bool {
@@ -281,15 +297,32 @@ func validStagingKey(event, photo, ext, key string) bool {
 	}
 	const bindingLength = sha256.Size * 2
 	binding, found := strings.CutPrefix(key, event+"/"+photo+"/incoming-")
-	if !found || len(binding) != bindingLength+1+len(ext) || binding[bindingLength:] != "."+ext {
+	if !found || !strings.HasSuffix(binding, "."+ext) {
 		return false
 	}
-	_, err := hex.DecodeString(binding[:bindingLength])
-	return err == nil
+	binding = strings.TrimSuffix(binding, "."+ext)
+	parts := strings.Split(binding, "-")
+	if len(parts) < 1 || len(parts) > 2 {
+		return false
+	}
+	for _, part := range parts {
+		if len(part) != bindingLength {
+			return false
+		}
+		if _, err := hex.DecodeString(part); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 type photoSelection struct {
 	IDs []string `json:"photoIds"`
+}
+
+type completionSelection struct {
+	photoSelection
+	UploadTokens map[string]string `json:"uploadTokens"`
 }
 
 func (s photoSelection) valid(limit int) bool {
@@ -304,14 +337,27 @@ func (s photoSelection) valid(limit int) bool {
 	return true
 }
 
+func (s completionSelection) validToken(id string) bool {
+	token := s.UploadTokens[id]
+	if token == "" {
+		return true
+	}
+	if len(token) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(token)
+	return err == nil
+}
+
 type uploadCompletion struct {
 	uploadPhoto
-	Key string
+	Key          string
+	Photographer *string
 }
 
 func CompleteUpload(actor string) func(*web.Request, string) *web.Response {
 	return func(r *web.Request, event string) *web.Response {
-		var selection photoSelection
+		var selection completionSelection
 		if r.JSONInto(&selection) != nil || !selection.valid(200) {
 			return problem(400, "Invalid photo IDs")
 		}
@@ -322,6 +368,9 @@ func CompleteUpload(actor string) func(*web.Request, string) *web.Response {
 		a := From(r)
 		slices.Sort(selection.IDs)
 		ids := slices.Compact(selection.IDs)
+		if guest != "" && len(ids) == 1 && !selection.validToken(ids[0]) {
+			return problem(400, "Invalid upload token")
+		}
 		if len(ids) > 1 {
 			if err := a.completeBatch(r, event, ids, guest); err != nil {
 				return uploadFailure(err)
@@ -330,7 +379,7 @@ func CompleteUpload(actor string) func(*web.Request, string) *web.Response {
 		}
 		items := make([]uploadCompletion, 0, len(ids))
 		for _, id := range ids {
-			p, err := a.completion(r, a.DB, event, id, guest, false)
+			p, err := a.completion(r, a.DB, event, id, guest, selection.UploadTokens[id], false)
 			if err != nil {
 				return uploadFailure(err)
 			}
@@ -354,7 +403,7 @@ func CompleteUpload(actor string) func(*web.Request, string) *web.Response {
 		})
 		err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
 			for _, item := range items {
-				current, err := a.completion(r, tx, event, item.ID, guest, true)
+				current, err := a.completion(r, tx, event, item.ID, guest, selection.UploadTokens[item.ID], true)
 				if err != nil {
 					return err
 				}
@@ -364,7 +413,7 @@ func CompleteUpload(actor string) func(*web.Request, string) *web.Response {
 				if current.Status != "PENDING" || current.Ready {
 					continue
 				}
-				if current.Key != item.Key || item.Status != "PENDING" || item.Ready {
+				if !current.matches(item) || item.Status != "PENDING" || item.Ready {
 					return uploadMetadata
 				}
 				if err := queueUpload(r, tx, current, guest != ""); err != nil {
@@ -386,7 +435,7 @@ func (a *App) completeBatch(ctx context.Context, event string, ids []string, gue
             COALESCE(p."fileHash",''),p.native_expected_size,p.native_ready_at IS NOT NULL,
             CASE WHEN $3::text='' THEN COALESCE(p.native_upload_key,p."originalKey") ELSE
                 (SELECT g.object_key FROM pixshar_guest_upload g WHERE g.photo_id=p.id AND g.guest=$3
-                    AND g.expires_at>clock_timestamp()) END
+                    AND g.expires_at>clock_timestamp() ORDER BY CASE WHEN g.attempt='' THEN 0 ELSE 1 END,g.expires_at DESC LIMIT 1) END
             FROM photo p WHERE p."eventId"=$1 AND p.id=ANY($2)
             ORDER BY COALESCE(p."fileHash",''),p.id FOR UPDATE OF p`, event, ids, guest)
 		if err != nil {
@@ -461,18 +510,20 @@ func readUploadPhoto(ctx context.Context, db rowQueryer, event, id string, lock 
 	return p, err
 }
 
-func (a *App) completion(ctx context.Context, db rowQueryer, event, id, guest string, lock bool) (uploadCompletion, error) {
+func (a *App) completion(ctx context.Context, db rowQueryer, event, id, guest, attempt string, lock bool) (uploadCompletion, error) {
 	p, err := readUploadPhoto(ctx, db, event, id, lock)
 	if err != nil {
 		return uploadCompletion{}, err
 	}
 	key := p.Original
+	var photographer *string
 	if p.Staging != nil {
 		key = *p.Staging
 	}
 	if guest != "" {
-		err := db.QueryRow(ctx, `SELECT object_key FROM pixshar_guest_upload
-            WHERE photo_id=$1 AND guest=$2 AND expires_at>clock_timestamp()`, id, guest).Scan(&key)
+		err := db.QueryRow(ctx, `SELECT object_key,photographer_name FROM pixshar_guest_upload
+            WHERE photo_id=$1 AND guest=$2 AND expires_at>clock_timestamp()
+            AND ($3::text='' OR attempt=$3) ORDER BY CASE WHEN attempt='' THEN 0 ELSE 1 END, expires_at DESC LIMIT 1`, id, guest, attempt).Scan(&key, &photographer)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return uploadCompletion{}, uploadMissing
 		}
@@ -480,13 +531,15 @@ func (a *App) completion(ctx context.Context, db rowQueryer, event, id, guest st
 			return uploadCompletion{}, err
 		}
 	}
-	return completionForKey(event, guest, p, key)
+	result, err := completionForKey(event, guest, p, key)
+	result.Photographer = photographer
+	return result, err
 }
 
 func completionForKey(event, guest string, p uploadPhoto, key string) (uploadCompletion, error) {
 	ext := strings.TrimPrefix(filepath.Ext(p.Original), ".")
 	if !validPhotoObjectKey(event, p.ID, p.Original) || !validPhotoObjectKey(event, p.ID, key) ||
-		(guest != "" && (p.Staging == nil || key != stagingKey(event, p.ID, ext, guest) ||
+		(guest != "" && (p.Staging == nil || !(key == stagingKey(event, p.ID, ext, guest) || strings.HasPrefix(key, event+"/"+p.ID+"/incoming-"+guest+"-")) ||
 			!validStagingKey(event, p.ID, ext, key))) ||
 		(p.Staging != nil && (p.Original != originalKey(event, p.ID, ext) || !validStagingKey(event, p.ID, ext, *p.Staging))) {
 		return uploadCompletion{}, uploadScope
@@ -499,7 +552,7 @@ func (p uploadCompletion) sameMetadata(other uploadCompletion) bool {
 }
 
 func (p uploadCompletion) matches(other uploadCompletion) bool {
-	return p.Key == other.Key && p.sameMetadata(other)
+	return p.Key == other.Key && p.sameMetadata(other) && equalNullable(p.Photographer, other.Photographer)
 }
 
 func equalNullable[T comparable](left, right *T) bool {
@@ -511,7 +564,8 @@ func equalNullable[T comparable](left, right *T) bool {
 
 func queueUpload(ctx context.Context, tx pgx.Tx, p uploadCompletion, guest bool) error {
 	if guest {
-		if _, err := tx.Exec(ctx, `UPDATE photo SET native_upload_key=$2,native_ready_at=now() WHERE id=$1`, p.ID, p.Key); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE photo SET native_upload_key=$2,native_ready_at=now(),
+            "photographerName"=CASE WHEN $3::text IS NULL THEN "photographerName" ELSE NULLIF($3,'') END WHERE id=$1`, p.ID, p.Key, p.Photographer); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `DELETE FROM pixshar_object_cleanup WHERE key=$1 AND NOT prefix`, p.Key)
@@ -572,6 +626,14 @@ func counts(r *web.Request, id string) (Object, error) {
         'pending',count(*) FILTER(WHERE status IN ('PENDING','PROCESSING')),
         'processed',count(*) FILTER(WHERE status='PROCESSED'),'failed',count(*) FILTER(WHERE status='FAILED'))
         FROM photo WHERE "eventId"=$1`, id)
+}
+
+func GuestUploadPolicy(r *web.Request, id string) *web.Response {
+	value, err := object(r, `SELECT jsonb_build_object('guestNameRequired',"guestNameRequired") FROM event WHERE id=$1`, id)
+	if err != nil {
+		return failure(err)
+	}
+	return jsonResponse(value).WithHeader("Cache-Control", "private, no-store")
 }
 
 func PhotoStatus(r *web.Request, id string) *web.Response {

@@ -29,3 +29,25 @@
     background-position: 200% 0;
   }
 }
+
+#pixshar-qr-print-sheet {
+  display: none;
+}
+
+@media print {
+  body > *:not(#app),
+  .pixshar-print-hide {
+    display: none !important;
+  }
+  #pixshar-qr-print-sheet {
+    display: flex !important;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 90vh;
+    padding: 32px;
+    text-align: center;
+    background: #ffffff;
+    color: #09090b;
+  }
+}

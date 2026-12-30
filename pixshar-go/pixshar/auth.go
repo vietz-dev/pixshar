@@ -154,24 +154,25 @@ func (a *App) clearIdentity(r *web.Request, response *web.Response) *web.Respons
 }
 
 type adminSession struct {
-	ID, Token                  string
+	ID, Token, Role            string
 	User, Session              Object
 	Fresh, Short, Due, Renewed bool
+	EmailVerified              bool
 	Expires                    time.Time
 }
 
-const userJSON = `to_jsonb(u) || jsonb_build_object('createdAt', to_char(u."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt',to_char(u."updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
+const userJSON = `to_jsonb(u) - ARRAY['native_role'] || jsonb_build_object('role', u.native_role, 'createdAt', to_char(u."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt',to_char(u."updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
 const sessionJSON = `to_jsonb(s) || jsonb_build_object('createdAt', to_char(s."createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt', to_char(s."updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'expiresAt',to_char(s."expiresAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
 
 func (a *App) session(ctx context.Context, token string) (adminSession, error) {
 	s := adminSession{Token: token}
 	err := a.DB.QueryRow(ctx, `
-        SELECT u.id, `+userJSON+`, `+sessionJSON+`,s."expiresAt",
+        SELECT u.id, u.native_role, u."emailVerified", `+userJSON+`, `+sessionJSON+`,s."expiresAt",
         s."createdAt" > now() - interval '24 hours',
         s."expiresAt"-s."createdAt" <= interval '24 hours',
         s."expiresAt" <= now() + interval '6 days'
         FROM session s JOIN "user" u ON u.id=s."userId"
-        WHERE s.token=$1 AND s."expiresAt">now()`, token).Scan(&s.ID, &s.User, &s.Session, &s.Expires, &s.Fresh, &s.Short, &s.Due)
+        WHERE s.token=$1 AND s."expiresAt">now()`, token).Scan(&s.ID, &s.Role, &s.EmailVerified, &s.User, &s.Session, &s.Expires, &s.Fresh, &s.Short, &s.Due)
 	return s, err
 }
 
@@ -181,8 +182,17 @@ func (a *App) loadAdmin(r *web.Request, skipRefresh bool) (adminSession, error) 
 		return adminSession{}, pgx.ErrNoRows
 	}
 	s, err := a.session(r, token)
-	if err != nil || skipRefresh || s.Short || !s.Due || a.readToken(r, "dont_remember") == "true" {
+	if err != nil {
 		return s, err
+	}
+	if !a.HostedMode && s.Role != "ADMIN" {
+		return adminSession{}, pgx.ErrNoRows
+	}
+	if a.HostedMode && s.Role != "ADMIN" && !s.EmailVerified {
+		return adminSession{}, pgx.ErrNoRows
+	}
+	if skipRefresh || s.Short || !s.Due || a.readToken(r, "dont_remember") == "true" {
+		return s, nil
 	}
 	renewed := false
 	err = pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
@@ -218,6 +228,15 @@ func Admin(next func(*web.Request, adminSession) *web.Response) web.Handler {
 		}
 		return next(r, s)
 	}
+}
+
+func SuperAdmin(next func(*web.Request, adminSession) *web.Response) web.Handler {
+	return Admin(func(r *web.Request, s adminSession) *web.Response {
+		if s.Role != "ADMIN" {
+			return problem(403, "Forbidden")
+		}
+		return next(r, s)
+	})
 }
 
 func Owner(next func(*web.Request, string) *web.Response) web.Handler {
@@ -263,8 +282,8 @@ func AuthRateLimit(r *web.Request, next web.Next) *web.Response {
 	switch {
 	case strings.HasPrefix(path, "sign-in"), strings.HasPrefix(path, "sign-up"), strings.HasPrefix(path, "change-password"), strings.HasPrefix(path, "change-email"):
 		budget = 3
-	case path == "request-password-reset", path == "send-verification-email", strings.HasPrefix(path, "forget-password"):
-		budget, window = 3, time.Minute
+	case path == "request-password-reset", path == "send-verification-email", path == "reset-password", path == "verify-email", strings.HasPrefix(path, "forget-password"):
+		budget, window = 5, time.Minute
 	}
 	client := clientIP(r)
 	if address, err := netip.ParseAddr(client); err == nil {
@@ -310,15 +329,22 @@ func SignIn(r *web.Request) *web.Response {
 	if !strings.Contains(input.Email, "@") {
 		return authError(400, "INVALID_EMAIL", "Invalid email")
 	}
-	var id string
+	var id, role string
+	var verified bool
 	hash := dummyHash
-	err = a.DB.QueryRow(r, `SELECT u.id,a.password FROM "user" u JOIN account a ON a."userId"=u.id
-        WHERE u.email=$1 AND a."providerId"='credential' AND a.password IS NOT NULL`, strings.ToLower(input.Email)).Scan(&id, &hash)
+	err = a.DB.QueryRow(r, `SELECT u.id,a.password,u."emailVerified",u.native_role FROM "user" u JOIN account a ON a."userId"=u.id
+        WHERE u.email=$1 AND a."providerId"='credential' AND a.password IS NOT NULL`, strings.ToLower(strings.TrimSpace(input.Email))).Scan(&id, &hash, &verified, &role)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return failure(err)
 	}
 	if !a.verify(r, input.Password, hash) || id == "" {
 		return authError(401, "INVALID_EMAIL_OR_PASSWORD", "Invalid email or password")
+	}
+	if !a.HostedMode && role != "ADMIN" {
+		return authError(401, "INVALID_EMAIL_OR_PASSWORD", "Invalid email or password")
+	}
+	if a.HostedMode && role != "ADMIN" && !verified {
+		return authError(403, "EMAIL_NOT_VERIFIED", "Please verify your email address before signing in")
 	}
 	if input.CallbackURL != nil && !a.validCallback(*input.CallbackURL) {
 		return authError(403, "INVALID_CALLBACK_URL", "Invalid callbackURL")
@@ -328,9 +354,37 @@ func SignIn(r *web.Request) *web.Response {
 	if remember {
 		lifetime = 7 * 24 * time.Hour
 	}
-	token, err := a.issueSession(r, a.DB, id, lifetime)
+	// Serialize session issuance with password reset so an in-flight sign-in cannot survive recovery.
+	var token string
+	var fenceErr *web.Response
+	err = pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+		var currentHash, currentRole string
+		var currentVerified bool
+		err := tx.QueryRow(r, `SELECT a.password, u."emailVerified", u.native_role FROM "user" u JOIN account a ON a."userId"=u.id
+            WHERE u.id=$1 AND a."providerId"='credential' AND a.password IS NOT NULL FOR UPDATE OF u, a`, id).Scan(&currentHash, &currentVerified, &currentRole)
+		if errors.Is(err, pgx.ErrNoRows) {
+			fenceErr = authError(401, "INVALID_EMAIL_OR_PASSWORD", "Invalid email or password")
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if currentHash != hash || (!a.HostedMode && currentRole != "ADMIN") {
+			fenceErr = authError(401, "INVALID_EMAIL_OR_PASSWORD", "Invalid email or password")
+			return nil
+		}
+		if a.HostedMode && currentRole != "ADMIN" && !currentVerified {
+			fenceErr = authError(403, "EMAIL_NOT_VERIFIED", "Please verify your email address before signing in")
+			return nil
+		}
+		token, err = a.issueSession(r, tx, id, lifetime)
+		return err
+	})
 	if err != nil {
 		return failure(err)
+	}
+	if fenceErr != nil {
+		return fenceErr
 	}
 	session, err := a.session(r, token)
 	if err != nil {
@@ -453,7 +507,7 @@ func (a *App) guestID(r *web.Request, slug string) (string, error) {
 		return "", pgx.ErrNoRows
 	}
 	var id string
-	err = a.DB.QueryRow(r, "SELECT id FROM event WHERE slug=$1 AND id=$2 AND native_gallery_password_version=$3", slug, claims.EventID, claims.Version).Scan(&id)
+	err = a.DB.QueryRow(r, "SELECT id FROM event WHERE slug=$1 AND id=$2 AND native_gallery_password_version=$3 AND status<>'DRAFT'", slug, claims.EventID, claims.Version).Scan(&id)
 	return id, err
 }
 

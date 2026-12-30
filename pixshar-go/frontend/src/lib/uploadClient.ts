@@ -20,6 +20,8 @@ const MIME_BY_EXT: Record<string, string> = {
 
 export type ItemStatus = "uploading" | "done" | "error" | "skipped";
 
+export class GuestNameRequiredError extends Error {}
+
 export interface UploadFileItem {
   uid: string;
   file: File;
@@ -106,6 +108,7 @@ interface InitResult {
   id: string | null;
   uploadUrl?: string;
   contentType?: string;
+  uploadToken?: string;
 }
 
 /**
@@ -169,13 +172,21 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
     });
     if (!res.ok) {
       for (const v of validBatch) onStatus(v.it.uid, "error");
+      const error = (await res.json().catch(() => ({}))) as { code?: string };
+      if (error.code === "GUEST_NAME_REQUIRED") throw new GuestNameRequiredError();
       throw new Error("Upload init failed");
     }
     const { photos } = (await res.json()) as { photos: InitResult[] };
 
     // Results are index-aligned with the files we sent.
-    const fresh: { uid: string; file: File; uploadUrl: string; contentType: string; id: string }[] =
-      [];
+    const fresh: {
+      uid: string;
+      file: File;
+      uploadUrl: string;
+      contentType: string;
+      id: string;
+      uploadToken?: string;
+    }[] = [];
     photos.forEach((r, i) => {
       const v = validBatch[i];
       if (!v) return;
@@ -188,12 +199,14 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
           uploadUrl: r.uploadUrl,
           contentType: r.contentType ?? fileContentType(v.it.file),
           id: r.id,
+          uploadToken: r.uploadToken,
         });
       }
     });
 
     // 3. Upload fresh files directly to S3, capped at batchSize concurrent PUTs.
     const uploadedIds: string[] = [];
+    const uploadTokens: Record<string, string> = {};
     let idx = 0;
     while (idx < fresh.length) {
       if (shouldAbort?.()) break;
@@ -207,6 +220,7 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
             );
             onStatus(b.uid, "done", 100);
             uploadedIds.push(b.id);
+            if (b.uploadToken) uploadTokens[b.id] = b.uploadToken;
           } catch {
             onStatus(b.uid, "error", 0);
           }
@@ -221,7 +235,12 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ photoIds: uploadedIds }),
+        body: JSON.stringify({
+          photoIds: uploadedIds,
+          ...(uploadedIds.length === 1 && uploadTokens[uploadedIds[0]]
+            ? { uploadTokens: { [uploadedIds[0]]: uploadTokens[uploadedIds[0]] } }
+            : {}),
+        }),
       }).catch(() => {});
     }
   }

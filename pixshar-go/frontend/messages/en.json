@@ -9,18 +9,91 @@
   "auth": {
     "login": {
       "subtitle": "Sign in to your studio",
+      "hostedSubtitle": "Sign in to manage your private albums",
       "emailLabel": "Email",
       "passwordLabel": "Password",
       "forgotPassword": "Forgot?",
       "signingIn": "Signing in...",
       "signIn": "Sign in",
       "adminOnly": "Admin access only · self-hosted",
+      "hostedNotice": "New to Pixshar?",
+      "createAccount": "Create account",
+      "verifiedBanner": "Email verified. You can sign in now.",
+      "resetBanner": "Password updated. Sign in with your new password.",
+      "resendVerification": "Resend verification email",
+      "verificationSent": "Verification email sent",
+      "resendFailed": "Could not resend verification email. Please try again.",
       "loginFailed": "Login failed"
+    },
+    "signup": {
+      "title": "Create your account",
+      "subtitle": "We'll send a link to verify your email and choose your password.",
+      "nameLabel": "Name (optional)",
+      "namePlaceholder": "e.g. Hannah & Jonas",
+      "emailLabel": "Email",
+      "submit": "Send verification link",
+      "submitting": "Sending link...",
+      "checkEmailTitle": "Check your email",
+      "checkEmailBody": "We sent a link to {email}. Open it on any device to verify your email and choose your password.",
+      "resend": "Resend verification email",
+      "resent": "Verification email sent",
+      "resendFailed": "Could not resend verification email. Please try again.",
+      "haveAccount": "Already have an account?",
+      "signIn": "Sign in",
+      "disabledNotice": "Public account creation is disabled on this self-hosted instance.",
+      "failed": "Could not create account"
+    },
+    "verifyEmail": {
+      "verifying": "Checking your verification link...",
+      "setPasswordTitle": "Confirm email & set password",
+      "setPasswordSubtitle": "Choose a password of at least 8 characters to finish setting up your account.",
+      "passwordLabel": "Password",
+      "confirmPasswordLabel": "Confirm password",
+      "passwordMismatch": "Passwords do not match",
+      "submit": "Activate account",
+      "submitting": "Activating...",
+      "successTitle": "Account ready",
+      "successBody": "Your email is verified and your password is set. Sign in to create your first album.",
+      "signIn": "Sign in",
+      "failedTitle": "Verification failed",
+      "failedBody": "This verification link is invalid or has expired.",
+      "requestNewLink": "Request a new verification link",
+      "retryCheck": "Try again",
+      "checkFailed": "We couldn't check your link. Please try again.",
+      "backToSignIn": "Back to sign in"
+    },
+    "forgotPassword": {
+      "title": "Reset your password",
+      "subtitle": "Enter your email and we will send a single-use reset link.",
+      "emailLabel": "Email",
+      "submit": "Send reset link",
+      "submitting": "Sending...",
+      "sentTitle": "Check your email",
+      "sentBody": "If an account exists for that email, a reset link is on its way.",
+      "backToSignIn": "Back to sign in",
+      "failed": "Password reset is not available"
+    },
+    "resetPassword": {
+      "title": "Choose a new password",
+      "subtitle": "Use at least 8 characters. Active sessions will be signed out.",
+      "newPasswordLabel": "New password",
+      "confirmPasswordLabel": "Confirm password",
+      "passwordMismatch": "Passwords do not match",
+      "submit": "Update password",
+      "submitting": "Updating...",
+      "successTitle": "Password updated",
+      "successBody": "Your previous sessions were signed out. You can sign in now.",
+      "signIn": "Sign in",
+      "invalidLink": "This reset link is missing or invalid.",
+      "failed": "Could not reset password"
     }
   },
   "admin": {
     "header": {
-      "adminStudio": "Admin Studio"
+      "adminStudio": "Admin Studio",
+      "myAlbums": "My Albums",
+      "signOut": "Sign out",
+      "signOutFailed": "Could not sign out. Please try again."
     },
     "events": {
       "title": "Events",
@@ -31,6 +104,7 @@
       "photos": "{count, plural, one {# photo} other {# photos}}",
       "viewGallery": "View gallery",
       "status": {
+        "draft": "Draft",
         "ready": "Ready",
         "processing": "Processing"
       }
@@ -49,6 +123,9 @@
       "descriptionPlaceholder": "A note your guests will see on the cover.",
       "passwordLabel": "Gallery password",
       "passwordPlaceholder": "Guests enter this to unlock",
+      "generatePassword": "Generate",
+      "saveDraft": "Save draft",
+      "savingDraft": "Saving draft...",
       "cancelButton": "Cancel",
       "creating": "Creating...",
       "createButton": "Create event",
@@ -60,6 +137,28 @@
       "shareGallery": "Share this gallery",
       "copied": "Copied!",
       "copyLink": "Copy link",
+      "copyFailed": "Could not copy to clipboard",
+      "copyInvite": "Copy invite",
+      "inviteCopied": "Invite copied!",
+      "inviteTemplate": "You're invited to {name}.\nOpen the gallery: {link}\nPassword: {password}",
+      "inviteTemplateNoPassword": "You're invited to {name}.\nOpen the gallery: {link}",
+      "printableQr": "Printable QR",
+      "qrTitle": "Printable gallery QR",
+      "qrSubtitle": "Scan to open {name}.",
+      "qrNoPasswordNote": "For privacy, this QR code opens the link only and never includes the password.",
+      "printQr": "Print QR",
+      "downloadQr": "Download PNG",
+      "draftBanner": "This album is a draft. Guests cannot open it until you publish.",
+      "publishAlbum": "Publish album",
+      "publishing": "Publishing...",
+      "published": "Album published",
+      "publishFailed": "Could not publish album",
+      "editShare": "Edit share link",
+      "editShareLabel": "Share link slug",
+      "saveShare": "Save link",
+      "savingShare": "Saving...",
+      "shareSaved": "Share link updated",
+      "shareFailed": "Could not update share link",
       "processing": {
         "banner": "Processing {processed} of {total} photos",
         "failed": "{count, plural, one {# photo failed to process} other {# photos failed to process}}",
@@ -119,6 +218,7 @@
         "failed": "Failed to update photos"
       },
       "status": {
+        "draft": "Draft",
         "ready": "Ready",
         "processing": "Processing"
       },
@@ -134,7 +234,11 @@
         "saving": "Saving…",
         "saved": "Password changed",
         "failed": "Failed to change password"
-      }
+      },
+      "guestNameRequired": "Require guests to enter their name",
+      "guestNameHelp": "Guests must provide a name when uploading photos to this gallery.",
+      "guestNameSaved": "Guest name setting saved",
+      "guestNameSaveFailed": "Could not save guest name setting"
     }
   },
   "gallery": {
@@ -161,7 +265,9 @@
       "masonry": "Masonry",
       "grid": "Grid",
       "loadFailed": "Failed to load gallery",
-      "downloadButton": "Download all photos"
+      "downloadButton": "Download all photos",
+      "processingUpload": "Your upload is being processed. Photos will appear automatically.",
+      "failedUpload": "{count, plural, one {# uploaded photo could not be processed} other {# uploaded photos could not be processed}}"
     },
     "downloadPage": {
       "title": "Download Gallery",
@@ -192,16 +298,22 @@
     "modal": {
       "title": "Share your photos",
       "subtitle": "Add your shots to {galleryName}.",
-      "nameLabel": "Your name",
-      "namePlaceholder": "So we know whose photos these are",
+      "nameLabel": "Your name (optional)",
+      "namePlaceholder": "Optional — so guests know whose photos these are",
       "chooseTap": "Tap to choose photos",
       "chooseDrag": "or drag them here",
       "staying": "Please stay on this page until your upload finishes.",
+      "uploading": "Uploading…",
       "uploaded": "Uploaded — thank you!",
       "uploadCount": "{count, plural, one {Upload # photo} other {Upload # photos}}",
-      "chooseFirst": "Choose photos to upload"
+      "chooseFirst": "Choose photos to upload",
+      "nameRequiredLabel": "Your name (required)",
+      "nameRequiredHelp": "Your name will be shown with your photos to other guests.",
+      "namePolicyChanged": "The gallery owner now requires a name. Enter one to retry your selected photos."
     },
     "tray": {
+      "selectedTitle": "{count, plural, one {# photo selected} other {# photos selected}}",
+      "selectedSubtitle": "Ready to upload.",
       "uploadingTitle": "Uploading {done} of {total} photos",
       "uploadedWithFailedTitle": "{done} uploaded · {failed} failed",
       "allUploadedTitle": "All {total} photos uploaded",
@@ -232,7 +344,10 @@
       "preparing": "Preparing download…",
       "waitingUploads": "Waiting for uploads to settle…",
       "building": "Building archive…",
-      "unavailable": "Archive unavailable"
+      "unavailable": "Archive unavailable",
+      "noPhotos": "No photos yet",
+      "processingPhotos": "Processing photos…",
+      "noDownloadsReady": "No downloads ready"
     },
     "panel": {
       "loadingStatus": "Loading archive status…",

@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState, useCallback, useMemo } from "react";
-import { useParams } from "next/navigation";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
+import { useParams, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { Box, Button, Flex, Heading, HStack, Text } from "@chakra-ui/react";
+import { Alert, Box, Button, Flex, Heading, HStack, Spinner, Text } from "@chakra-ui/react";
 import { FilterChip, FilterChipCount } from "../../../../components/ui/filter-chip";
 import PhotoGrid from "../../../../components/PhotoGrid";
 import Lightbox from "../../../../components/Lightbox";
@@ -19,18 +19,28 @@ interface GalleryPhoto {
   placeholderDataUrl: string | null;
 }
 
+interface PhotoCounts {
+  total: number;
+  pending: number;
+  processed: number;
+  failed: number;
+}
+
 interface GalleryData {
   id: string;
   slug: string;
   name: string;
   description: string | null;
+  guestNameRequired: boolean;
   photos: GalleryPhoto[];
+  photoCounts?: PhotoCounts;
 }
 
 export default function GalleryViewPage() {
   const t = useTranslations("gallery.view");
   const tCommon = useTranslations("common");
   const params = useParams();
+  const router = useRouter();
   const slug = params.slug as string;
   const [gallery, setGallery] = useState<GalleryData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -40,47 +50,97 @@ export default function GalleryViewPage() {
   const [lbIndex, setLbIndex] = useState(0);
   const [lbOpen, setLbOpen] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const refreshPolicyRef = useRef<() => void>(() => {});
+  const [photoCounts, setPhotoCounts] = useState<PhotoCounts>({
+    total: 0,
+    pending: 0,
+    processed: 0,
+    failed: 0,
+  });
   const [activePhotographer, setActivePhotographer] = useState<string | null>(null);
+  const streamedPhotosRef = useRef<Map<string, { photo: GalleryPhoto; seq: number }>>(new Map());
+  const fetchGenRef = useRef(0);
+  const authorizedGenRef = useRef(0);
+  const eventSeqRef = useRef(0);
+  const lastStatusSeqRef = useRef(0);
+  const revokedRef = useRef(false);
+  const policySeqRef = useRef(0);
+  const policyRef = useRef<boolean | null>(null);
 
-  const CACHE_TTL = 30 * 60 * 1000;
   const cacheKey = `gallery_cache_${slug}`;
 
-  const fetchGallery = useCallback(() => {
-    try {
-      const raw = sessionStorage.getItem(cacheKey);
-      if (raw) {
-        const { data, ts } = JSON.parse(raw) as { data: GalleryData; ts: number };
-        if (Date.now() - ts < CACHE_TTL) {
-          setGallery(data);
-          setLoading(false);
-          return;
-        }
+  const fetchGallery = useCallback(
+    (background = false) => {
+      if (revokedRef.current) return;
+      const gen = ++fetchGenRef.current;
+      const requestStartSeq = eventSeqRef.current;
+      const policyStartSeq = policySeqRef.current;
+      // Always verify authorization with the server before rendering gallery media; remove any legacy cache entry.
+      try {
+        sessionStorage.removeItem(cacheKey);
+      } catch {
+        // ignore sessionStorage errors
       }
-    } catch {
-      // ignore sessionStorage errors
-    }
-
-    fetch(`/api/gallery/${slug}`, { credentials: "include" })
-      .then((res) => {
-        if (!res.ok) throw new Error(t("loadFailed"));
-        return res.json();
-      })
-      .then((data: GalleryData) => {
-        setGallery(data);
-        setLoading(false);
-        try {
-          sessionStorage.setItem(cacheKey, JSON.stringify({ data, ts: Date.now() }));
-        } catch {
-          // ignore sessionStorage quota errors
-        }
-      })
-      .catch((err) => {
-        setError(err.message);
-        setLoading(false);
-      });
-  }, [slug, t, cacheKey]);
+      fetch(`/api/gallery/${slug}`, { credentials: "include" })
+        .then((res) => {
+          if (revokedRef.current) return null;
+          if (res.status === 401 || res.status === 403 || res.status === 404) {
+            if (gen < authorizedGenRef.current) return null;
+            revokedRef.current = true;
+            fetchGenRef.current += 1;
+            streamedPhotosRef.current.clear();
+            setGallery(null);
+            setPhotoCounts({ total: 0, pending: 0, processed: 0, failed: 0 });
+            setLoading(false);
+            router.replace(`/gallery/${slug}`);
+            return null;
+          }
+          if (!res.ok) throw new Error(t("loadFailed"));
+          return res.json() as Promise<GalleryData>;
+        })
+        .then((data) => {
+          if (!data || revokedRef.current) return;
+          authorizedGenRef.current = Math.max(authorizedGenRef.current, gen);
+          if (gen !== fetchGenRef.current) return;
+          // Retain photos received from photo-new after this HTTP request started so an older snapshot cannot clobber them.
+          const incomingIds = new Set(data.photos.map((p) => p.id));
+          const newerStreamed: GalleryPhoto[] = [];
+          for (const entry of streamedPhotosRef.current.values()) {
+            if (entry.seq > requestStartSeq && !incomingIds.has(entry.photo.id)) {
+              newerStreamed.push(entry.photo);
+            }
+          }
+          const merged =
+            newerStreamed.length > 0
+              ? { ...data, photos: [...newerStreamed, ...data.photos] }
+              : data;
+          setError("");
+          if (policySeqRef.current !== policyStartSeq && policyRef.current !== null) {
+            merged.guestNameRequired = policyRef.current;
+          } else {
+            policyRef.current = merged.guestNameRequired;
+            policySeqRef.current += 1;
+          }
+          setGallery(merged);
+          if (data.photoCounts && lastStatusSeqRef.current <= requestStartSeq) {
+            setPhotoCounts(data.photoCounts);
+          }
+          setLoading(false);
+          return true;
+        })
+        .catch((err) => {
+          if (revokedRef.current || gen !== fetchGenRef.current) return;
+          if (!background) {
+            setError(err instanceof Error ? err.message : t("loadFailed"));
+          }
+          setLoading(false);
+        });
+    },
+    [slug, t, cacheKey, router],
+  );
 
   useEffect(() => {
+    revokedRef.current = false;
     fetchGallery();
   }, [fetchGallery]);
 
@@ -91,12 +151,23 @@ export default function GalleryViewPage() {
     return () => window.removeEventListener("resize", check);
   }, []);
 
-  // Live feed: new photos (from any guest's upload) appear without a refresh.
+  // Live feed: new photos and server-confirmed processing counts appear without a refresh.
   const galleryLoaded = !!gallery;
   useEffect(() => {
-    if (!galleryLoaded) return;
+    if (!galleryLoaded || revokedRef.current) return;
     const es = new EventSource(`/api/gallery/${slug}/photos/stream`, { withCredentials: true });
+    // Reconcile on connect and reconnect so photos processed during a gap are never missed.
+    es.addEventListener("open", () => {
+      fetchGallery(true);
+    });
+    es.addEventListener("photo-status", (e) => {
+      if (revokedRef.current) return;
+      const next = JSON.parse(e.data) as PhotoCounts;
+      lastStatusSeqRef.current = ++eventSeqRef.current;
+      setPhotoCounts(next);
+    });
     es.addEventListener("photo-new", (e) => {
+      if (revokedRef.current) return;
       const p = JSON.parse(e.data) as {
         id: string;
         thumbUrl: string;
@@ -104,28 +175,86 @@ export default function GalleryViewPage() {
         photographerName: string | null;
         placeholderDataUrl: string | null;
       };
+      const photo: GalleryPhoto = {
+        id: p.id,
+        photographerName: p.photographerName,
+        thumbUrl: p.thumbUrl,
+        displayUrl: p.displayUrl,
+        status: "PROCESSED",
+        placeholderDataUrl: p.placeholderDataUrl ?? null,
+      };
+      const seq = ++eventSeqRef.current;
+      streamedPhotosRef.current.set(p.id, { photo, seq });
       setGallery((prev) => {
         if (!prev || prev.photos.some((x) => x.id === p.id)) return prev;
-        const photo: GalleryPhoto = {
-          id: p.id,
-          photographerName: p.photographerName,
-          thumbUrl: p.thumbUrl,
-          displayUrl: p.displayUrl,
-          status: "PROCESSED",
-          placeholderDataUrl: p.placeholderDataUrl ?? null,
-        };
-        const updated = { ...prev, photos: [photo, ...prev.photos] };
-        try {
-          sessionStorage.setItem(cacheKey, JSON.stringify({ data: updated, ts: Date.now() }));
-        } catch {
-          // ignore
-        }
-        return updated;
+        return { ...prev, photos: [photo, ...prev.photos] };
       });
     });
-    es.onerror = () => {};
+    es.addEventListener("error", () => {
+      // Revalidate authorization on stream failure without blanking transient network errors.
+      fetchGallery(true);
+    });
     return () => es.close();
-  }, [slug, galleryLoaded]);
+  }, [slug, galleryLoaded, fetchGallery]);
+
+  useEffect(() => {
+    if (!uploadModalOpen) return;
+    let active = true;
+    let timer: number;
+    let controller: AbortController;
+    let inFlight = false;
+    let urgent = false;
+    const refreshPolicy = () => {
+      inFlight = true;
+      const seq = policySeqRef.current;
+      controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 10000);
+      fetch(`/api/gallery/${slug}/upload/policy`, {
+        credentials: "include",
+        cache: "no-store",
+        signal: controller.signal,
+      })
+        .then((response) => {
+          if (!response.ok) throw new Error("Policy unavailable");
+          return response.json() as Promise<{ guestNameRequired: boolean }>;
+        })
+        .then((policy) => {
+          if (!active || revokedRef.current || seq !== policySeqRef.current) return;
+          policySeqRef.current += 1;
+          policyRef.current = policy.guestNameRequired;
+          setGallery((prev) =>
+            prev ? { ...prev, guestNameRequired: policy.guestNameRequired } : prev,
+          );
+        })
+        .catch(() => {})
+        .finally(() => {
+          window.clearTimeout(timeout);
+          inFlight = false;
+          if (active) {
+            if (urgent) {
+              urgent = false;
+              refreshPolicy();
+            } else {
+              timer = window.setTimeout(refreshPolicy, 2000);
+            }
+          }
+        });
+    };
+    refreshPolicyRef.current = () => {
+      if (inFlight) urgent = true;
+      else {
+        window.clearTimeout(timer);
+        refreshPolicy();
+      }
+    };
+    refreshPolicy();
+    return () => {
+      active = false;
+      refreshPolicyRef.current = () => {};
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [slug, uploadModalOpen]);
 
   const processedPhotos = useMemo(
     () => (gallery?.photos ?? []).filter((p) => p.status === "PROCESSED"),
@@ -195,7 +324,7 @@ export default function GalleryViewPage() {
           w="100%"
           maxW="1100px"
           mx="auto"
-          px="28px"
+          px={{ base: "16px", sm: "28px" }}
           pb="26px"
           justify="space-between"
           align="flex-end"
@@ -272,7 +401,7 @@ export default function GalleryViewPage() {
         backdropFilter="blur(10px)"
         borderBottomWidth="1px"
         borderBottomColor="border"
-        px="28px"
+        px={{ base: "16px", sm: "28px" }}
         py="11px"
       >
         {/* Row 1: count + controls */}
@@ -281,7 +410,17 @@ export default function GalleryViewPage() {
             {photoCountLabel}
           </Text>
           <HStack gap="10px">
-            <DownloadButton slug={slug} />
+            <DownloadButton
+              slug={slug}
+              photoCount={processedPhotos.length}
+              emptyState={
+                photoCounts.pending > 0
+                  ? "processing"
+                  : photoCounts.failed > 0
+                    ? "no-downloads"
+                    : "empty"
+              }
+            />
             {!isMobile && (
               <HStack gap="7px">
                 <Text fontSize="12.5px" color="fgSubtle">
@@ -359,22 +498,38 @@ export default function GalleryViewPage() {
       </Box>
 
       {/* Photos */}
-      <Box maxW="1100px" mx="auto" px="24px" pt="20px" pb="44px">
-        <PhotoGrid
-          photos={filteredPhotos.map((p) => ({
-            id: p.id,
-            thumbUrl: p.thumbUrl,
-            displayUrl: p.displayUrl,
-            photographerName: p.photographerName,
-            status: p.status,
-            placeholderDataUrl: p.placeholderDataUrl,
-          }))}
-          layout={isMobile ? "uniform" : layout}
-          onPhotoClick={(_, i) => {
-            setLbIndex(i);
-            setLbOpen(true);
-          }}
-        />
+      <Box maxW="1100px" mx="auto" px={{ base: "16px", sm: "24px" }} pt="20px" pb="44px">
+        {photoCounts.pending > 0 && (
+          <Alert.Root status="info" borderRadius="card" mb="16px">
+            <Spinner size="sm" color="accent" />
+            <Alert.Description fontSize="13.5px">{t("processingUpload")}</Alert.Description>
+          </Alert.Root>
+        )}
+        {photoCounts.pending === 0 && photoCounts.failed > 0 && (
+          <Alert.Root status="error" borderRadius="card" mb="16px">
+            <Alert.Indicator />
+            <Alert.Description fontSize="13.5px">
+              {t("failedUpload", { count: photoCounts.failed })}
+            </Alert.Description>
+          </Alert.Root>
+        )}
+        {(filteredPhotos.length > 0 || (photoCounts.pending === 0 && photoCounts.failed === 0)) && (
+          <PhotoGrid
+            photos={filteredPhotos.map((p) => ({
+              id: p.id,
+              thumbUrl: p.thumbUrl,
+              displayUrl: p.displayUrl,
+              photographerName: p.photographerName,
+              status: p.status,
+              placeholderDataUrl: p.placeholderDataUrl,
+            }))}
+            layout={isMobile ? "uniform" : layout}
+            onPhotoClick={(_, i) => {
+              setLbIndex(i);
+              setLbOpen(true);
+            }}
+          />
+        )}
       </Box>
 
       {/* Lightbox */}
@@ -406,9 +561,19 @@ export default function GalleryViewPage() {
         <UploadModal
           galleryName={gallery.name}
           slug={slug}
+          nameRequired={gallery.guestNameRequired}
+          getPolicyVersion={() => policySeqRef.current}
+          onNameRequired={(version) => {
+            if (version === policySeqRef.current) {
+              policySeqRef.current += 1;
+              policyRef.current = true;
+              setGallery((prev) => (prev ? { ...prev, guestNameRequired: true } : prev));
+            }
+            refreshPolicyRef.current();
+          }}
           onClose={() => {
             setUploadModalOpen(false);
-            fetchGallery();
+            fetchGallery(true);
           }}
         />
       )}

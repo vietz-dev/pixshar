@@ -44,7 +44,17 @@ func (a *App) Migrate(ctx context.Context) error {
 			}
 		}
 		_, err := tx.Exec(ctx, `
+            ALTER TABLE "user" ADD COLUMN IF NOT EXISTS native_role text NOT NULL DEFAULT 'ADMIN';
             ALTER TABLE event ADD COLUMN IF NOT EXISTS native_gallery_password_version bigint NOT NULL DEFAULT 0;
+            ALTER TABLE event ADD COLUMN IF NOT EXISTS "guestNameRequired" boolean NOT NULL DEFAULT false;
+            CREATE INDEX IF NOT EXISTS pixshar_event_owner_created ON event("createdById", "createdAt" DESC);
+            DROP INDEX IF EXISTS pixshar_verification_identifier_key;
+            DELETE FROM verification a USING verification b
+                WHERE a.identifier=b.identifier AND (a.identifier LIKE 'verify-email:%' OR a.identifier LIKE 'reset-password:%')
+                  AND (a."updatedAt"<b."updatedAt" OR (a."updatedAt"=b."updatedAt" AND a.id<b.id));
+            CREATE UNIQUE INDEX IF NOT EXISTS pixshar_hosted_verification_identifier_key ON verification(identifier)
+                WHERE identifier LIKE 'verify-email:%' OR identifier LIKE 'reset-password:%';
+            CREATE INDEX IF NOT EXISTS pixshar_verification_lookup ON verification(value, "expiresAt");
             ALTER TABLE photo ADD COLUMN IF NOT EXISTS native_ready_at timestamp,
                 ADD COLUMN IF NOT EXISTS native_claim text,
                 ADD COLUMN IF NOT EXISTS native_lease_until timestamp,
@@ -68,7 +78,16 @@ func (a *App) Migrate(ctx context.Context) error {
                 guest text NOT NULL, object_key text NOT NULL,
                 probe_at timestamp NOT NULL, expires_at timestamp NOT NULL,
                 PRIMARY KEY(photo_id,guest));
-            ALTER TABLE pixshar_guest_upload ADD COLUMN IF NOT EXISTS put_expires_at timestamp;
+            ALTER TABLE pixshar_guest_upload ADD COLUMN IF NOT EXISTS put_expires_at timestamp,
+                ADD COLUMN IF NOT EXISTS photographer_name text,
+                ADD COLUMN IF NOT EXISTS attempt text NOT NULL DEFAULT '';
+            DO $$ BEGIN
+                IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='pixshar_guest_upload'::regclass
+                    AND contype='p' AND array_length(conkey,1)=2) THEN
+                    ALTER TABLE pixshar_guest_upload DROP CONSTRAINT pixshar_guest_upload_pkey;
+                    ALTER TABLE pixshar_guest_upload ADD PRIMARY KEY(photo_id,guest,attempt);
+                END IF;
+            END $$;
             CREATE INDEX IF NOT EXISTS pixshar_guest_upload_probe ON pixshar_guest_upload(probe_at);
             CREATE INDEX IF NOT EXISTS pixshar_guest_upload_object ON pixshar_guest_upload(object_key);
             CREATE INDEX IF NOT EXISTS pixshar_guest_upload_expiry ON pixshar_guest_upload(expires_at);
@@ -94,9 +113,16 @@ func (a *App) Seed(ctx context.Context) error {
 	}
 	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
 		var id string
-		err := tx.QueryRow(ctx, `INSERT INTO "user"(id,email,"emailVerified",name,"createdAt","updatedAt")
-            VALUES ($1,lower($2),true,'Admin',now(),now()) ON CONFLICT(email) DO NOTHING RETURNING id`, ID(), a.AdminEmail).Scan(&id)
+		err := tx.QueryRow(ctx, `INSERT INTO "user"(id,email,"emailVerified",name,native_role,"createdAt","updatedAt")
+            VALUES ($1,lower($2),true,'Admin','ADMIN',now(),now()) ON CONFLICT(email) DO NOTHING RETURNING id`, ID(), a.AdminEmail).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
+			var role string
+			if err := tx.QueryRow(ctx, `SELECT native_role FROM "user" WHERE email=lower($1) FOR UPDATE`, a.AdminEmail).Scan(&role); err != nil {
+				return err
+			}
+			if role != "ADMIN" {
+				return errors.New("ADMIN_EMAIL belongs to an existing non-admin account; refusing to promote")
+			}
 			return nil
 		}
 		if err != nil {

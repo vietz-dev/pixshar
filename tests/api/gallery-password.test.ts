@@ -48,7 +48,18 @@ describe("Approved Fly readiness: changing a gallery password", () => {
       });
       expect(stream.status).toBe(200);
       const reader = stream.body!.getReader();
-      expect((await reader.read()).done).toBe(false);
+      const photoDecoder = new TextDecoder();
+      let initialPhotoStream = "";
+      while (
+        !initialPhotoStream.includes("event: photo-status") ||
+        !initialPhotoStream
+          .slice(initialPhotoStream.indexOf("event: photo-status"))
+          .includes("\n\n")
+      ) {
+        const chunk = await reader.read();
+        if (chunk.done) throw new Error("Photo stream closed before its initial status");
+        initialPhotoStream += photoDecoder.decode(chunk.value, { stream: true });
+      }
       const archive = await fetch(`${API}/api/gallery/${event.slug}/download/stream`, {
         headers: { Cookie: cookie },
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]),
@@ -57,7 +68,10 @@ describe("Approved Fly readiness: changing a gallery password", () => {
       const archiveReader = archive.body!.getReader();
       const decoder = new TextDecoder();
       let initial = "";
-      while (!initial.includes("event: download-status")) {
+      while (
+        !initial.includes("event: download-status") ||
+        !initial.slice(initial.indexOf("event: download-status")).includes("\n\n")
+      ) {
         const chunk = await archiveReader.read();
         if (chunk.done) throw new Error("Archive stream closed before its initial status");
         initial += decoder.decode(chunk.value, { stream: true });
@@ -68,8 +82,19 @@ describe("Approved Fly readiness: changing a gallery password", () => {
       });
       expect(changed.status).toBe(200);
       await uploadAndProcessPhoto(admin, event);
-      const [photoEnd, archiveEnd] = await Promise.all([reader.read(), archiveReader.read()]);
-      expect(photoEnd.done).toBe(true);
+      let remainingPhoto = initialPhotoStream.slice(
+        initialPhotoStream.indexOf("\n\n", initialPhotoStream.indexOf("event: photo-status")) + 2,
+      );
+      while (true) {
+        const next = await reader.read();
+        if (next.done) break;
+        remainingPhoto += photoDecoder.decode(next.value, { stream: true });
+      }
+      const remainingEvents = remainingPhoto.split(/\r?\n\r?\n/);
+      for (const frame of remainingEvents) {
+        expect(frame).not.toMatch(/^event: photo-(new|status)\s*$/m);
+      }
+      const archiveEnd = await archiveReader.read();
       expect(archiveEnd.done).toBe(true);
     } finally {
       controller.abort();

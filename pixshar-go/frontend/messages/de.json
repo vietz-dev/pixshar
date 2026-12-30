@@ -9,18 +9,91 @@
   "auth": {
     "login": {
       "subtitle": "In dein Studio einloggen",
+      "hostedSubtitle": "Melde dich an, um deine privaten Alben zu verwalten",
       "emailLabel": "E-Mail",
       "passwordLabel": "Passwort",
       "forgotPassword": "Vergessen?",
       "signingIn": "Wird eingeloggt...",
       "signIn": "Einloggen",
       "adminOnly": "Nur für Admins · selbst gehostet",
+      "hostedNotice": "Neu bei Pixshar?",
+      "createAccount": "Konto erstellen",
+      "verifiedBanner": "E-Mail bestätigt. Du kannst dich jetzt einloggen.",
+      "resetBanner": "Passwort aktualisiert. Melde dich mit deinem neuen Passwort an.",
+      "resendVerification": "Bestätigungs-E-Mail erneut senden",
+      "verificationSent": "Bestätigungs-E-Mail gesendet",
+      "resendFailed": "Bestätigungs-E-Mail konnte nicht gesendet werden. Bitte erneut versuchen.",
       "loginFailed": "Login fehlgeschlagen"
+    },
+    "signup": {
+      "title": "Konto erstellen",
+      "subtitle": "Wir senden dir einen Link, um deine E-Mail zu bestätigen und dein Passwort festzulegen.",
+      "nameLabel": "Name (optional)",
+      "namePlaceholder": "z. B. Hannah & Jonas",
+      "emailLabel": "E-Mail",
+      "submit": "Bestätigungslink senden",
+      "submitting": "Link wird gesendet...",
+      "checkEmailTitle": "Prüfe dein Postfach",
+      "checkEmailBody": "Wir haben einen Link an {email} gesendet. Öffne ihn auf einem beliebigen Gerät, um deine E-Mail zu bestätigen und dein Passwort zu wählen.",
+      "resend": "Bestätigungs-E-Mail erneut senden",
+      "resent": "Bestätigungs-E-Mail gesendet",
+      "resendFailed": "Bestätigungs-E-Mail konnte nicht gesendet werden. Bitte erneut versuchen.",
+      "haveAccount": "Schon ein Konto?",
+      "signIn": "Einloggen",
+      "disabledNotice": "Öffentliche Registrierung ist auf dieser selbst gehosteten Instanz deaktiviert.",
+      "failed": "Konto konnte nicht erstellt werden"
+    },
+    "verifyEmail": {
+      "verifying": "Bestätigungslink wird geprüft...",
+      "setPasswordTitle": "E-Mail bestätigen & Passwort wählen",
+      "setPasswordSubtitle": "Wähle ein Passwort mit mindestens 8 Zeichen, um dein Konto abzuschließen.",
+      "passwordLabel": "Passwort",
+      "confirmPasswordLabel": "Passwort bestätigen",
+      "passwordMismatch": "Passwörter stimmen nicht überein",
+      "submit": "Konto aktivieren",
+      "submitting": "Wird aktiviert...",
+      "successTitle": "Konto bereit",
+      "successBody": "Deine E-Mail ist bestätigt und dein Passwort gespeichert. Melde dich an, um dein erstes Album zu erstellen.",
+      "signIn": "Einloggen",
+      "failedTitle": "Bestätigung fehlgeschlagen",
+      "failedBody": "Dieser Bestätigungslink ist ungültig oder abgelaufen.",
+      "requestNewLink": "Neuen Bestätigungslink anfordern",
+      "retryCheck": "Erneut versuchen",
+      "checkFailed": "Der Link konnte nicht geprüft werden. Bitte versuche es erneut.",
+      "backToSignIn": "Zurück zum Login"
+    },
+    "forgotPassword": {
+      "title": "Passwort zurücksetzen",
+      "subtitle": "Gib deine E-Mail ein, um einen einmaligen Reset-Link zu erhalten.",
+      "emailLabel": "E-Mail",
+      "submit": "Reset-Link senden",
+      "submitting": "Wird gesendet...",
+      "sentTitle": "Prüfe dein Postfach",
+      "sentBody": "Falls ein Konto für diese E-Mail existiert, ist ein Reset-Link unterwegs.",
+      "backToSignIn": "Zurück zum Login",
+      "failed": "Passwort-Reset ist nicht verfügbar"
+    },
+    "resetPassword": {
+      "title": "Neues Passwort wählen",
+      "subtitle": "Mindestens 8 Zeichen. Aktive Sitzungen werden abgemeldet.",
+      "newPasswordLabel": "Neues Passwort",
+      "confirmPasswordLabel": "Passwort bestätigen",
+      "passwordMismatch": "Passwörter stimmen nicht überein",
+      "submit": "Passwort speichern",
+      "submitting": "Wird gespeichert...",
+      "successTitle": "Passwort aktualisiert",
+      "successBody": "Vorherige Sitzungen wurden abgemeldet. Du kannst dich jetzt einloggen.",
+      "signIn": "Einloggen",
+      "invalidLink": "Dieser Reset-Link fehlt oder ist ungültig.",
+      "failed": "Passwort konnte nicht zurückgesetzt werden"
     }
   },
   "admin": {
     "header": {
-      "adminStudio": "Admin Studio"
+      "adminStudio": "Admin Studio",
+      "myAlbums": "Meine Alben",
+      "signOut": "Abmelden",
+      "signOutFailed": "Abmeldung fehlgeschlagen. Bitte erneut versuchen."
     },
     "events": {
       "title": "Events",
@@ -31,6 +104,7 @@
       "photos": "{count, plural, one {# Foto} other {# Fotos}}",
       "viewGallery": "Galerie öffnen",
       "status": {
+        "draft": "Entwurf",
         "ready": "Bereit",
         "processing": "In Bearbeitung"
       }
@@ -49,6 +123,9 @@
       "descriptionPlaceholder": "Eine Notiz, die deine Gäste auf dem Cover sehen.",
       "passwordLabel": "Galerie-Passwort",
       "passwordPlaceholder": "Gäste geben dies zum Entsperren ein",
+      "generatePassword": "Generieren",
+      "saveDraft": "Als Entwurf speichern",
+      "savingDraft": "Entwurf wird gespeichert...",
       "cancelButton": "Abbrechen",
       "creating": "Wird erstellt...",
       "createButton": "Event erstellen",
@@ -60,6 +137,28 @@
       "shareGallery": "Galerie teilen",
       "copied": "Kopiert!",
       "copyLink": "Link kopieren",
+      "copyFailed": "Kopieren in die Zwischenablage fehlgeschlagen",
+      "copyInvite": "Einladung kopieren",
+      "inviteCopied": "Einladung kopiert!",
+      "inviteTemplate": "Du bist zu {name} eingeladen.\nGalerie öffnen: {link}\nPasswort: {password}",
+      "inviteTemplateNoPassword": "Du bist zu {name} eingeladen.\nGalerie öffnen: {link}",
+      "printableQr": "Druckbarer QR-Code",
+      "qrTitle": "Druckbarer Galerie-QR-Code",
+      "qrSubtitle": "Scannen, um {name} zu öffnen.",
+      "qrNoPasswordNote": "Aus Datenschutzgründen enthält dieser QR-Code nur den Link und niemals das Passwort.",
+      "printQr": "QR drucken",
+      "downloadQr": "PNG herunterladen",
+      "draftBanner": "Dieses Album ist ein Entwurf. Gäste können es erst nach dem Veröffentlichen öffnen.",
+      "publishAlbum": "Album veröffentlichen",
+      "publishing": "Wird veröffentlicht...",
+      "published": "Album veröffentlicht",
+      "publishFailed": "Album konnte nicht veröffentlicht werden",
+      "editShare": "Link bearbeiten",
+      "editShareLabel": "Freigabelink-Slug",
+      "saveShare": "Link speichern",
+      "savingShare": "Wird gespeichert...",
+      "shareSaved": "Freigabelink aktualisiert",
+      "shareFailed": "Freigabelink konnte nicht aktualisiert werden",
       "processing": {
         "banner": "{processed} von {total} Fotos werden verarbeitet",
         "failed": "{count, plural, one {# Foto konnte nicht verarbeitet werden} other {# Fotos konnten nicht verarbeitet werden}}",
@@ -119,6 +218,7 @@
         "failed": "Fotos konnten nicht aktualisiert werden"
       },
       "status": {
+        "draft": "Entwurf",
         "ready": "Bereit",
         "processing": "In Bearbeitung"
       },
@@ -134,7 +234,11 @@
         "saving": "Wird gespeichert…",
         "saved": "Passwort geändert",
         "failed": "Passwort konnte nicht geändert werden"
-      }
+      },
+      "guestNameRequired": "Namen von Gästen beim Hochladen verlangen",
+      "guestNameHelp": "Gäste müssen beim Hochladen von Fotos in diese Galerie einen Namen angeben.",
+      "guestNameSaved": "Einstellung für Gastnamen gespeichert",
+      "guestNameSaveFailed": "Einstellung für Gastnamen konnte nicht gespeichert werden"
     }
   },
   "gallery": {
@@ -161,7 +265,9 @@
       "masonry": "Mosaik",
       "grid": "Raster",
       "loadFailed": "Galerie konnte nicht geladen werden",
-      "downloadButton": "Alle Fotos herunterladen"
+      "downloadButton": "Alle Fotos herunterladen",
+      "processingUpload": "Dein Upload wird verarbeitet. Fotos erscheinen automatisch.",
+      "failedUpload": "{count, plural, one {# hochgeladenes Foto konnte nicht verarbeitet werden} other {# hochgeladene Fotos konnten nicht verarbeitet werden}}"
     },
     "downloadPage": {
       "title": "Galerie herunterladen",
@@ -192,16 +298,22 @@
     "modal": {
       "title": "Fotos teilen",
       "subtitle": "Füge deine Fotos zu {galleryName} hinzu.",
-      "nameLabel": "Dein Name",
-      "namePlaceholder": "Damit wir wissen, wessen Fotos das sind",
+      "nameLabel": "Dein Name (optional)",
+      "namePlaceholder": "Optional — damit man weiß, wessen Fotos das sind",
       "chooseTap": "Fotos auswählen",
       "chooseDrag": "oder hierher ziehen",
       "staying": "Bitte bleib auf dieser Seite, bis der Upload abgeschlossen ist.",
+      "uploading": "Wird hochgeladen…",
       "uploaded": "Hochgeladen — vielen Dank!",
       "uploadCount": "{count, plural, one {# Foto hochladen} other {# Fotos hochladen}}",
-      "chooseFirst": "Fotos zum Hochladen auswählen"
+      "chooseFirst": "Fotos zum Hochladen auswählen",
+      "nameRequiredLabel": "Dein Name (erforderlich)",
+      "nameRequiredHelp": "Dein Name wird anderen Gästen bei deinen Fotos angezeigt.",
+      "namePolicyChanged": "Für diese Galerie ist jetzt ein Name erforderlich. Gib einen Namen ein, um deine ausgewählten Fotos erneut hochzuladen."
     },
     "tray": {
+      "selectedTitle": "{count, plural, one {# Foto ausgewählt} other {# Fotos ausgewählt}}",
+      "selectedSubtitle": "Bereit zum Hochladen.",
       "uploadingTitle": "{done} von {total} Fotos werden hochgeladen",
       "uploadedWithFailedTitle": "{done} hochgeladen · {failed} fehlgeschlagen",
       "allUploadedTitle": "Alle {total} Fotos hochgeladen",
@@ -232,7 +344,10 @@
       "preparing": "Download wird vorbereitet…",
       "waitingUploads": "Warte auf abgeschlossene Uploads…",
       "building": "Archiv wird erstellt…",
-      "unavailable": "Archiv nicht verfügbar"
+      "unavailable": "Archiv nicht verfügbar",
+      "noPhotos": "Noch keine Fotos",
+      "processingPhotos": "Fotos werden verarbeitet…",
+      "noDownloadsReady": "Keine Downloads bereit"
     },
     "panel": {
       "loadingStatus": "Archivstatus wird geladen…",

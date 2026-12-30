@@ -144,7 +144,9 @@ test.describe("Gallery flow", () => {
         await loginAsAdmin(page);
         await page.goto(`${WEB}/admin/events/${eventId}`);
 
-        await expect(page.getByText("Gallery Flow Event")).toBeVisible({ timeout: 8_000 });
+        await expect(page.getByRole("heading", { name: "Gallery Flow Event" })).toBeVisible({
+          timeout: 8_000,
+        });
 
         // "Preview" button opens the gallery in a new tab via window.open
         const [popup] = await Promise.all([

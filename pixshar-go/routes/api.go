@@ -12,7 +12,12 @@ func API(r *routing.Router, _ *config.Config) {
 	r.Post("/auth/sign-in/email", pixshar.SignIn)
 	r.Get("/auth/get-session", pixshar.GetSession)
 	r.Post("/auth/sign-out", pixshar.SignOut)
-	r.Post("/auth/sign-up/email", pixshar.SignUpDisabled)
+	r.Post("/auth/sign-up/email", pixshar.SignUp)
+	r.Post("/auth/send-verification-email", pixshar.SendVerificationEmail)
+	r.Get("/auth/verify-email", pixshar.VerifyEmail)
+	r.Post("/auth/verify-email", pixshar.VerifyEmail)
+	r.Post("/auth/request-password-reset", pixshar.RequestPasswordReset)
+	r.Post("/auth/reset-password", pixshar.ResetPassword)
 	r.Post("/auth/get-session", pixshar.PostSession)
 	r.Get("/auth/list-sessions", pixshar.ListSessions)
 	r.Post("/auth/revoke-session", pixshar.RevokeSession("single"))
@@ -30,20 +35,22 @@ func API(r *routing.Router, _ *config.Config) {
 	r.Get("/auth/reset-password/{token}", pixshar.AuthResetCallback)
 	r.Get("/auth/callback/{provider}", pixshar.AuthProviderCallback)
 	r.Post("/auth/callback/{provider}", pixshar.AuthProviderCallback)
-	for _, path := range []string{"change-email", "delete-user", "link-social", "get-access-token", "refresh-token", "send-verification-email",
-		"request-password-reset", "reset-password", "sign-in/social", "set-password"} {
+	for _, path := range []string{"change-email", "delete-user", "link-social", "get-access-token", "refresh-token",
+		"sign-in/social", "set-password"} {
 		r.Post("/auth/"+path, pixshar.AuthDisabled)
 	}
-	r.Get("/auth/verify-email", pixshar.AuthDisabled)
 	r.Get("/auth/delete-user/callback", pixshar.AuthDisabled)
 	r.Get("/events", pixshar.Admin(pixshar.Events))
 	r.Post("/events", pixshar.Admin(pixshar.CreateEvent))
 	r.Get("/events/{id}", pixshar.Owner(pixshar.EventDetail))
+	r.Patch("/events/{id}", pixshar.Owner(pixshar.UpdateEvent))
+	r.Get("/events/{id}/qr", pixshar.Owner(pixshar.EventQR))
 	r.Delete("/events/{id}", pixshar.Owner(pixshar.DeleteEvent))
 	r.Patch("/events/{id}/password", pixshar.Owner(pixshar.ChangeGalleryPassword))
 	r.Get("/gallery/{slug}/info", pixshar.GalleryInfo)
 	r.Post("/gallery/{slug}/unlock", pixshar.Unlock)
 	r.Get("/gallery/{slug}", pixshar.Guest(pixshar.Gallery))
+	r.Get("/gallery/{slug}/upload/policy", pixshar.Guest(pixshar.GuestUploadPolicy))
 	r.Post("/upload/events/{id}/photos/init", pixshar.Owner(pixshar.InitUpload("ADMIN"))).Limits(web.Limits{Body: 320 << 10, Fields: 1600})
 	r.Post("/upload/events/{id}/photos/complete", pixshar.Owner(pixshar.CompleteUpload("ADMIN")))
 	r.Get("/upload/events/{id}/photos/status", pixshar.OwnerHidden(pixshar.PhotoStatus))
@@ -64,6 +71,6 @@ func API(r *routing.Router, _ *config.Config) {
 	r.Post("/events/{id}/download/cancel", pixshar.Owner(pixshar.CancelArchives))
 	r.Get("/gallery/{slug}/download", pixshar.Guest(pixshar.GuestArchives))
 	r.Get("/gallery/{slug}/download/stream", pixshar.Guest(pixshar.ArchiveStream)).Timeout(0)
-	r.Get("/admin/backfill/status", pixshar.Admin(pixshar.BackfillStatus))
-	r.Post("/admin/backfill/start", pixshar.Admin(pixshar.Backfill)).Timeout(0)
+	r.Get("/admin/backfill/status", pixshar.SuperAdmin(pixshar.BackfillStatus))
+	r.Post("/admin/backfill/start", pixshar.SuperAdmin(pixshar.Backfill)).Timeout(0)
 }
