@@ -66,7 +66,7 @@ func TestApprovedCheckoutUsesServerSnapshotWithStripeMock(t *testing.T) {
 	for key, want := range map[string]string{
 		"mode": "payment", "line_items[0][price_data][unit_amount]": "2400",
 		"line_items[0][price_data][currency]": "eur", "line_items[0][price_data][tax_behavior]": "inclusive",
-		"line_items[0][quantity]": "1", "metadata[payment_id]": payment,
+		"line_items[0][quantity]": "1", "metadata[payment_id]": payment, "payment_intent_data[metadata][payment_id]": payment,
 	} {
 		if got := observed.form.Get(key); got != want {
 			t.Errorf("sent %s = %q, want %q", key, got, want)

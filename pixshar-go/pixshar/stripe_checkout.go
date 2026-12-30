@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type stripeCheckoutClient struct {
@@ -52,31 +54,56 @@ func (a *App) createCheckoutSession(ctx context.Context, client stripeCheckoutCl
 	if !strings.HasPrefix(client.key, "sk_test_") {
 		return stripeCheckoutSession{}, errors.New("Stripe checkout requires a test key")
 	}
-	var cents, days int
-	var bytes int64
-	var sessionID, sessionURL *string
-	err := a.DB.QueryRow(ctx, `SELECT p.gross_cents,a.original_bytes,a.term_days,p.provider_session_id,p.checkout_url
-		FROM pixshar_checkout_payment p JOIN pixshar_album_purchase a ON a.id=p.purchase_id
-		WHERE p.id=$1 AND p.status='pending' AND a.paid_at IS NULL`, payment).Scan(&cents, &bytes, &days, &sessionID, &sessionURL)
-	if err != nil {
+	var event *string
+	if err := a.DB.QueryRow(ctx, `SELECT a.event_id FROM pixshar_checkout_payment p
+		JOIN pixshar_album_purchase a ON a.id=p.purchase_id WHERE p.id=$1`, payment).Scan(&event); err != nil {
 		return stripeCheckoutSession{}, err
 	}
-	if sessionID != nil && sessionURL != nil {
-		return stripeCheckoutSession{ID: *sessionID, URL: *sessionURL}, nil
+	if event == nil {
+		return stripeCheckoutSession{}, pgx.ErrNoRows
 	}
-	session, err := client.createSession(ctx, payment, cents, bytes, days, successURL, cancelURL)
-	if err != nil {
-		return stripeCheckoutSession{}, err
-	}
-	result, err := a.DB.Exec(ctx, `UPDATE pixshar_checkout_payment SET provider_session_id=$2,checkout_url=$3,updated_at=now()
-		WHERE id=$1 AND status='pending' AND (provider_session_id IS NULL OR provider_session_id=$2)`, payment, session.ID, session.URL)
-	if err != nil {
-		return stripeCheckoutSession{}, err
-	}
-	if result.RowsAffected() != 1 {
-		return stripeCheckoutSession{}, errors.New("checkout state changed while creating session")
-	}
-	return session, nil
+	var session stripeCheckoutSession
+	err := pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
+		var locked string
+		if err := tx.QueryRow(ctx, `SELECT id FROM event WHERE id=$1 AND native_entitlement_required FOR UPDATE`, *event).Scan(&locked); err != nil {
+			return err
+		}
+		var cents, days int
+		var bytes int64
+		var sessionID, sessionURL *string
+		var fresh bool
+		if err := tx.QueryRow(ctx, `SELECT p.gross_cents,a.original_bytes,a.term_days,p.provider_session_id,p.checkout_url,
+			p.created_at>clock_timestamp()-interval '23 hours'
+			FROM pixshar_checkout_payment p JOIN pixshar_album_purchase a ON a.id=p.purchase_id
+			WHERE p.id=$1 AND p.status='pending' AND a.event_id=$2 AND a.paid_at IS NULL
+			AND p.buyer_user_id IS NOT NULL AND p.buyer_email IS NOT NULL FOR UPDATE OF a,p`, payment, *event).
+			Scan(&cents, &bytes, &days, &sessionID, &sessionURL, &fresh); err != nil {
+			return err
+		}
+		if !fresh {
+			return errCheckoutUnavailable
+		}
+		if sessionID != nil && sessionURL != nil {
+			session = stripeCheckoutSession{ID: *sessionID, URL: *sessionURL}
+			return nil
+		}
+		// The album lock prevents deletion while Stripe creates a session; the HTTP request is time-bounded.
+		var err error
+		session, err = client.createSession(ctx, payment, cents, bytes, days, successURL, cancelURL)
+		if err != nil {
+			return err
+		}
+		result, err := tx.Exec(ctx, `UPDATE pixshar_checkout_payment SET provider_session_id=$2,checkout_url=$3,updated_at=now()
+			WHERE id=$1 AND status='pending' AND (provider_session_id IS NULL OR provider_session_id=$2)`, payment, session.ID, session.URL)
+		if err != nil {
+			return err
+		}
+		if result.RowsAffected() != 1 {
+			return errors.New("checkout state changed while creating session")
+		}
+		return nil
+	})
+	return session, err
 }
 
 func (c stripeCheckoutClient) createSession(ctx context.Context, payment string, cents int, bytes int64, days int, successURL, cancelURL string) (stripeCheckoutSession, error) {
@@ -86,7 +113,7 @@ func (c stripeCheckoutClient) createSession(ctx context.Context, payment string,
 	}
 	form := url.Values{
 		"mode": {"payment"}, "success_url": {successURL}, "cancel_url": {cancelURL},
-		"client_reference_id": {payment}, "metadata[payment_id]": {payment},
+		"client_reference_id": {payment}, "metadata[payment_id]": {payment}, "payment_intent_data[metadata][payment_id]": {payment},
 		"line_items[0][price_data][currency]":           {"eur"},
 		"line_items[0][price_data][unit_amount]":        {strconv.Itoa(cents)},
 		"line_items[0][price_data][tax_behavior]":       {"inclusive"},

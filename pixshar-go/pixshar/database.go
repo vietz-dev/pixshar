@@ -76,6 +76,7 @@ func (a *App) Migrate(ctx context.Context) error {
             CREATE TABLE IF NOT EXISTS pixshar_checkout_payment (
                 id text PRIMARY KEY,
                 purchase_id text NOT NULL REFERENCES pixshar_album_purchase(id) ON DELETE CASCADE,
+                buyer_user_id text NOT NULL, buyer_email text NOT NULL,
                 status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','paid','failed','cancelled','refunded','disputed')),
                 currency text NOT NULL CHECK (currency = 'EUR'), gross_cents integer NOT NULL CHECK (gross_cents > 0),
                 tax_basis text NOT NULL CHECK (length(trim(tax_basis)) > 0),
@@ -83,8 +84,10 @@ func (a *App) Migrate(ctx context.Context) error {
                 provider_session_id text UNIQUE, provider_payment_id text UNIQUE,
                 created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
             );
-            ALTER TABLE pixshar_checkout_payment ADD COLUMN IF NOT EXISTS checkout_url text;
+            ALTER TABLE pixshar_checkout_payment ADD COLUMN IF NOT EXISTS checkout_url text,
+                ADD COLUMN IF NOT EXISTS buyer_user_id text, ADD COLUMN IF NOT EXISTS buyer_email text;
             CREATE INDEX IF NOT EXISTS pixshar_checkout_payment_purchase ON pixshar_checkout_payment(purchase_id);
+            CREATE UNIQUE INDEX IF NOT EXISTS pixshar_checkout_payment_pending ON pixshar_checkout_payment(purchase_id) WHERE status='pending';
             CREATE TABLE IF NOT EXISTS pixshar_payment_notification (
                 payment_id text NOT NULL REFERENCES pixshar_checkout_payment(id) ON DELETE CASCADE,
                 kind text NOT NULL CHECK (kind IN ('paid','failed','cancelled','refunded','disputed')),
