@@ -3,14 +3,14 @@ type: API
 title: Gallery API
 description: Guest gallery unlock, photo access, uploads and archive downloads.
 tags: [api, gallery, guests]
-timestamp: 2026-07-03T00:00:00Z
+timestamp: 2026-12-30T00:00:00Z
 ---
 
 # Gallery access
 
 `GET /api/gallery/{slug}/info` returns public gallery information for non-`DRAFT` galleries; paid albums must also have an active entitlement. `POST /api/gallery/{slug}/unlock` checks the same access conditions and the password before issuing a signed per-event `gallery_{slug}` cookie. Other gallery endpoints require that cookie, check the event's active access and reject a token for another event. The current cookie path is `/`; the signed event identifier enforces scope.
 
-Unlocks allow five wrong passwords per minute per gallery and client address. In-flight checks temporarily reserve slots so simultaneous guesses cannot exceed that allowance; correct passwords release their slots. A separate per-process ceiling of 120 unlock attempts per minute per client address across galleries bounds password hashing.
+Each process allows five wrong passwords per minute per gallery and client address. In-flight checks temporarily reserve slots so simultaneous guesses cannot exceed that allowance; correct passwords release their slots. A separate ceiling of 120 unlock attempts per minute per client address across galleries bounds password hashing.
 
 `GET /api/gallery/{slug}` returns gallery metadata including `guestNameRequired`, processed photos with signed S3 URLs, and album-scoped `photoCounts` (`{ total, pending, processed, failed }`). `GET /api/gallery/{slug}/photos/stream` streams `photo-new` updates and album-scoped `photo-status` count snapshots from the shared per-album watcher (counts reflect the whole album, not only one guest's uploads). `GET /api/gallery/{slug}/photos/{photo}/download` provides a signed original-photo download.
 
