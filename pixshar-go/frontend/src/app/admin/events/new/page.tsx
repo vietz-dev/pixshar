@@ -16,6 +16,7 @@ import {
   Text,
   Textarea,
 } from "@chakra-ui/react";
+import { albumErrorMessage } from "@/lib/albumErrorMessage";
 
 function slugify(name: string): string {
   return name
@@ -38,6 +39,7 @@ function generateGalleryPassword(): string {
 
 export default function NewEventPage() {
   const t = useTranslations("admin.newEvent");
+  const tFields = useTranslations("admin.albumFields");
   const { appOrigin } = usePage<{ appOrigin?: string }>().props;
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -82,8 +84,7 @@ export default function NewEventPage() {
       });
 
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || t("createFailed"));
+        throw new Error(await albumErrorMessage(res, t("createFailed"), tFields));
       }
 
       const event = await res.json();
@@ -94,9 +95,24 @@ export default function NewEventPage() {
     }
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
-    void submitWithStatus("READY");
+    const { submitter } = e.nativeEvent;
+    const isDraft = submitter instanceof HTMLButtonElement && submitter.value === "DRAFT";
+    if (!submitting) void submitWithStatus(isDraft ? "DRAFT" : "READY");
+  }
+
+  function handleInvalid(e: React.InvalidEvent<HTMLFormElement>) {
+    const input = e.target;
+    if (!(input instanceof HTMLInputElement)) return;
+    const { name: field } = input;
+    if (field !== "name" && field !== "slug" && field !== "password") return;
+
+    e.preventDefault();
+    if (input === e.currentTarget.querySelector("input:invalid")) {
+      setError(tFields(`required.${field}`));
+      input.focus();
+    }
   }
 
   return (
@@ -141,13 +157,21 @@ export default function NewEventPage() {
           boxShadow="0 1px 3px rgba(0,0,0,.05)"
         >
           <Card.Body px="24px" py="26px">
-            <form onSubmit={handleSubmit}>
+            <form
+              id="new-event"
+              onSubmit={handleSubmit}
+              onInvalid={handleInvalid}
+              onChange={() => setError("")}
+            >
+              {/* Enter should create the event rather than activate Save draft. */}
+              <button type="submit" hidden disabled={submitting !== null} />
               <Stack gap="18px">
                 <Field.Root required>
                   <Field.Label fontSize="13.5px" fontWeight="500" mb="7px">
-                    {t("nameLabel")}
+                    {tFields("name")}
                   </Field.Label>
                   <Input
+                    name="name"
                     value={name}
                     onChange={(e) => handleNameChange(e.target.value)}
                     placeholder={t("namePlaceholder")}
@@ -159,7 +183,7 @@ export default function NewEventPage() {
 
                 <Field.Root required>
                   <Field.Label fontSize="13.5px" fontWeight="500" mb="7px">
-                    {t("shareLinkLabel")}
+                    {tFields("slug")}
                   </Field.Label>
                   <Text
                     fontSize="12.5px"
@@ -171,10 +195,11 @@ export default function NewEventPage() {
                     {shareHost}
                   </Text>
                   <Input
+                    name="slug"
                     value={slug}
                     onChange={(e) => handleSlugChange(e.target.value)}
                     placeholder={t("slugPlaceholder")}
-                    pattern="[a-z0-9-]+"
+                    pattern="[a-z0-9\-]+"
                     h="40px"
                     fontSize="13px"
                     fontFamily="mono"
@@ -187,7 +212,7 @@ export default function NewEventPage() {
 
                 <Field.Root>
                   <Field.Label fontSize="13.5px" fontWeight="500" mb="7px">
-                    {t("descriptionLabel")}{" "}
+                    {tFields("description")}{" "}
                     <Text as="span" color="fgSubtle" fontWeight="400">
                       {t("optional")}
                     </Text>
@@ -204,12 +229,13 @@ export default function NewEventPage() {
                   />
                 </Field.Root>
 
-                <Field.Root required invalid={!!error}>
+                <Field.Root required>
                   <Field.Label fontSize="13.5px" fontWeight="500" mb="7px">
-                    {t("passwordLabel")}
+                    {tFields("password")}
                   </Field.Label>
                   <Flex gap="8px" w="100%">
                     <Input
+                      name="password"
                       type="text"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
@@ -232,15 +258,20 @@ export default function NewEventPage() {
                       color="fg"
                       fontSize="13px"
                       flexShrink={0}
-                      onClick={() => setPassword(generateGalleryPassword())}
+                      onClick={() => {
+                        setPassword(generateGalleryPassword());
+                        setError("");
+                      }}
                     >
                       {t("generatePassword")}
                     </Button>
                   </Flex>
-                  <Field.ErrorText fontSize="13px" mt="12px">
-                    {error}
-                  </Field.ErrorText>
                 </Field.Root>
+                {error && (
+                  <Text role="alert" fontSize="13px" color="danger">
+                    {error}
+                  </Text>
+                )}
               </Stack>
             </form>
           </Card.Body>
@@ -263,7 +294,9 @@ export default function NewEventPage() {
             {t("cancelButton")}
           </Button>
           <Button
-            onClick={() => void submitWithStatus("DRAFT")}
+            type="submit"
+            form="new-event"
+            value="DRAFT"
             disabled={submitting !== null}
             variant="outline"
             h="40px"
@@ -280,7 +313,8 @@ export default function NewEventPage() {
             {submitting === "DRAFT" ? t("savingDraft") : t("saveDraft")}
           </Button>
           <Button
-            onClick={handleSubmit}
+            type="submit"
+            form="new-event"
             disabled={submitting !== null}
             colorPalette="accent"
             h="40px"

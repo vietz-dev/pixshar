@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { toaster } from "@/components/ui/toaster";
+import { albumErrorMessage } from "@/lib/albumErrorMessage";
 import { useTranslations } from "next-intl";
 import {
   Alert,
@@ -88,6 +89,7 @@ function formatBytes(bytes: number): string {
 
 export default function EventDetailPage() {
   const t = useTranslations("admin.eventDetail");
+  const tFields = useTranslations("admin.albumFields");
   const tEvents = useTranslations("admin.events");
   const tCommon = useTranslations("common");
   const tUploadBlock = useTranslations("upload.blocked");
@@ -432,8 +434,7 @@ export default function EventDetailPage() {
         body: JSON.stringify({ status: "READY" }),
       });
       if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(data.error || t("publishFailed"));
+        throw new Error(await albumErrorMessage(res, t("publishFailed"), tFields));
       }
       const updated = (await res.json()) as Partial<EventDetail>;
       setEvent((prev) => (prev ? { ...prev, status: updated.status ?? "READY" } : prev));
@@ -493,8 +494,10 @@ export default function EventDetailPage() {
         setSlugEditOpen(false);
         toaster.create({ type: "success", title: t("shareSaved") });
       } else {
-        const data = (await res.json().catch(() => ({}))) as { error?: string };
-        toaster.create({ type: "error", title: data.error || t("shareFailed") });
+        toaster.create({
+          type: "error",
+          title: await albumErrorMessage(res, t("shareFailed"), tFields),
+        });
       }
     } catch {
       toaster.create({ type: "error", title: t("shareFailed") });
