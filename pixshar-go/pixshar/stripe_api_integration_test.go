@@ -154,6 +154,25 @@ func TestApprovedCheckoutRoutesAreOwnerScopedAndActivationIsHeld(t *testing.T) {
 	if err := a.DB.QueryRow(ctx, `SELECT id,provider_session_id FROM pixshar_checkout_payment WHERE purchase_id=$1 AND status='pending'`, purchase).Scan(&payment, &session); err != nil {
 		t.Fatal(err)
 	}
+	for _, test := range []struct{ status, hold string }{
+		{"refunded", ""}, {"disputed", ""}, {"pending", "refunded"}, {"pending", "disputed"},
+	} {
+		if _, err := a.DB.Exec(ctx, `UPDATE pixshar_checkout_payment SET status=$2 WHERE id=$1`, payment, test.status); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.DB.Exec(ctx, `UPDATE pixshar_album_purchase SET payment_hold_reason=NULLIF($2,'') WHERE id=$1`, purchase, test.hold); err != nil {
+			t.Fatal(err)
+		}
+		if status, state := getPayment(owner); status != http.StatusOK || state["checkoutAvailable"] != false {
+			t.Fatalf("adverse status=%s hold=%s: payment state=%v http=%d", test.status, test.hold, state, status)
+		}
+		if status, _ := post(path, owner, nil, ""); status != http.StatusConflict {
+			t.Fatalf("adverse status=%s hold=%s: checkout http=%d, want 409", test.status, test.hold, status)
+		}
+	}
+	if _, err := a.DB.Exec(ctx, `UPDATE pixshar_album_purchase SET payment_hold_reason='failed' WHERE id=$1`, purchase); err != nil {
+		t.Fatal(err)
+	}
 	for _, state := range []string{"pending", "failed", "cancelled"} {
 		if _, err := a.DB.Exec(ctx, `UPDATE pixshar_checkout_payment SET status=$2 WHERE id=$1`, payment, state); err != nil {
 			t.Fatal(err)
@@ -164,6 +183,12 @@ func TestApprovedCheckoutRoutesAreOwnerScopedAndActivationIsHeld(t *testing.T) {
 		}
 	}
 	if _, err := a.DB.Exec(ctx, `UPDATE pixshar_checkout_payment SET status='pending' WHERE id=$1`, payment); err != nil {
+		t.Fatal(err)
+	}
+	if status, response := post(path, owner, nil, ""); status != http.StatusOK {
+		t.Fatalf("failed-payment retry status = %d: %s", status, response)
+	}
+	if _, err := a.DB.Exec(ctx, `UPDATE pixshar_album_purchase SET payment_hold_reason=NULL WHERE id=$1`, purchase); err != nil {
 		t.Fatal(err)
 	}
 	payload := []byte(fmt.Sprintf(`{"id":"evt_test_route","object":"event","api_version":%q,"type":"checkout.session.completed","livemode":false,"data":{"object":{"id":%q,"object":"checkout.session","livemode":false,"mode":"payment","status":"complete","payment_status":"paid","payment_intent":"pi_test_route","currency":"eur","amount_total":2400,"client_reference_id":%q,"metadata":{"payment_id":%q}}}}`, stripe.APIVersion, session, payment, payment))

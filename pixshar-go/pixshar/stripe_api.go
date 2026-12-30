@@ -20,6 +20,8 @@ func AlbumPaymentState(r *web.Request, event string) *web.Response {
 		'status',COALESCE(latest.status,CASE WHEN p.paid_at IS NULL THEN 'not_started' ELSE 'paid' END),
 		'reviewRequired',COALESCE(latest.review_required,false),
 		'checkoutAvailable',$2 AND p.paid_at IS NULL AND NOT COALESCE(latest.review_required,false)
+			AND COALESCE(p.payment_hold_reason,'') NOT IN ('refunded','disputed')
+			AND (latest.status IS NULL OR latest.status IN ('pending','failed','cancelled'))
 			AND NOT EXISTS (SELECT 1 FROM pixshar_checkout_payment active WHERE active.purchase_id=p.id
 				AND (active.status='paid' OR (active.status='pending' AND active.provider_session_id IS NOT NULL
 					AND active.created_at<=clock_timestamp()-interval '23 hours'))),
@@ -49,21 +51,26 @@ func StartStripeCheckout(r *web.Request, event string) *web.Response {
 	}
 	var payment string
 	err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
-		var purchase string
-		var paid bool
-		if err := tx.QueryRow(r, `SELECT p.id,p.paid_at IS NOT NULL FROM event e JOIN pixshar_album_purchase p ON p.event_id=e.id
-			WHERE e.id=$1 AND e.native_entitlement_required FOR UPDATE OF e`, event).Scan(&purchase, &paid); err != nil {
+		var locked, purchase string
+		if err := tx.QueryRow(r, `SELECT id FROM event WHERE id=$1 AND native_entitlement_required FOR UPDATE`, event).Scan(&locked); err != nil {
 			return err
 		}
-		if paid {
+		var paid, adverseHold bool
+		if err := tx.QueryRow(r, `SELECT id,paid_at IS NOT NULL,COALESCE(payment_hold_reason,'') IN ('refunded','disputed')
+			FROM pixshar_album_purchase WHERE event_id=$1 FOR UPDATE`, event).Scan(&purchase, &paid, &adverseHold); err != nil {
+			return err
+		}
+		if paid || adverseHold {
 			return errCheckoutUnavailable
 		}
-		var review bool
+		var review, adverseStatus bool
 		if err := tx.QueryRow(r, `SELECT COALESCE((SELECT review_required FROM pixshar_checkout_payment
-			WHERE purchase_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1),false)`, purchase).Scan(&review); err != nil {
+			WHERE purchase_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1),false),
+			COALESCE((SELECT status NOT IN ('pending','failed','cancelled') FROM pixshar_checkout_payment
+			WHERE purchase_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1),false)`, purchase).Scan(&review, &adverseStatus); err != nil {
 			return err
 		}
-		if review {
+		if review || adverseStatus {
 			return errCheckoutUnavailable
 		}
 		var status string
