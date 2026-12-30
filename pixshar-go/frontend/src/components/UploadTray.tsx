@@ -34,6 +34,7 @@ export function markCancelledUploads(
 interface UploadTrayProps {
   queue: UploadItem[];
   phase: UploadPhase;
+  waitSeconds: number;
   showDetails: boolean;
   onToggleDetails: () => void;
   onClear: () => void;
@@ -71,6 +72,7 @@ const STATUS_ORDER: Record<UploadItem["status"], number> = {
 export default function UploadTray({
   queue,
   phase,
+  waitSeconds,
   showDetails,
   onToggleDetails,
   onClear,
@@ -115,6 +117,7 @@ export default function UploadTray({
   const total = queue.length;
   const active = phase !== "idle";
   const stopping = phase === "stopping";
+  const waiting = !stopping && waitSeconds > 0;
   const stopped = !active && cancelled > 0;
   const pendingSelection = !active && queued > 0;
   const showProgress = active || stopped || pendingSelection;
@@ -127,29 +130,33 @@ export default function UploadTray({
 
   const title = stopping
     ? t("stoppingTitle")
-    : active
-      ? t("uploadingTitle", { done: fmt(done), total: fmt(total) })
-      : stopped
-        ? t("stoppedTitle")
-        : pendingSelection
-          ? t("selectedTitle", { count: queued })
-          : err > 0
-            ? t("uploadedWithFailedTitle", { done: fmt(done), failed: err })
-            : t("allUploadedTitle", { total: fmt(total) });
+    : waiting
+      ? t("waitingTitle")
+      : active
+        ? t("uploadingTitle", { done: fmt(done), total: fmt(total) })
+        : stopped
+          ? t("stoppedTitle")
+          : pendingSelection
+            ? t("selectedTitle", { count: queued })
+            : err > 0
+              ? t("uploadedWithFailedTitle", { done: fmt(done), failed: err })
+              : t("allUploadedTitle", { total: fmt(total) });
 
   const subtitle = stopping
     ? null
-    : active
-      ? t("speedSubtitle", { speed, eta: etaLabel })
-      : stopped
-        ? t("stoppedSubtitle", { done, notUploaded: cancelled + queued + err, skipped })
-        : pendingSelection
-          ? t("selectedSubtitle")
-          : err > 0
-            ? t("retryNeededSubtitle")
-            : skipped > 0
-              ? t("alreadyInGallerySubtitle", { count: skipped })
-              : t("addedNowSubtitle");
+    : waiting
+      ? t("waitingSubtitle", { seconds: waitSeconds })
+      : active
+        ? t("speedSubtitle", { speed, eta: etaLabel })
+        : stopped
+          ? t("stoppedSubtitle", { done, notUploaded: cancelled + queued + err, skipped })
+          : pendingSelection
+            ? t("selectedSubtitle")
+            : err > 0
+              ? t("retryNeededSubtitle")
+              : skipped > 0
+                ? t("alreadyInGallerySubtitle", { count: skipped })
+                : t("addedNowSubtitle");
 
   const ringPalette = showProgress ? "accent" : "green";
 
@@ -270,7 +277,15 @@ export default function UploadTray({
             {title}
           </Text>
           {subtitle && (
-            <Text as="span" display="block" fontSize={subSize} color="fgMuted" mt="2px">
+            // Announce the wait once, not every second of its countdown.
+            <Text
+              as="span"
+              display="block"
+              fontSize={subSize}
+              color="fgMuted"
+              mt="2px"
+              aria-live={waiting ? "off" : undefined}
+            >
               {subtitle}
             </Text>
           )}

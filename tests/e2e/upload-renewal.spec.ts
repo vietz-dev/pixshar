@@ -1,4 +1,4 @@
-import { expect, test as base, type Route } from "@playwright/test";
+import { expect, test as base, type Page, type Route } from "@playwright/test";
 import { WEB, apiCreateEvent, apiDeleteEvent, apiSignIn, uniqueSlug } from "./helpers.js";
 
 const photo = "tests/fixtures/media/parity.jpg";
@@ -28,6 +28,24 @@ function refuseExpiredPut(route: Route) {
     headers: { "Access-Control-Allow-Origin": WEB },
     contentType: "application/xml",
     body: "<Error><Code>AccessDenied</Code><Message>Request has expired</Message></Error>",
+  });
+}
+
+async function openGuestGallery(page: Page, slug: string) {
+  await page.context().clearCookies();
+  const unlock = await page.request.post(`${WEB}/api/gallery/${slug}/unlock`, {
+    data: { password },
+  });
+  expect(unlock.status()).toBe(200);
+  await page.goto(`${WEB}/gallery/${slug}/view`);
+  await page.getByRole("button", { name: "Upload your photos" }).click();
+}
+
+function refuseUploadStart(route: Route) {
+  return route.fulfill({
+    status: 429,
+    headers: { "Retry-After": "40" },
+    json: { error: "Too many uploads. Please try again later." },
   });
 }
 
@@ -95,11 +113,6 @@ test("Replaces a nearly expired guest link before sending and completes the new 
   page,
   album,
 }) => {
-  await page.context().clearCookies();
-  const unlock = await page.request.post(`${WEB}/api/gallery/${album.slug}/unlock`, {
-    data: { password },
-  });
-  expect(unlock.status()).toBe(200);
   const attempts: { id: string; uploadUrl: string; uploadToken: string }[] = [];
   const puts: string[] = [];
   await page.route(`**/api/gallery/${album.slug}/upload/init`, async (route) => {
@@ -118,8 +131,7 @@ test("Replaces a nearly expired guest link before sending and completes the new 
     return route.continue();
   });
 
-  await page.goto(`${WEB}/gallery/${album.slug}/view`);
-  await page.getByRole("button", { name: "Upload your photos" }).click();
+  await openGuestGallery(page, album.slug);
   await page.locator('input[type="file"]').setInputFiles(photo);
   const [completed] = await Promise.all([
     page.waitForResponse((response) =>
@@ -137,4 +149,58 @@ test("Replaces a nearly expired guest link before sending and completes the new 
     uploadTokens: { [renewed.id]: renewed.uploadToken },
   });
   await expect(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+});
+
+// Too many upload starts should make people wait, not fail their photos.
+for (const role of ["guest", "owner"] as const) {
+  test(`Asks the ${role} to wait after a refused start and then uploads by itself`, async ({
+    page,
+    album,
+  }) => {
+    await page.clock.install();
+    let starts = 0;
+    await page.route("**/init", (route) =>
+      ++starts === 1 ? refuseUploadStart(route) : route.continue(),
+    );
+
+    if (role === "guest") await openGuestGallery(page, album.slug);
+    else await page.goto(`${WEB}/admin/events/${album.id}`);
+    await page.locator('input[type="file"]').setInputFiles(photo);
+    if (role === "guest") await page.getByRole("button", { name: "Upload 1 photo" }).click();
+    await expect(page.getByText("Please wait a moment")).toBeVisible();
+
+    await page.clock.fastForward(20_000);
+    await expect(page.getByText(/continues by itself in (1\d|20) seconds/)).toBeVisible();
+    expect(starts).toBe(1);
+
+    await page.clock.fastForward(20_000);
+    await expect(page.getByText("All 1 photos uploaded")).toBeVisible();
+    expect(starts).toBe(2);
+  });
+}
+
+// Cancel during the wait for a replacement link must not count the photo as uploaded.
+test("Leaves a photo not uploaded when the guest cancels while waiting", async ({
+  page,
+  album,
+}) => {
+  await page.clock.install();
+  let starts = 0;
+  await page.route("**/init", (route) =>
+    ++starts === 2 ? refuseUploadStart(route) : route.continue(),
+  );
+  await page.route(isSigned, (route) =>
+    route.request().method() === "PUT" ? refuseExpiredPut(route) : route.continue(),
+  );
+
+  await openGuestGallery(page, album.slug);
+  await page.locator('input[type="file"]').setInputFiles(photo);
+  await page.getByRole("button", { name: "Upload 1 photo" }).click();
+  await expect(page.getByText("Please wait a moment")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByText("0 uploaded, 1 not uploaded", { exact: true })).toBeVisible();
+
+  await page.clock.fastForward(40_000);
+  await expect(page.getByRole("button", { name: "Upload 1 photo" })).toBeEnabled();
+  expect(starts).toBe(2);
 });

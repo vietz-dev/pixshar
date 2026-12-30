@@ -131,6 +131,7 @@ export default function EventDetailPage() {
   const [queue, setQueue] = useState<UploadItem[]>([]);
   const [uploadPhase, setUploadPhase] = useState<UploadPhase>("idle");
   const uploadInProgress = uploadPhase !== "idle";
+  const [uploadWaitSeconds, setUploadWaitSeconds] = useState(0);
   const [uploadBlock, setUploadBlock] = useState<UploadBlock | null>(null);
   const [showUpDetails, setShowUpDetails] = useState(false);
   const [uploaderName, setUploaderName] = useState("");
@@ -309,6 +310,7 @@ export default function EventDetailPage() {
         completeUrl: `/api/upload/events/${id}/photos/complete`,
         photographerName: uploaderName.trim() || undefined,
         shouldAbort: () => abortRef.current,
+        onWait: setUploadWaitSeconds,
         onStatus: (uid, status, progress) => {
           setQueue((prev) =>
             prev.map((q) =>
@@ -1488,6 +1490,7 @@ export default function EventDetailPage() {
             <UploadTray
               queue={queue}
               phase={uploadPhase}
+              waitSeconds={uploadWaitSeconds}
               showDetails={showUpDetails}
               onToggleDetails={() => setShowUpDetails((s) => !s)}
               onClear={handleClearUpload}

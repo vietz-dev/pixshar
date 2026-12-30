@@ -56,6 +56,7 @@ export default function UploadModal({
   const [submitted, setSubmitted] = useState(false);
   const [uploadPhase, setUploadPhase] = useState<UploadPhase>("idle");
   const uploading = uploadPhase !== "idle";
+  const [waitSeconds, setWaitSeconds] = useState(0);
   const abortRef = useRef(false);
 
   useEffect(() => {
@@ -71,7 +72,7 @@ export default function UploadModal({
 
   const submitLabel =
     uploadPhase === "uploading"
-      ? t("uploading")
+      ? t(waitSeconds > 0 ? "waiting" : "uploading")
       : submitted && allDone
         ? t("uploaded")
         : actionableCount > 0
@@ -124,6 +125,7 @@ export default function UploadModal({
         completeUrl: `/api/gallery/${slug}/upload/complete`,
         photographerName: name.trim() || undefined,
         shouldAbort: () => abortRef.current,
+        onWait: setWaitSeconds,
         onStatus: (uid, status, progress) => {
           setQueue((prev) =>
             prev.map((q) =>
@@ -345,6 +347,7 @@ export default function UploadModal({
                 <UploadTray
                   queue={queue}
                   phase={uploadPhase}
+                  waitSeconds={waitSeconds}
                   showDetails={showDetails}
                   onToggleDetails={() => setShowDetails((s) => !s)}
                   onClear={handleClear}

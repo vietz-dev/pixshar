@@ -204,12 +204,15 @@ func guestUploadBinding(r *web.Request) string {
 
 // A guest can unlock again for a fresh session, so the album has a ceiling of its own.
 // The guest's limit comes first: a refused guest must not spend what the others share.
-func (a *App) takeUploadStart(actor, event, guest string) bool {
-	if actor != "GUEST" {
-		return a.take("upload:"+actor+":"+event, ownerUploadStarts, time.Minute, false) == 0
+func (a *App) takeUploadStart(actor, event, guest string) (wait time.Duration) {
+	budget := ownerUploadStarts
+	if actor == "GUEST" {
+		if wait = a.take("upload:"+actor+":"+event+":"+guest, guestUploadStarts, time.Minute, false); wait > 0 {
+			return wait
+		}
+		budget = albumUploadStarts
 	}
-	return a.take("upload:"+actor+":"+event+":"+guest, guestUploadStarts, time.Minute, false) == 0 &&
-		a.take("upload:"+actor+":"+event, albumUploadStarts, time.Minute, false) == 0
+	return a.take("upload:"+actor+":"+event, budget, time.Minute, false)
 }
 
 func InitUpload(actor string) func(*web.Request, string) *web.Response {
@@ -235,8 +238,9 @@ func InitUpload(actor string) func(*web.Request, string) *web.Response {
 		if actor == "GUEST" {
 			guest = guestUploadBinding(r)
 		}
-		if !a.takeUploadStart(actor, id, guest) {
-			return problem(429, "Too many uploads. Please try again later.")
+		if wait := a.takeUploadStart(actor, id, guest); wait > 0 {
+			return problem(429, "Too many uploads. Please try again later.").
+				WithHeader("Retry-After", retryAfter(wait))
 		}
 		photos := make([]Object, len(input.Files))
 		err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {

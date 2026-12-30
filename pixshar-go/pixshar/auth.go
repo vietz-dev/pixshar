@@ -13,7 +13,6 @@ import (
 	"errors"
 	"net/netip"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -302,7 +301,7 @@ func AuthRateLimit(r *web.Request, next web.Next) *web.Response {
 	if wait > 0 {
 		return web.Text(`{"message":"Too many requests. Please try again later."}`).WithStatus(429).
 			WithHeader("Content-Type", "application/octet-stream").
-			WithHeader("X-Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
+			WithHeader("X-Retry-After", retryAfter(wait))
 	}
 	return next(r)
 }

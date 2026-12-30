@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -171,6 +172,11 @@ func jsonResponse(body any) *web.Response {
 
 func problem(status int, message string) *web.Response {
 	return jsonResponse(Object{"error": message}).WithStatus(status)
+}
+
+// Round up, so a client that waits this long finds the limit reset.
+func retryAfter(wait time.Duration) string {
+	return strconv.Itoa(int((wait + time.Second - 1) / time.Second))
 }
 
 func failure(err error) *web.Response {
