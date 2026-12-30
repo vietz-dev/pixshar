@@ -48,6 +48,16 @@ func (a *App) Migrate(ctx context.Context) error {
             ALTER TABLE event ADD COLUMN IF NOT EXISTS native_gallery_password_version bigint NOT NULL DEFAULT 0;
             ALTER TABLE event ADD COLUMN IF NOT EXISTS "guestNameRequired" boolean NOT NULL DEFAULT false;
             CREATE INDEX IF NOT EXISTS pixshar_event_owner_created ON event("createdById", "createdAt" DESC);
+            CREATE TABLE IF NOT EXISTS pixshar_album_purchase (
+                id text PRIMARY KEY,
+                event_id text UNIQUE REFERENCES event(id) ON DELETE SET NULL,
+                offer_id text NOT NULL, offer_version integer NOT NULL CHECK (offer_version > 0),
+                currency text NOT NULL CHECK (currency = 'EUR'), gross_cents integer NOT NULL CHECK (gross_cents > 0),
+                original_bytes bigint NOT NULL CHECK (original_bytes > 0), term_days integer NOT NULL CHECK (term_days IN (90,365)),
+                created_at timestamptz NOT NULL DEFAULT now(), paid_at timestamptz, expires_at timestamptz,
+                CHECK ((paid_at IS NULL AND expires_at IS NULL) OR
+                    (paid_at IS NOT NULL AND expires_at = paid_at + term_days * interval '24 hours'))
+            );
             DROP INDEX IF EXISTS pixshar_verification_identifier_key;
             DELETE FROM verification a USING verification b
                 WHERE a.identifier=b.identifier AND (a.identifier LIKE 'verify-email:%' OR a.identifier LIKE 'reset-password:%')
