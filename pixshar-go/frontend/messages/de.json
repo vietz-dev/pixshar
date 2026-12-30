@@ -292,6 +292,7 @@
       "notDownloaded": "Noch nicht heruntergeladen",
       "loadFailed": "Download-Links konnten nicht geladen werden — deine Sitzung ist möglicherweise abgelaufen.",
       "backToGallery": "Zurück zur Galerie",
+      "backToAlbum": "Zurück zum Album",
       "building": "Archiv wird vorbereitet, bitte später nochmal prüfen.",
       "noArchive": "Noch kein Archiv verfügbar.",
       "rebuilding": "Wird aktualisiert — eine neuere Version wird gerade erstellt",

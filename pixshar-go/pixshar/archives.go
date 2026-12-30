@@ -92,14 +92,14 @@ func guestArchiveState(r *web.Request, id string) (Object, error) {
 	return value, nil
 }
 
-func signGuestArchives(r *web.Request, event string, state Object) (Object, error) {
+func signArchives(r *web.Request, event, slug string, state Object) (Object, error) {
 	value := maps.Clone(state)
 	variants := make(Object)
 	for quality, raw := range state["variants"].(Object) {
 		variant := maps.Clone(raw.(Object))
 		parts := variant["parts"].([]Object)
 		signed := make([]Object, 0, len(parts))
-		base := safeFilename(r.PathValue("slug"))
+		base := safeFilename(slug)
 		if quality == "DISPLAY" {
 			base += "-kompakt"
 		}
@@ -126,12 +126,33 @@ func signGuestArchives(r *web.Request, event string, state Object) (Object, erro
 	return value, nil
 }
 
-func guestArchives(r *web.Request, id string) (Object, error) {
+func archiveDownloadResponse(r *web.Request, id, slug string) *web.Response {
 	state, err := guestArchiveState(r, id)
 	if err != nil {
-		return nil, err
+		return uploadFailure(err)
 	}
-	return signGuestArchives(r, id, state)
+	value, err := signArchives(r, id, slug, state)
+	if err != nil {
+		return uploadFailure(err)
+	}
+	return jsonResponse(value)
+}
+
+func archiveSlug(r *web.Request, id string) (string, error) {
+	var slug string
+	err := From(r).DB.QueryRow(r, `SELECT slug FROM event WHERE id=$1`, id).Scan(&slug)
+	return slug, err
+}
+
+func OwnerArchives(r *web.Request, id string) *web.Response {
+	if response := throttle(r, "owner-download:"+id, 30); response != nil {
+		return response
+	}
+	slug, err := archiveSlug(r, id)
+	if err != nil {
+		return failure(err)
+	}
+	return archiveDownloadResponse(r, id, slug)
 }
 
 func archiveVariant(r *web.Request, id, quality string) (Object, error) {
@@ -206,11 +227,7 @@ func GuestArchives(r *web.Request, id string) *web.Response {
 	if err := ensureDisplay(r, id); err != nil {
 		return failure(err)
 	}
-	value, err := guestArchives(r, id)
-	if err != nil {
-		return uploadFailure(err)
-	}
-	return jsonResponse(value)
+	return archiveDownloadResponse(r, id, r.PathValue("slug"))
 }
 
 func QueueArchives(rebuild bool) func(*web.Request, string) *web.Response {

@@ -67,6 +67,8 @@ func API(r *routing.Router, _ *config.Config) {
 	r.Delete("/events/{id}/photos", pixshar.OwnerActive(pixshar.DeletePhotos))
 	r.Delete("/events/{id}/photos/{photo}", pixshar.OwnerActive(pixshar.DeletePhotos))
 	r.Post("/events/{id}/photos/retry", pixshar.OwnerActive(pixshar.RetryPhotos))
+	r.Get("/events/{id}/download", pixshar.OwnerActive(pixshar.OwnerArchives))
+	r.Get("/events/{id}/download/stream", pixshar.OwnerActive(pixshar.OwnerArchivesStream)).Timeout(0)
 	r.Get("/events/{id}/download/status", pixshar.OwnerActive(pixshar.ArchiveStatus))
 	r.Get("/events/{id}/download/status/stream", pixshar.OwnerActive(pixshar.ArchiveStream)).Timeout(0)
 	r.Post("/events/{id}/download/build-now", pixshar.OwnerActive(pixshar.QueueArchives(false)))

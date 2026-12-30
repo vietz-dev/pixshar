@@ -5,7 +5,14 @@ import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { Button, HStack, Progress, Spinner } from "@chakra-ui/react";
 
-type DownloadStatus = "NONE" | "DEBOUNCING" | "BUILDING" | "READY" | "FAILED";
+type DownloadStatus =
+  | "NONE"
+  | "DEBOUNCING"
+  | "QUEUED"
+  | "BUILDING"
+  | "READY"
+  | "FAILED"
+  | "CANCELLED";
 
 interface ArchivePart {
   index: number;
@@ -60,10 +67,12 @@ function DownloadIcon() {
 
 export default function DownloadButton({
   slug,
+  eventId,
   photoCount,
   emptyState = "empty",
 }: {
   slug: string;
+  eventId?: string;
   photoCount?: number;
   emptyState?: "empty" | "processing" | "no-downloads";
 }) {
@@ -71,23 +80,24 @@ export default function DownloadButton({
   const router = useRouter();
   const [state, setState] = useState<DownloadState | null>(null);
   const isEmpty = photoCount === 0;
+  const streamURL = eventId
+    ? `/api/events/${eventId}/download/status/stream?quality=DISPLAY`
+    : `/api/gallery/${slug}/download/stream`;
+  const downloadPage = eventId ? `/admin/events/${eventId}/download` : `/gallery/${slug}/download`;
 
   useEffect(() => {
     if (isEmpty) return;
-    const es = new EventSource(`/api/gallery/${slug}/download/stream`, { withCredentials: true });
+    const es = new EventSource(streamURL, { withCredentials: true });
     es.addEventListener("download-status", (e) => {
-      const data = JSON.parse(e.data);
+      const data: DownloadState = JSON.parse(e.data);
       setState(data);
-      // Keep the stream open while more parts are still being built so newly
-      // appended parts appear; only close once fully settled or failed.
-      if ((data.status === "READY" && !data.building) || data.status === "FAILED") {
+      // Owners can rebuild or cancel ZIPs from this page, so keep watching their state.
+      if (!eventId && ((data.status === "READY" && !data.building) || data.status === "FAILED")) {
         es.close();
       }
     });
-    // Auto-reconnect on transient drops; we still close on terminal status above.
-    es.addEventListener("error", () => {});
     return () => es.close();
-  }, [slug, isEmpty]);
+  }, [streamURL, eventId, isEmpty]);
 
   if (isEmpty) {
     const emptyLabel =
@@ -117,22 +127,20 @@ export default function DownloadButton({
     );
   }
 
-  // Route to the download page whenever an archive is available — even for a
-  // single part. Every event now offers two variants (Kompakt / Original), so
-  // the guest must reach the toggle page to choose. A direct <a download> here
-  // would immediately grab one variant and rob the guest of that choice.
-  if (state.status === "READY" && state.parts && state.parts.length >= 1) {
-    const total = state.totalSizeBytes ?? state.parts.reduce((s, p) => s + p.sizeBytes, 0);
+  // Even a single ZIP goes through the chooser so people can pick its quality.
+  const partCount = state.parts?.length ?? state.partCount ?? 0;
+  if (state.status === "READY" && partCount > 0) {
+    const total = state.totalSizeBytes ?? state.parts?.reduce((s, p) => s + p.sizeBytes, 0) ?? 0;
     const label =
-      state.parts.length > 1
-        ? t("multiPartTitle", { count: state.parts.length, size: formatBytes(total) })
+      partCount > 1
+        ? t("multiPartTitle", { count: partCount, size: formatBytes(total) })
         : total
           ? t("downloadAllSize", { size: formatBytes(total) })
           : t("downloadAll");
     return (
       <Button
         {...buttonBase}
-        onClick={() => router.push(`/gallery/${slug}/download`)}
+        onClick={() => router.push(downloadPage)}
         color="fg"
         transition="background .15s"
         _hover={{ bg: "bg" }}
@@ -173,15 +181,15 @@ export default function DownloadButton({
   }
 
   const label = labelFor(t, state.status);
-  const failed = state.status === "FAILED";
+  const unavailable = state.status === "FAILED" || state.status === "CANCELLED";
 
   return (
     <Button
       {...buttonBase}
-      disabled={failed}
-      bg={failed ? "red.50" : "surface"}
-      color={failed ? "danger" : "fgMuted"}
-      cursor={failed ? "not-allowed" : "default"}
+      disabled={eventId !== undefined || unavailable}
+      bg={unavailable ? "red.50" : "surface"}
+      color={unavailable ? "danger" : "fgMuted"}
+      cursor={unavailable ? "not-allowed" : "default"}
       opacity={0.8}
       transition="background .15s"
     >
@@ -204,9 +212,11 @@ function labelFor(
       return t("preparing");
     case "DEBOUNCING":
       return t("waitingUploads");
+    case "QUEUED":
     case "BUILDING":
       return t("building");
     case "FAILED":
+    case "CANCELLED":
       return t("unavailable");
     default:
       return t("downloadAll");

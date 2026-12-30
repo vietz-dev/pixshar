@@ -292,6 +292,7 @@
       "notDownloaded": "Not yet downloaded",
       "loadFailed": "Could not load download links — your session may have expired.",
       "backToGallery": "Back to gallery",
+      "backToAlbum": "Back to album",
       "building": "Archive is being prepared, please check back soon.",
       "noArchive": "No archive available yet.",
       "rebuilding": "Updating — a newer version is being prepared",

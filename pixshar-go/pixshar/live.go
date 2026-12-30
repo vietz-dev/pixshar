@@ -278,40 +278,51 @@ func PhotoStream(r *web.Request, id string) *web.Response {
 }
 
 func ArchiveStream(r *web.Request, id string) *web.Response {
+	return archiveStream(r, id, r.PathValue("slug"))
+}
+
+func OwnerArchivesStream(r *web.Request, id string) *web.Response {
+	slug, err := archiveSlug(r, id)
+	if err != nil {
+		return failure(err)
+	}
+	return archiveStream(r, id, slug)
+}
+
+func archiveStream(r *web.Request, id, slug string) *web.Response {
 	guest := r.PathValue("slug") != ""
 	if guest {
 		if err := ensureDisplay(r, id); err != nil {
 			return failure(err)
 		}
 	}
-	var previous any
+	var previous Object
 	return live(r, id, nil, true, func(send func(web.Event) error) (<-chan struct{}, error) {
 		var current Object
-		var snapshot any
 		var err error
 		if guest {
 			if err := ensureDisplay(r, id); err != nil {
 				return nil, err
 			}
+		}
+		if slug != "" {
 			current, err = guestArchiveState(r, id)
-			snapshot = current
 		} else {
 			current, err = archiveStatus(r, id, quality(r))
-			snapshot = current
 		}
 		if err != nil {
 			return nil, err
 		}
-		if reflect.DeepEqual(snapshot, previous) {
+		if reflect.DeepEqual(current, previous) {
 			return nil, nil
 		}
-		if guest {
-			current, err = signGuestArchives(r, id, current)
+		previous = current
+		if slug != "" {
+			current, err = signArchives(r, id, slug, current)
 			if err != nil {
 				return nil, err
 			}
 		}
-		previous = snapshot
 		return nil, send(web.Event{Name: "download-status", Data: current})
 	})
 }

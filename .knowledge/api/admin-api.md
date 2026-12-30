@@ -51,6 +51,9 @@ The SSE stream reports photo processing status; a separate archive stream report
 
 Every action and status endpoint takes a `?quality=DISPLAY|ORIGINAL` selector (default `ORIGINAL`) and targets **one** variant. Each event has two archives (Kompakt / Original); the admin UI renders two independent per-variant panels. See [Download-Varianten](/decisions/download-variants.md).
 
+## GET /api/events/:id/download
+Returns both variants and their currently visible ZIP parts with time-limited signed links. The owner needs an active album and an owner session, not a guest gallery cookie. The album page's download chooser uses this endpoint; the SSE counterpart at `/api/events/:id/download/stream` updates the chooser when parts change.
+
 ## GET /api/events/:id/download/status?quality=…
 Returns the selected variant's DownloadJob state with all progress fields. Unlike the gallery-facing endpoint, this returns `quality`, `totalPhotos`, `partCount`, `totalSizeBytes`, `debounceUntil`, and `failureReason` for the admin UI's detailed panel.
 

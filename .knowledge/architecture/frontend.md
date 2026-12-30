@@ -16,4 +16,4 @@ Chakra UI v3 and Emotion provide components, layout and styling. The theme defin
 
 # Live updates and routes
 
-The browser consumes server-sent events for photo and archive state. The principal routes are `/auth/login`, `/admin`, `/admin/events/new`, `/admin/events/{id}`, `/gallery/{slug}`, `/gallery/{slug}/view`, and `/gallery/{slug}/download`. Admin routes require an admin session; gallery contents require a gallery cookie.
+The browser consumes server-sent events for photo and archive state. The principal routes are `/auth/login`, `/admin`, `/admin/events/new`, `/admin/events/{id}`, `/admin/events/{id}/download`, `/gallery/{slug}`, `/gallery/{slug}/view`, and `/gallery/{slug}/download`. Admin routes require a signed-in session. The ZIP chooser is shared, but its owner route and APIs require ownership of an active album, while the guest route uses a gallery cookie.
