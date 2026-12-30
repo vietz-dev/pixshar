@@ -151,6 +151,7 @@
         "pendingDescription": "Dieses Album ist erst nach bestätigter Zahlung verfügbar.",
         "full": "Der Speicher ist voll. Lösche Fotos oder warte, bis Reservierungen freigegeben werden.",
         "reconciling": "Der Speicher wird geprüft. Versuche den Upload später erneut.",
+        "paymentHold": "Uploads sind wegen eines Zahlungsproblems pausiert. Vorhandene Fotos und Downloads bleiben bis zum Ende der Laufzeit verfügbar. Kontaktiere den Support für Hilfe.",
         "unavailable": "Der Speicherstand konnte nicht geladen werden. Lade die Seite erneut."
       },
       "payment": {
@@ -337,6 +338,7 @@
       "staging": "Der Upload-Speicher ist vorübergehend voll. Bitte versuche es später erneut.",
       "reconciling": "Der Albumspeicher wird überprüft. Bitte versuche es später erneut.",
       "inactive": "In dieses Album können derzeit keine Fotos hochgeladen werden.",
+      "payment": "Uploads für dieses Album sind pausiert. Bitte kontaktiere die Person, der das Album gehört.",
       "session": "Deine Sitzung ist abgelaufen oder dieses Album ist nicht mehr verfügbar."
     },
     "modal": {

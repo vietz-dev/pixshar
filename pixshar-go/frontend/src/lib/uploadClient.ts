@@ -24,7 +24,7 @@ export type ItemStatus = "queued" | "uploading" | "done" | "error" | "skipped";
 
 export class GuestNameRequiredError extends Error {}
 
-export type UploadBlock = "quota" | "staging" | "reconciling" | "inactive" | "session";
+export type UploadBlock = "quota" | "staging" | "reconciling" | "inactive" | "session" | "payment";
 
 export class UploadBlockedError extends Error {
   constructor(public readonly reason: UploadBlock) {
@@ -37,6 +37,7 @@ const UPLOAD_BLOCKS: Record<string, UploadBlock> = {
   ALBUM_STAGING_FULL: "staging",
   ALBUM_RECONCILING: "reconciling",
   ALBUM_INACTIVE: "inactive",
+  ALBUM_PAYMENT_HOLD: "payment",
 };
 
 export interface UploadFileItem {

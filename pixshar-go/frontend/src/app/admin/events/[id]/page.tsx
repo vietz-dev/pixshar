@@ -78,6 +78,7 @@ interface Entitlement {
   originalBytes: number;
   usedOriginalBytes: number;
   uploadBlocked: boolean;
+  paymentHold: boolean;
   paidAt: string | null;
   expiresAt: string | null;
 }
@@ -714,7 +715,8 @@ export default function EventDetailPage() {
   const pending = event.accessState === "pending";
   const inactive = expired || pending;
   const quotaFull = !!entitlement && entitlement.usedOriginalBytes >= entitlement.originalBytes;
-  const uploadUnavailable = quotaFull || !!entitlement?.uploadBlocked;
+  const paymentHold = !!entitlement?.paymentHold;
+  const uploadUnavailable = paymentHold || quotaFull || !!entitlement?.uploadBlocked;
   const paymentStatus =
     payment?.reviewRequired && payment.status !== "refunded" && payment.status !== "disputed"
       ? "review"
@@ -1032,6 +1034,12 @@ export default function EventDetailPage() {
           </Flex>
 
           {quotaSummary}
+          {paymentHold && (
+            <Alert.Root status="warning" mb="16px" borderRadius="card">
+              <Alert.Indicator />
+              <Alert.Description>{t("quota.paymentHold")}</Alert.Description>
+            </Alert.Root>
+          )}
 
           {event.status === "DRAFT" && (
             <Alert.Root status="info" mb="16px" borderRadius="card">
@@ -1481,7 +1489,7 @@ export default function EventDetailPage() {
             </Alert.Root>
           )}
 
-          {uploadUnavailable && (
+          {uploadUnavailable && !paymentHold && (
             <Alert.Root status="warning" mb="16px" borderRadius="card">
               <Alert.Indicator />
               <Alert.Description>

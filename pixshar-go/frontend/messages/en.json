@@ -151,6 +151,7 @@
         "pendingDescription": "This album becomes available after payment is confirmed.",
         "full": "Storage is full. Delete photos or wait for reservations to be released.",
         "reconciling": "Storage is being checked. Try uploading again later.",
+        "paymentHold": "Uploads are paused because of a payment issue. Existing photos and downloads remain available until hosting ends. Contact support for help.",
         "unavailable": "Storage usage could not be loaded. Reload the page."
       },
       "payment": {
@@ -337,6 +338,7 @@
       "staging": "Upload space is temporarily full. Please try again later.",
       "reconciling": "Album storage is being checked. Please try again later.",
       "inactive": "This album is not currently available for uploads.",
+      "payment": "Uploads are paused for this album. Please contact the album owner.",
       "session": "Your session has ended or this album is no longer available."
     },
     "modal": {

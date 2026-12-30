@@ -105,7 +105,7 @@ func AlbumEntitlement(r *web.Request, event string) *web.Response {
 		'id',id,'offerId',offer_id,'version',offer_version,'currency',currency,
 		'grossCents',gross_cents,'originalBytes',original_bytes,'termDays',term_days,
 		'usedOriginalBytes',COALESCE((SELECT sum(bytes) FROM pixshar_original_reservation WHERE event_id=$1),0),
-		'uploadBlocked',inventory_blocked,'paidAt',paid_at,'expiresAt',expires_at)
+		'uploadBlocked',inventory_blocked,'paymentHold',payment_hold_reason IS NOT NULL,'paidAt',paid_at,'expiresAt',expires_at)
 		FROM pixshar_album_purchase WHERE event_id=$1`, event)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return problem(404, "Album has no purchase")

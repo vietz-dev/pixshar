@@ -35,7 +35,7 @@ Deletes the event and its photo and archive rows. Storage cleanup is scheduled a
 
 # Paid album entitlements
 
-`GET /api/album-offers` publishes the versioned gross-EUR catalogue. `POST /api/events/:id/purchase` creates an owner-scoped immutable offer snapshot or returns the same snapshot on retry. `GET /api/events/:id/entitlement` returns that snapshot, the paid and expiry times, current original-byte reservations and the reconciliation hold. Pending or expired purchases cannot access media.
+`GET /api/album-offers` publishes the versioned gross-EUR catalogue. `POST /api/events/:id/purchase` creates an owner-scoped immutable offer snapshot or returns the same snapshot on retry. `GET /api/events/:id/entitlement` returns that snapshot, the paid and expiry times, current original-byte reservations, the storage reconciliation hold and a `paymentHold` flag. Payment holds stop new uploads but leave existing media and exports available until expiry; pending or expired purchases cannot access media.
 
 Stripe test checkout is disabled by default. When explicitly configured for hosted paid albums, `POST /api/events/:id/checkout` is owner-scoped and returns a hosted test-session URL. The webhook activation route remains held unavailable pending reconciliation, refund and dispute handling and receipt proof; a return URL never activates an album.
 
