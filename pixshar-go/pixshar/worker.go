@@ -26,6 +26,8 @@ import (
 
 var invalidImage = errors.New("invalid or oversized original")
 
+const incompleteUploadMessage = "Upload did not complete"
+
 type photoClaim struct {
 	ID, Event, Source, Original, Token, Hash string
 	Staged                                   bool
@@ -71,6 +73,7 @@ func (a *App) Work(ctx context.Context) error {
 	run(100*time.Second, a.probeUploads)
 	run(100*time.Second, a.probeGuestUploads)
 	run(100*time.Second, a.cleanObjects)
+	run(100*time.Second, a.releaseAbandonedReservation)
 	run(0, a.workArchive)
 	workers.Wait()
 	return nil
@@ -439,9 +442,9 @@ func (a *App) probeUploads(ctx context.Context) error {
 	}
 	var rejected uploadProblem
 	if errors.As(err, &rejected) {
-		tag, err := a.DB.Exec(finish, `UPDATE photo SET status='FAILED',"lastError"='Upload did not complete',"updatedAt"=now() `+
+		tag, err := a.DB.Exec(finish, `UPDATE photo SET status='FAILED',"lastError"=$10,"updatedAt"=now() `+
 			claimFilter+` AND COALESCE(native_put_expires_at,"updatedAt"+interval '15 minutes 30 seconds')+interval '1 minute'<=$9
-            AND NOT EXISTS (SELECT 1 FROM pixshar_guest_upload g WHERE g.photo_id=photo.id)`, append(args, observedAt)...)
+            AND NOT EXISTS (SELECT 1 FROM pixshar_guest_upload g WHERE g.photo_id=photo.id)`, append(args, observedAt, incompleteUploadMessage)...)
 		if err != nil || tag.RowsAffected() != 0 {
 			return err
 		}

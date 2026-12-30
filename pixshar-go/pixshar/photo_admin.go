@@ -133,10 +133,25 @@ func DeletePhotos(r *web.Request, id string) *web.Response {
 }
 
 func RetryPhotos(r *web.Request, id string) *web.Response {
-	tag, err := From(r).DB.Exec(r, `UPDATE photo SET status='PENDING',native_ready_at=now(),native_claim=NULL,
-        native_lease_until=NULL,attempts=0,"lastError"=NULL WHERE "eventId"=$1 AND status='FAILED'`, id)
+	var count int64
+	err := pgx.BeginFunc(r, From(r).DB, func(tx pgx.Tx) error {
+		var required bool
+		if err := tx.QueryRow(r, `SELECT native_entitlement_required FROM event WHERE id=$1 FOR UPDATE`, id).Scan(&required); err != nil {
+			return err
+		}
+		if required {
+			if _, err := lockAlbumBudget(r, tx, id); err != nil {
+				return err
+			}
+		}
+		tag, err := tx.Exec(r, `UPDATE photo SET status='PENDING',native_ready_at=now(),native_claim=NULL,
+			native_lease_until=NULL,attempts=0,"lastError"=NULL WHERE "eventId"=$1 AND status='FAILED'
+			AND (NOT $2 OR EXISTS (SELECT 1 FROM pixshar_original_reservation r WHERE r.photo_id=photo.id))`, id, required)
+		count = tag.RowsAffected()
+		return err
+	})
 	if err != nil {
-		return failure(err)
+		return uploadFailure(err)
 	}
-	return jsonResponse(Object{"success": true, "requeued": tag.RowsAffected()})
+	return jsonResponse(Object{"success": true, "requeued": count})
 }

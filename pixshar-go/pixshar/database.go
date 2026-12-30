@@ -64,6 +64,7 @@ func (a *App) Migrate(ctx context.Context) error {
                 event_id text NOT NULL REFERENCES event(id) ON DELETE CASCADE,
                 bytes bigint NOT NULL CHECK (bytes > 0)
             );
+            ALTER TABLE pixshar_original_reservation ADD COLUMN IF NOT EXISTS reconcile_after timestamptz NOT NULL DEFAULT now();
             CREATE INDEX IF NOT EXISTS pixshar_original_reservation_event ON pixshar_original_reservation(event_id);
             -- Deletion of an album cannot revoke a signed PUT; retain these rows until the sweep.
             CREATE TABLE IF NOT EXISTS pixshar_staging_reservation (
