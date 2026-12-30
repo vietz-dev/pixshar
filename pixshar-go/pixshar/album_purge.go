@@ -111,7 +111,9 @@ func (a *App) sweepAlbumStorage(ctx context.Context, tx pgx.Tx, purchase, event 
 		return err
 	}
 	if empty && !outstanding && gracePassed {
-		_, err = tx.Exec(ctx, `UPDATE pixshar_album_purchase SET purge_completed_at=clock_timestamp(),purge_next_at=NULL WHERE id=$1`, purchase)
+		_, err = tx.Exec(ctx, `UPDATE pixshar_album_purchase SET purge_completed_at=clock_timestamp(),purge_next_at=NULL,
+			inventory_checked_at=clock_timestamp(),inventory_original_bytes=0,inventory_object_bytes=0,
+			inventory_multipart_bytes=0,inventory_drift_count=0,inventory_blocked=false WHERE id=$1`, purchase)
 		return err
 	}
 	if !empty {
@@ -197,15 +199,19 @@ func (a *App) purgeAllObjectVersions(ctx context.Context, prefix string) error {
 			return errors.New("storage returned individual version deletion errors")
 		}
 	}
-	uploads := s3.NewListMultipartUploadsPaginator(a.S3, &s3.ListMultipartUploadsInput{Bucket: &a.Bucket, Prefix: &prefix})
+	// Silo omits matching multipart uploads when Prefix is set; filter the full listing instead.
+	uploads := s3.NewListMultipartUploadsPaginator(a.S3, &s3.ListMultipartUploadsInput{Bucket: &a.Bucket})
 	for uploads.HasMorePages() {
 		page, err := uploads.NextPage(ctx)
 		if err != nil {
 			return err
 		}
 		for _, upload := range page.Uploads {
-			if upload.Key == nil || upload.UploadId == nil || !strings.HasPrefix(*upload.Key, prefix) {
+			if upload.Key == nil || upload.UploadId == nil {
 				return errors.New("storage returned an invalid multipart upload")
+			}
+			if !strings.HasPrefix(*upload.Key, prefix) {
+				continue
 			}
 			_, err := a.S3.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{Bucket: &a.Bucket, Key: upload.Key, UploadId: upload.UploadId})
 			var api smithy.APIError
@@ -225,9 +231,20 @@ func (a *App) albumStorageEmpty(ctx context.Context, prefix string) (bool, error
 	if len(versions.Versions) != 0 || len(versions.DeleteMarkers) != 0 {
 		return false, nil
 	}
-	uploads, err := a.S3.ListMultipartUploads(ctx, &s3.ListMultipartUploadsInput{Bucket: &a.Bucket, Prefix: &prefix, MaxUploads: aws.Int32(1)})
-	if err != nil {
-		return false, err
+	uploads := s3.NewListMultipartUploadsPaginator(a.S3, &s3.ListMultipartUploadsInput{Bucket: &a.Bucket})
+	for uploads.HasMorePages() {
+		page, err := uploads.NextPage(ctx)
+		if err != nil {
+			return false, err
+		}
+		for _, upload := range page.Uploads {
+			if upload.Key == nil || upload.UploadId == nil {
+				return false, errors.New("storage returned an invalid multipart upload")
+			}
+			if strings.HasPrefix(*upload.Key, prefix) {
+				return false, nil
+			}
+		}
 	}
-	return len(uploads.Uploads) == 0, nil
+	return true, nil
 }

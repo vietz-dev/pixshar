@@ -22,6 +22,26 @@ func lockAlbumForMedia(ctx context.Context, tx pgx.Tx, event string) error {
 		return err
 	}
 	if required {
+		active, _, err := albumAccess(ctx, tx, event)
+		if err != nil {
+			return err
+		}
+		if !active {
+			return errAlbumInactive
+		}
+	}
+	return nil
+}
+
+func lockAlbumForUpload(ctx context.Context, tx pgx.Tx, event string) error {
+	if err := lockAlbumForMedia(ctx, tx, event); err != nil {
+		return err
+	}
+	var required bool
+	if err := tx.QueryRow(ctx, `SELECT native_entitlement_required FROM event WHERE id=$1`, event).Scan(&required); err != nil {
+		return err
+	}
+	if required {
 		_, err := lockAlbumBudget(ctx, tx, event)
 		return err
 	}

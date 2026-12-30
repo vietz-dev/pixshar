@@ -11,6 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -80,7 +81,14 @@ func TestApprovedExpiredAlbumPurgesVersionsAndFencesWorkers(t *testing.T) {
 	if _, err := app.S3.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &app.Bucket, Key: &original}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.S3.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: &app.Bucket, Key: aws.String(event + "/archive/incomplete.zip")}); err != nil {
+	multipartKey := event + "/archive/incomplete.zip"
+	multipart, err := app.S3.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: &app.Bucket, Key: &multipartKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherMultipartKey := "another-album/archive/incomplete.zip"
+	otherMultipart, err := app.S3.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: &app.Bucket, Key: &otherMultipartKey})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := app.DB.Exec(ctx, `WITH target AS (SELECT clock_timestamp()-interval '2 hours' AS expiry)
@@ -126,6 +134,14 @@ func TestApprovedExpiredAlbumPurgesVersionsAndFencesWorkers(t *testing.T) {
 	empty, err := app.albumStorageEmpty(ctx, event+"/")
 	if err != nil || !empty {
 		t.Fatalf("expired album versions and uploads empty = %v, %v", empty, err)
+	}
+	_, err = app.S3.ListParts(ctx, &s3.ListPartsInput{Bucket: &app.Bucket, Key: &multipartKey, UploadId: multipart.UploadId})
+	var storageErr smithy.APIError
+	if !errors.As(err, &storageErr) || storageErr.ErrorCode() != "NoSuchUpload" {
+		t.Fatalf("expired album multipart lookup = %v, want NoSuchUpload", err)
+	}
+	if _, err := app.S3.ListParts(ctx, &s3.ListPartsInput{Bucket: &app.Bucket, Key: &otherMultipartKey, UploadId: otherMultipart.UploadId}); err != nil {
+		t.Fatalf("other album multipart upload was affected: %v", err)
 	}
 	if size, err := app.objectSize(ctx, other); err != nil || size != int64(len(data)) {
 		t.Fatalf("other album object size = %d, %v; want %d", size, err, len(data))

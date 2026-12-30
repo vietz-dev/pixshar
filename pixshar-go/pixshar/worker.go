@@ -77,6 +77,8 @@ func (a *App) Work(ctx context.Context) error {
 	run(100*time.Second, a.purgeExpiredAlbum)
 	run(100*time.Second, a.purgeDeletedAlbum)
 	run(100*time.Second, a.sendAlbumReminder)
+	run(100*time.Second, a.reconcileAlbumInventory)
+	run(100*time.Second, a.reconcileDeletedAlbumInventory)
 	run(0, a.workArchive)
 	workers.Wait()
 	return nil
@@ -90,7 +92,7 @@ func (a *App) claimPhoto(ctx context.Context) (photoClaim, error) {
             status='PENDING' OR (status='PROCESSING' AND native_lease_until<=now()))
         AND EXISTS (SELECT 1 FROM event e WHERE e.id=photo."eventId" AND
             (NOT e.native_entitlement_required OR EXISTS (SELECT 1 FROM pixshar_album_purchase p
-                WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp())))
+                WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp() AND NOT p.inventory_blocked)))
         ORDER BY native_ready_at,id FOR UPDATE SKIP LOCKED LIMIT 1
         )
         UPDATE photo p SET status='PROCESSING',native_claim=$1,native_lease_until=now()+interval '2 minutes',
@@ -224,7 +226,7 @@ func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
 		size += info.Size()
 	}
 	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
-		if err := lockAlbumForMedia(ctx, tx, claim.Event); err != nil {
+		if err := lockAlbumForUpload(ctx, tx, claim.Event); err != nil {
 			return err
 		}
 		var event string
@@ -446,7 +448,7 @@ func (a *App) probeUploads(ctx context.Context) error {
 		_, err = a.DB.Exec(finish, `UPDATE photo SET native_ready_at=now() `+claimFilter+`
 			AND EXISTS (SELECT 1 FROM event e WHERE e.id=photo."eventId" AND
 				(NOT e.native_entitlement_required OR EXISTS (SELECT 1 FROM pixshar_album_purchase p
-					WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp())))`, args...)
+					WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp() AND NOT p.inventory_blocked)))`, args...)
 		return err
 	}
 	var rejected uploadProblem

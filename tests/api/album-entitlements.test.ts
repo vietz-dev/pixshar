@@ -85,6 +85,18 @@ describe.skipIf(
     const retried = await request();
     expect(retried.status).toBe(201);
     expect(await retried.json()).toEqual({ id });
+    const inventoryPath = `/api/admin/album-purchases/${id}/inventory`;
+    expect((await fetch(`${API}${inventoryPath}`)).status).toBe(401);
+    const inventory = await authedFetch(inventoryPath, cookie);
+    expect(inventory.status).toBe(200);
+    expect(await inventory.json()).toEqual({
+      checkedAt: null,
+      originalBytes: 0,
+      objectVersionBytes: 0,
+      multipartBytes: 0,
+      driftCount: 0,
+      uploadBlocked: false,
+    });
     const entitlement = await authedFetch(`/api/events/${album.id}/entitlement`, cookie);
     expect(entitlement.status).toBe(200);
     expect(await entitlement.json()).toEqual({

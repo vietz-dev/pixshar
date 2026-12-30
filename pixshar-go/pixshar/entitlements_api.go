@@ -45,6 +45,21 @@ func CreateAlbumPurchase(r *web.Request, admin adminSession) *web.Response {
 	return jsonResponse(Object{"id": purchase}).WithStatus(201)
 }
 
+func AlbumStorageInventory(r *web.Request, admin adminSession) *web.Response {
+	value, err := object(r, `SELECT jsonb_build_object(
+		'checkedAt',inventory_checked_at,'originalBytes',inventory_original_bytes,
+		'objectVersionBytes',inventory_object_bytes,'multipartBytes',inventory_multipart_bytes,
+		'driftCount',inventory_drift_count,'uploadBlocked',inventory_blocked)
+		FROM pixshar_album_purchase WHERE id=$1`, r.PathValue("id"))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return problem(404, "Purchase not found")
+	}
+	if err != nil {
+		return failure(err)
+	}
+	return jsonResponse(value)
+}
+
 func AlbumEntitlement(r *web.Request, event string) *web.Response {
 	if !From(r).HostedMode {
 		return problem(404, "Not found")

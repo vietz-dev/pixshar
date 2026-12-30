@@ -145,6 +145,8 @@ func uploadFailure(err error) *web.Response {
 		return problem(409, "Upload staging capacity is full")
 	case errors.Is(err, errReservationMismatch):
 		return problem(409, "Upload reservation does not match")
+	case errors.Is(err, errInventoryBlocked):
+		return problem(503, "Album storage is being reconciled; please try again later")
 	}
 	var rejection uploadProblem
 	if errors.As(err, &rejection) {
@@ -446,7 +448,7 @@ func CompleteUpload(actor string) func(*web.Request, string) *web.Response {
 			return strings.Compare(left.ID, right.ID)
 		})
 		err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
-			if err := lockAlbumForMedia(r, tx, event); err != nil {
+			if err := lockAlbumForUpload(r, tx, event); err != nil {
 				return err
 			}
 			for _, item := range items {
@@ -478,7 +480,7 @@ func CompleteUpload(actor string) func(*web.Request, string) *web.Response {
 
 func (a *App) completeBatch(ctx context.Context, event string, ids []string, guest string) error {
 	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
-		if err := lockAlbumForMedia(ctx, tx, event); err != nil {
+		if err := lockAlbumForUpload(ctx, tx, event); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `SELECT p.id,p."originalKey",p.status,p.native_upload_key,

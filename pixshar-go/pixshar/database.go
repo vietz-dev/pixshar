@@ -64,6 +64,15 @@ func (a *App) Migrate(ctx context.Context) error {
                 ADD COLUMN IF NOT EXISTS deleted_album_prefix text;
             CREATE INDEX IF NOT EXISTS pixshar_album_purge_due ON pixshar_album_purchase(expires_at,purge_next_at)
                 WHERE paid_at IS NOT NULL AND purge_completed_at IS NULL;
+            ALTER TABLE pixshar_album_purchase ADD COLUMN IF NOT EXISTS inventory_next_at timestamptz NOT NULL DEFAULT now(),
+                ADD COLUMN IF NOT EXISTS inventory_checked_at timestamptz,
+                ADD COLUMN IF NOT EXISTS inventory_original_bytes bigint NOT NULL DEFAULT 0,
+                ADD COLUMN IF NOT EXISTS inventory_object_bytes bigint NOT NULL DEFAULT 0,
+                ADD COLUMN IF NOT EXISTS inventory_multipart_bytes bigint NOT NULL DEFAULT 0,
+                ADD COLUMN IF NOT EXISTS inventory_drift_count integer NOT NULL DEFAULT 0,
+                ADD COLUMN IF NOT EXISTS inventory_blocked boolean NOT NULL DEFAULT false;
+            CREATE INDEX IF NOT EXISTS pixshar_album_inventory_due ON pixshar_album_purchase(inventory_next_at)
+                WHERE paid_at IS NOT NULL AND purge_completed_at IS NULL;
             CREATE TABLE IF NOT EXISTS pixshar_album_activation (
                 purchase_id text PRIMARY KEY REFERENCES pixshar_album_purchase(id) ON DELETE RESTRICT,
                 method text NOT NULL, reference text NOT NULL,

@@ -74,6 +74,7 @@ func API(r *routing.Router, _ *config.Config) {
 	r.Post("/events/{id}/download/cancel", pixshar.OwnerActive(pixshar.CancelArchives))
 	r.Get("/gallery/{slug}/download", pixshar.Guest(pixshar.GuestArchives))
 	r.Get("/gallery/{slug}/download/stream", pixshar.Guest(pixshar.ArchiveStream)).Timeout(0)
+	r.Get("/admin/album-purchases/{id}/inventory", pixshar.SuperAdmin(pixshar.AlbumStorageInventory))
 	r.Get("/admin/backfill/status", pixshar.SuperAdmin(pixshar.BackfillStatus))
 	r.Post("/admin/backfill/start", pixshar.SuperAdmin(pixshar.Backfill)).Timeout(0)
 }

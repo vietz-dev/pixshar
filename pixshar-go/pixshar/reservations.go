@@ -15,6 +15,7 @@ var (
 	errAlbumQuotaFull      = errors.New("album capacity is full")
 	errAlbumStagingFull    = errors.New("album staging capacity is full")
 	errReservationMismatch = errors.New("upload reservation does not match")
+	errInventoryBlocked    = errors.New("album inventory needs reconciliation")
 )
 
 func albumGrantLifetime(ctx context.Context, db rowQueryer, event string, maximum time.Duration) (time.Duration, error) {
@@ -51,12 +52,19 @@ func lockAlbumBudget(ctx context.Context, tx pgx.Tx, event string) (int64, error
 		return 0, err
 	}
 	var limit int64
-	err := tx.QueryRow(ctx, `SELECT original_bytes FROM pixshar_album_purchase
-		WHERE event_id=$1 AND paid_at IS NOT NULL AND expires_at>clock_timestamp()`, event).Scan(&limit)
+	var blocked bool
+	err := tx.QueryRow(ctx, `SELECT original_bytes,inventory_blocked FROM pixshar_album_purchase
+		WHERE event_id=$1 AND paid_at IS NOT NULL AND expires_at>clock_timestamp()`, event).Scan(&limit, &blocked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, errAlbumInactive
 	}
-	return limit, err
+	if err != nil {
+		return 0, err
+	}
+	if blocked {
+		return 0, errInventoryBlocked
+	}
+	return limit, nil
 }
 
 func reserveOriginal(ctx context.Context, tx pgx.Tx, event, photo string, size int64) error {
