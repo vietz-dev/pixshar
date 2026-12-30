@@ -184,11 +184,6 @@ func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
 	if err != nil {
 		return err
 	}
-	if claim.Staged {
-		if kind != extension && !((extension == "heic" || extension == "heif") && kind == "heic") {
-			return errors.New("original image type does not match")
-		}
-	}
 	output, err := a.renderVariants(ctx, kind+":"+input, dir)
 	if err != nil {
 		return err
@@ -212,7 +207,7 @@ func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
 		if kind == "jpg" {
 			mediaType = "image/jpeg"
 		}
-		if filepath.Ext(claim.Original) == ".heif" {
+		if kind == "heic" && extension == "heif" {
 			mediaType = "image/heif"
 		}
 		if err := a.publishOriginal(ctx, originalKey, input, mediaType, claim.Hash); err != nil {
