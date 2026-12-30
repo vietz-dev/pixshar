@@ -37,6 +37,8 @@ Deletes the event and its photo and archive rows. Storage cleanup is scheduled a
 
 `GET /api/album-offers` publishes the versioned gross-EUR catalogue. `POST /api/events/:id/purchase` creates an owner-scoped immutable offer snapshot or returns the same snapshot on retry. `GET /api/events/:id/entitlement` returns that snapshot, the paid and expiry times, current original-byte reservations and the reconciliation hold. Pending or expired purchases cannot access media.
 
+Stripe test checkout is disabled by default. When explicitly configured for hosted paid albums, `POST /api/events/:id/checkout` is owner-scoped and returns a hosted test-session URL. The webhook activation route remains held unavailable pending reconciliation, refund and dispute handling and receipt proof; a return URL never activates an album.
+
 Manual verified-payment attestation is disabled unless both paid albums and manual activation are explicitly enabled. `POST /api/admin/album-purchases/:id/verify-paid` requires a verified installation administrator, `verified: true` and a stable payment reference; a trusted administrator must verify payment outside Pixshar. A repeated reference for the same purchase is idempotent and a reference used for another purchase conflicts. `GET /api/admin/album-purchases/:id/inventory` exposes internal versioned-object and multipart byte totals and reconciliation status to installation administrators only. See [paid album operations](../../docs/paid-albums.md) for retention and safety gates.
 
 # Processing Status & SSE
