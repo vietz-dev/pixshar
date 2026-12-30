@@ -3,50 +3,87 @@
  *
  * Covers:
  *  - Unauthenticated access → redirected to password gate
- *  - After unlocking, navigating to the download page shows appropriate state
- *  - DownloadButton always navigates to the download page (so the guest can pick
- *    the Kompakt/Original variant) — even for a single-part archive
+ *  - An album without a ZIP says so and offers the way back
+ *  - A ready part downloads and its marker persists in localStorage
  *  - Variant toggle: Kompakt is the default tab, Original is an explicit opt-in
- *  - Checkbox state persists in localStorage after clicking a part link
+ *
+ * Every test gets its own album, so it passes alone, in any order and after
+ * Playwright replaces the worker of a failed test.
  */
-import { test, expect } from "@playwright/test";
-import { uploadAndProcessPhoto } from "../api/helpers.js";
-import { WEB, API, apiSignIn, apiCreateEvent, apiDeleteEvent, uniqueSlug } from "./helpers.js";
+import { test as base, expect, type Page } from "@playwright/test";
+import { authedFetch, uploadAndProcessPhoto, type TestEvent } from "../api/helpers.js";
+import { WEB, apiSignIn, apiCreateEvent, apiDeleteEvent, uniqueSlug } from "./helpers.js";
+
+const password = "dl-e2e-pass";
+
+const test = base.extend<{ album: TestEvent; archivedAlbum: TestEvent }>({
+  album: async ({ browserName }, use) => {
+    const cookie = await apiSignIn();
+    const name = "Download Page E2E Event";
+    const { id, slug } = await apiCreateEvent(cookie, {
+      name,
+      slug: uniqueSlug(`dl-${browserName}`),
+      password,
+    });
+    try {
+      await use({ id, slug, name });
+    } finally {
+      await apiDeleteEvent(cookie, id);
+    }
+  },
+
+  // One worker builds every album's ZIPs in turn, so setup can wait for its queue. A separate
+  // limit, above the two waits' 90 and 60 seconds, keeps that wait out of the test's own.
+  archivedAlbum: [
+    async ({ album }, use) => {
+      const cookie = await apiSignIn();
+      await uploadAndProcessPhoto(cookie, album);
+      const archiveAPI = `/api/events/${album.id}/download`;
+      const qualities = ["DISPLAY", "ORIGINAL"];
+      const builds = await Promise.all(
+        qualities.map((quality) =>
+          authedFetch(`${archiveAPI}/build-now?quality=${quality}`, cookie, { method: "POST" }),
+        ),
+      );
+      expect(builds.map(({ ok }) => ok)).toEqual([true, true]);
+      await expect
+        .poll(
+          async () =>
+            Promise.all(
+              qualities.map(async (quality) => {
+                const status = await authedFetch(`${archiveAPI}/status?quality=${quality}`, cookie);
+                return (await status.json()).status;
+              }),
+            ),
+          { timeout: 60_000 },
+        )
+        .toEqual(["READY", "READY"]);
+      await use(album);
+    },
+    { timeout: 180_000 },
+  ],
+});
+
+// Guests carry no owner session.
+test.use({ storageState: { cookies: [], origins: [] } });
+
+async function openDownloadPage(page: Page, slug: string) {
+  const unlock = await page.request.post(`${WEB}/api/gallery/${slug}/unlock`, {
+    data: { password },
+  });
+  expect(unlock.ok()).toBe(true);
+  await page.goto(`${WEB}/gallery/${slug}/download`);
+}
 
 test.describe("Gallery download page", () => {
-  let adminCookie: string;
-  let eventId: string;
-  let eventSlug: string;
-
-  test.beforeAll(async () => {
-    adminCookie = await apiSignIn();
-    eventSlug = uniqueSlug("dl");
-    const ev = await apiCreateEvent(adminCookie, {
-      name: "Download Page E2E Event",
-      slug: eventSlug,
-      password: "dl-e2e-pass",
-    });
-    eventId = ev.id;
-  });
-
-  test.afterAll(async () => {
-    await apiDeleteEvent(adminCookie, eventId);
-  });
-
   // ── Auth guard ─────────────────────────────────────────────────────────────
 
   test.describe("Given a guest with no gallery session", () => {
     test.describe("When they navigate directly to /gallery/:slug/download", () => {
-      test("Then they are redirected to the password gate", async ({ page }) => {
-        await page.context().clearCookies();
-        await page.goto(`${WEB}/gallery/${eventSlug}/download`);
+      test("Then they are redirected to the password gate", async ({ page, album }) => {
+        await page.goto(`${WEB}/gallery/${album.slug}/download`);
 
-        // The page fetches /api/gallery/:slug/download, gets 401, and router.replace()s
-        // to the gate — expect to land on /gallery/:slug (not /download)
-        await expect(page).toHaveURL(new RegExp(`/gallery/${eventSlug}(?!/download)(?!/view)`), {
-          timeout: 10_000,
-        });
-        // Gate UI visible
+        await expect(page).toHaveURL(`${WEB}/gallery/${album.slug}`, { timeout: 10_000 });
         await expect(page.getByRole("button", { name: /unlock/i })).toBeVisible({
           timeout: 8_000,
         });
@@ -60,30 +97,17 @@ test.describe("Gallery download page", () => {
     test.describe("When they navigate to the download page", () => {
       test("Then they see an appropriate 'no archive' message and a back link", async ({
         page,
+        album,
       }) => {
-        // Unlock the gallery
-        await page.context().clearCookies();
-        await page.goto(`${WEB}/gallery/${eventSlug}`);
-        await page.locator("input[type='password']").fill("dl-e2e-pass");
-        await page.getByRole("button", { name: /unlock/i }).click();
-        await expect(page).toHaveURL(/\/view/, { timeout: 12_000 });
+        await openDownloadPage(page, album.slug);
 
-        // Navigate to download page
-        await page.goto(`${WEB}/gallery/${eventSlug}/download`);
-
-        // Should NOT be redirected away — session cookie is valid
-        await expect(page).toHaveURL(/\/download/, { timeout: 8_000 });
-
-        // Either a "no archive / being prepared" message or the (empty) part
-        // list — the page now always renders the variant toggle. Assert the
-        // toggle is present and a status/summary line is visible.
-        await expect(page.getByTestId("variant-toggle-kompakt")).toBeVisible({
-          timeout: 8_000,
-        });
-        const msg = page.getByText(/no archive|archive|prepared|preparing|building|queued|part/i);
-        await expect(msg.first()).toBeVisible({ timeout: 8_000 });
-
-        // Back link present
+        // The page moves from the first message to the second once the empty build settles.
+        await expect(
+          page
+            .getByText("This download is being prepared, please check back soon.")
+            .or(page.getByText("No download available for this option yet.")),
+        ).toBeVisible({ timeout: 8_000 });
+        await expect(page.locator("a[download]")).toHaveCount(0);
         await expect(page.getByRole("button", { name: /back to gallery/i })).toBeVisible();
       });
     });
@@ -91,34 +115,9 @@ test.describe("Gallery download page", () => {
 
   test("a populated archive exposes a part and persists its marker after reload", async ({
     page,
+    archivedAlbum: { slug },
   }) => {
-    await uploadAndProcessPhoto(adminCookie, {
-      id: eventId,
-      slug: eventSlug,
-      name: "Download Page E2E Event",
-    });
-    const statusURL = `${API}/api/events/${eventId}/download/status?quality=DISPLAY`;
-    const build = await fetch(`${API}/api/events/${eventId}/download/build-now?quality=DISPLAY`, {
-      method: "POST",
-      headers: { Cookie: adminCookie },
-    });
-    expect(build.ok).toBeTruthy();
-    await expect
-      .poll(
-        async () => {
-          const response = await fetch(statusURL, { headers: { Cookie: adminCookie } });
-          return (await response.json()).status;
-        },
-        { timeout: 15_000 },
-      )
-      .toBe("READY");
-
-    await page.context().clearCookies();
-    await page.goto(`${WEB}/gallery/${eventSlug}`);
-    await page.locator("input[type='password']").fill("dl-e2e-pass");
-    await page.getByRole("button", { name: /unlock/i }).click();
-    await expect(page).toHaveURL(/\/view/);
-    await page.goto(`${WEB}/gallery/${eventSlug}/download`);
+    await openDownloadPage(page, slug);
     await expect(page.getByRole("heading", { name: /download/i })).toBeVisible();
 
     const part = page.locator("a[download]").first();
@@ -128,40 +127,29 @@ test.describe("Gallery download page", () => {
     expect((await download).suggestedFilename()).toMatch(/\.zip$/);
     const marked = async () =>
       page.evaluate(
-        (slug) =>
+        (eventSlug) =>
           Object.keys(localStorage).some(
             (key) =>
-              key.startsWith(`pixshar_dl_${slug}_DISPLAY_part_1_`) &&
+              key.startsWith(`pixshar_dl_${eventSlug}_DISPLAY_part_1_`) &&
               localStorage.getItem(key) === "1",
           ),
-        eventSlug,
+        slug,
       );
     await expect.poll(marked).toBe(true);
     await page.reload();
-    await expect(part).toBeVisible();
+    await expect(part.getByText("Downloaded")).toBeVisible();
     await expect.poll(marked).toBe(true);
   });
 
   // ── Variant toggle (Kompakt / Original) ───────────────────────────────────
 
   test.describe("Given a guest on the download page", () => {
-    // Shared setup: unlock the gallery in the browser and land on /download.
-    async function openDownloadPage(page: import("@playwright/test").Page) {
-      await page.context().clearCookies();
-      await page.goto(`${WEB}/gallery/${eventSlug}`);
-      await page.locator("input[type='password']").fill("dl-e2e-pass");
-      await page.getByRole("button", { name: /unlock/i }).click();
-      await expect(page).toHaveURL(/\/view/, { timeout: 12_000 });
-
-      await page.goto(`${WEB}/gallery/${eventSlug}/download`);
-      await expect(page).toHaveURL(/\/download/, { timeout: 8_000 });
-    }
-
     test.describe("When the page loads", () => {
       test("Then it defaults to the Kompakt tab (Kompakt is selected, Original is not)", async ({
         page,
+        album,
       }) => {
-        await openDownloadPage(page);
+        await openDownloadPage(page, album.slug);
 
         const kompakt = page.getByTestId("variant-toggle-kompakt");
         const original = page.getByTestId("variant-toggle-original");
@@ -176,8 +164,11 @@ test.describe("Gallery download page", () => {
     });
 
     test.describe("When the guest explicitly clicks the Original tab", () => {
-      test("Then Original becomes selected and its content is shown", async ({ page }) => {
-        await openDownloadPage(page);
+      test("Then Original becomes selected and its content is shown", async ({
+        page,
+        archivedAlbum,
+      }) => {
+        await openDownloadPage(page, archivedAlbum.slug);
 
         const kompakt = page.getByTestId("variant-toggle-kompakt");
         const original = page.getByTestId("variant-toggle-original");
@@ -194,26 +185,20 @@ test.describe("Gallery download page", () => {
       });
     });
 
-    test.describe("When a variant is mid-build", () => {
-      // Keep this robust to timing: we assert the toggle renders and Kompakt is
-      // the default, and (if present) that the building banner sits on the
-      // active tab. We do NOT depend on catching a specific transient state.
-      test("Then the toggle renders with Kompakt default, and any building banner appears on the active tab", async ({
+    test.describe("When only the Kompakt variant is mid-build", () => {
+      test("Then the building banner shows on the Kompakt tab and not on Original", async ({
         page,
+        album,
       }) => {
-        await openDownloadPage(page);
+        // A guest's first visit to an album starts its Kompakt build. Without live
+        // updates the page keeps that first reading however fast the build ends.
+        await page.route("**/download/stream", (route) => route.abort());
+        await openDownloadPage(page, album.slug);
 
-        const kompakt = page.getByTestId("variant-toggle-kompakt");
-        await expect(kompakt).toBeVisible({ timeout: 8_000 });
-        await expect(kompakt).toHaveAttribute("aria-selected", "true");
-
-        // If a build is in progress on the active tab, the building banner is
-        // rendered (non-blocking). Its presence is timing-dependent, so only
-        // assert it when it actually shows.
         const banner = page.getByTestId("building-banner");
-        if (await banner.count()) {
-          await expect(banner.first()).toBeVisible();
-        }
+        await expect(banner).toBeVisible({ timeout: 8_000 });
+        await page.getByTestId("variant-toggle-original").click();
+        await expect(banner).toBeHidden();
       });
     });
   });
