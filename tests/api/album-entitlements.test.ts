@@ -195,9 +195,11 @@ describe.skipIf(
         body: JSON.stringify({ offerId: "5gb-90d", version: 1 }),
       });
       expect(created.status).toBe(201);
+      // The schema counts a term in 24-hour days; interval '90 days' would follow the database's clock changes.
       albumSQL(
         target,
-        `UPDATE pixshar_album_purchase SET paid_at=now()-interval '1 day',expires_at=now()+interval '89 days'
+        `UPDATE pixshar_album_purchase
+        SET paid_at=now()-interval '24 hours',expires_at=now()-interval '24 hours'+term_days*interval '24 hours'
         WHERE event_id='${target.id}'; INSERT INTO photo(id,"eventId","originalKey","displayKey","thumbKey",status,"updatedAt")
         VALUES('${photoId}','${target.id}','${key}','${key}','${key}','PROCESSED',now())`,
       );
@@ -214,7 +216,7 @@ describe.skipIf(
       albumSQL(
         target,
         `WITH t AS (SELECT clock_timestamp()+interval '1 second' AS expiry)
-        UPDATE pixshar_album_purchase SET paid_at=t.expiry-interval '90 days',expires_at=t.expiry FROM t WHERE event_id='${target.id}'`,
+        UPDATE pixshar_album_purchase SET paid_at=t.expiry-term_days*interval '24 hours',expires_at=t.expiry FROM t WHERE event_id='${target.id}'`,
       );
       const detail = await authedFetch(`/api/events/${target.id}`, cookie);
       expect(detail.status).toBe(200);
