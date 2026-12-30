@@ -156,20 +156,53 @@ test.describe("Approved album entitlement owner view", () => {
         FROM generate_series(1,100) AS n`);
       const stagingMessage = "Upload space is temporarily full. Please try again later.";
       await uploadOwner(stagingMessage);
-      await uploadGuest(stagingMessage);
+      const reselected = page.waitForResponse(
+        (response) => response.url().endsWith(`/api/upload/events/${eventId}/photos/init`),
+        { timeout: 5000 },
+      );
+      await page.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.jpg");
+      expect((await reselected).status()).toBe(409);
+      await guestPage
+        .locator('input[type="file"]')
+        .setInputFiles("tests/fixtures/media/parity.jpg");
+      await guestPage
+        .locator('input[type="file"]')
+        .setInputFiles("tests/fixtures/media/parity.jpg");
+      await expect(guestPage.getByRole("button", { name: "Upload 2 photos" })).toBeVisible();
+      await guestPage.getByRole("button", { name: "Upload 2 photos" }).click();
+      await expect(guestPage.getByText(stagingMessage)).toBeVisible();
       sql(`DELETE FROM photo WHERE id='stage-${eventId}'`);
       await page.reload();
       await guestPage.reload();
       await openGuestUpload();
       sql(`UPDATE pixshar_album_purchase SET inventory_blocked=true WHERE event_id='${eventId}'`);
       const inventoryMessage = "Album storage is being checked. Please try again later.";
-      await uploadOwner(inventoryMessage);
+      await page.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.jpg");
+      await expect(
+        page.getByText("Storage is being checked. Try uploading again later."),
+      ).toBeVisible();
+      await expect(page.getByText(inventoryMessage)).toHaveCount(0);
       await uploadGuest(inventoryMessage);
       sql(`UPDATE pixshar_album_purchase SET inventory_blocked=false WHERE event_id='${eventId}'`);
       await page.reload();
       await expect(page.getByText("Hosting ends on Jun 1, 2040, 12:34:56 PM UTC")).toBeVisible();
       await guestPage.reload();
       await openGuestUpload();
+      await guestPage
+        .locator('input[type="file"]')
+        .setInputFiles("tests/fixtures/media/parity.jpg");
+      const guestDenied = guestPage.waitForResponse((response) =>
+        response.url().endsWith(`/api/gallery/${slug}/upload/init`),
+      );
+      sql(`WITH t AS (SELECT clock_timestamp()+interval '2 seconds' AS expiry)
+        UPDATE pixshar_album_purchase SET paid_at=t.expiry-interval '90 days',expires_at=t.expiry FROM t
+        WHERE event_id='${eventId}'`);
+      await guestPage.getByRole("button", { name: "Upload 1 photo" }).click();
+      expect((await guestDenied).status()).toBe(403);
+      await expect(
+        guestPage.getByText("This album is not currently available for uploads."),
+      ).toBeVisible();
+      await guestPage.getByRole("button", { name: "Clear" }).click();
       sql(`UPDATE pixshar_album_purchase SET paid_at=now()-interval '91 days',expires_at=now()-interval '1 day'
         WHERE event_id='${eventId}'`);
       await page.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.jpg");

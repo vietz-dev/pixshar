@@ -1410,7 +1410,10 @@ export default function EventDetailPage() {
               accept="image/*"
               multiple
               ref={fileInputRef}
-              onChange={(e) => handleUpload(e.target.files)}
+              onChange={(e) => {
+                handleUpload(e.currentTarget.files);
+                e.currentTarget.value = "";
+              }}
               display="none"
             />
             <Flex
@@ -1449,7 +1452,7 @@ export default function EventDetailPage() {
             </Text>
           </Box>
 
-          {uploadBlock && (
+          {uploadBlock && !uploadUnavailable && (
             <Alert.Root status="warning" mb="12px" borderRadius="card">
               <Alert.Indicator />
               <Alert.Description>{tUploadBlock(uploadBlock)}</Alert.Description>

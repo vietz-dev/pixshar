@@ -260,7 +260,10 @@ export default function UploadModal({
                 type="file"
                 multiple
                 ref={fileRef}
-                onChange={(e) => addFilesWithMap(e.target.files)}
+                onChange={(e) => {
+                  addFilesWithMap(e.currentTarget.files);
+                  e.currentTarget.value = "";
+                }}
                 display="none"
               />
               <chakra.button
