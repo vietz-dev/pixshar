@@ -1406,6 +1406,14 @@ export default function EventDetailPage() {
           <Box
             hidden={uploadUnavailable}
             onClick={() => fileInputRef.current?.click()}
+            onDragOver={(event) => {
+              event.preventDefault();
+              event.dataTransfer.dropEffect = uploadUnavailable ? "none" : "copy";
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              if (!uploadUnavailable) handleUpload(event.dataTransfer.files);
+            }}
             borderWidth="1.5px"
             borderStyle="dashed"
             borderColor="gray.300"
