@@ -40,6 +40,8 @@ func Options(env *config.Env, app *pixshar.App) laravel.Options {
 				m.TrustedHeaders = []string{"X-Forwarded-Proto"}
 			}
 			m.Remove(middleware.TrimStrings{}, middleware.ConvertEmptyStrings{}, middleware.ValidateCSRFToken{})
+			// Pixshar validates these signed cookies itself; Laravel would discard them as undecipherable.
+			m.Web.Replace(middleware.EncryptCookies{Except: app.OwnerSessionCookieNames()})
 			m.API.Append(web.MiddlewareFunc(pixshar.AuthRateLimit))
 			m.Global.Append(web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
 				start := time.Now()

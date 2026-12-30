@@ -114,6 +114,10 @@ func (a *App) identityName(suffix string) string {
 	return name
 }
 
+func (a *App) OwnerSessionCookieNames() []string {
+	return []string{a.identityName("session_token"), a.identityName("dont_remember")}
+}
+
 func (a *App) readToken(r *web.Request, suffix string) string {
 	value := r.CookieValue(a.identityName(suffix))
 	if value == "" {

@@ -861,6 +861,7 @@ export default function EventDetailPage() {
             <Flex gap="9px" wrap="wrap">
               <DownloadButton
                 slug={event.slug}
+                eventId={event.id}
                 photoCount={processedPhotos.length}
                 emptyState={
                   uploadStatus.pending > 0

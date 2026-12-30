@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { Box, Button, chakra, Flex, Heading, Spinner, Stack, Tabs, Text } from "@chakra-ui/react";
@@ -49,8 +49,8 @@ function formatBytes(n: number): string {
 //  - DISPLAY part-1 and ORIGINAL part-1 never collide, and
 //  - a part rebuilt with a different photo set (e.g. after a deletion) correctly
 //    resets to "not downloaded", while a pure byte-rebuild keeps the green tick.
-function localStorageKey(slug: string, quality: Quality, partIndex: number, sig: string): string {
-  return `pixshar_dl_${slug}_${quality}_part_${partIndex}_${sig}`;
+function localStorageKey(scope: string, quality: Quality, partIndex: number, sig: string): string {
+  return `${scope}_${quality}_part_${partIndex}_${sig}`;
 }
 
 // Intentionally left un-migrated: `download-page.spec.ts` selects this exact
@@ -93,7 +93,11 @@ export default function GalleryDownloadPage() {
   const t = useTranslations("gallery.downloadPage");
   const params = useParams();
   const router = useRouter();
-  const slug = params.slug as string;
+  const { id: eventId, slug } = params;
+  const archiveURL = eventId ? `/api/events/${eventId}/download` : `/api/gallery/${slug}/download`;
+  const backPath = eventId ? `/admin/events/${eventId}` : `/gallery/${slug}/view`;
+  const backLabel = eventId ? t("backToAlbum") : t("backToGallery");
+  const storageScope = eventId ? `pixshar_owner_dl_${eventId}` : `pixshar_dl_${slug}`;
 
   const [payload, setPayload] = useState<DownloadPayload | null>(null);
   const [error, setError] = useState("");
@@ -105,9 +109,7 @@ export default function GalleryDownloadPage() {
     DISPLAY: {},
     ORIGINAL: {},
   });
-  const initialLoaded = useRef(false);
 
-  // Load per-part download state from localStorage for both variants.
   const loadDownloadedState = useCallback(
     (data: DownloadPayload) => {
       const next: Record<Quality, Record<number, boolean>> = { DISPLAY: {}, ORIGINAL: {} };
@@ -115,8 +117,9 @@ export default function GalleryDownloadPage() {
         for (const p of data.variants[q]?.parts ?? []) {
           try {
             next[q][p.index] =
-              localStorage.getItem(localStorageKey(slug, q, p.index, p.membershipSig ?? "")) ===
-              "1";
+              localStorage.getItem(
+                localStorageKey(storageScope, q, p.index, p.membershipSig ?? ""),
+              ) === "1";
           } catch {
             next[q][p.index] = false;
           }
@@ -124,7 +127,7 @@ export default function GalleryDownloadPage() {
       }
       setDownloaded(next);
     },
-    [slug],
+    [storageScope],
   );
 
   const apply = useCallback(
@@ -137,25 +140,23 @@ export default function GalleryDownloadPage() {
 
   // Initial fetch (handles auth redirect + first paint).
   useEffect(() => {
-    fetch(`/api/gallery/${slug}/download`, { credentials: "include" })
+    fetch(archiveURL, { credentials: "include" })
       .then(async (res) => {
-        if (res.status === 401 || res.status === 403) {
+        if (!eventId && (res.status === 401 || res.status === 403)) {
           router.replace(`/gallery/${slug}`);
           return;
         }
         if (!res.ok) throw new Error(await res.text());
-        const data: DownloadPayload = await res.json();
-        initialLoaded.current = true;
-        apply(data);
+        apply(await res.json());
       })
       .catch(() => setError(t("loadFailed")));
-  }, [slug, router, t, apply]);
+  }, [archiveURL, eventId, slug, router, t, apply]);
 
   // Live updates: new parts appear + rebuilt parts flip status without a reload.
   // The stream emits the full both-variants payload; we re-apply it and the
   // selected tab is preserved because `quality` is independent state.
   useEffect(() => {
-    const es = new EventSource(`/api/gallery/${slug}/download/stream`, { withCredentials: true });
+    const es = new EventSource(`${archiveURL}/stream`, { withCredentials: true });
     es.addEventListener("download-status", (e) => {
       try {
         apply(JSON.parse((e as MessageEvent).data));
@@ -165,11 +166,11 @@ export default function GalleryDownloadPage() {
     });
     es.onerror = () => {};
     return () => es.close();
-  }, [slug, apply]);
+  }, [archiveURL, apply]);
 
   const markDownloaded = (q: Quality, partIndex: number, sig: string) => {
     try {
-      localStorage.setItem(localStorageKey(slug, q, partIndex, sig), "1");
+      localStorage.setItem(localStorageKey(storageScope, q, partIndex, sig), "1");
     } catch {
       // localStorage blocked (private mode etc.) — ignore, tick just won't persist
     }
@@ -178,7 +179,7 @@ export default function GalleryDownloadPage() {
 
   const backButton = (
     <Button
-      onClick={() => router.push(`/gallery/${slug}/view`)}
+      onClick={() => router.push(backPath)}
       variant="outline"
       h="36px"
       px="14px"
@@ -189,7 +190,7 @@ export default function GalleryDownloadPage() {
       fontSize="13.5px"
       fontWeight="500"
     >
-      {t("backToGallery")}
+      {backLabel}
     </Button>
   );
 
@@ -228,7 +229,7 @@ export default function GalleryDownloadPage() {
       <Box maxW="540px" mx="auto">
         {/* Back link */}
         <Button
-          onClick={() => router.push(`/gallery/${slug}/view`)}
+          onClick={() => router.push(backPath)}
           variant="plain"
           h="auto"
           p="0"
@@ -251,7 +252,7 @@ export default function GalleryDownloadPage() {
           >
             <polyline points="15 18 9 12 15 6" />
           </svg>
-          {t("backToGallery")}
+          {backLabel}
         </Button>
 
         {/* Header */}
