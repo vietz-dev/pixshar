@@ -146,13 +146,13 @@ describe("Photo Upload", () => {
   // Source: bug report, one guest's upload starts used up every other guest's allowance.
   describe("Given two guests who each unlocked the same gallery", () => {
     describe("When one of them has used up their upload starts for the minute", () => {
-      it("Then only that guest is refused", async () => {
+      it("Then only that guest is refused and told how long to wait", async () => {
         const party = await createEvent(adminCookie, { password: "upload-pass" });
         try {
           const alice = await unlockGallery(party.slug, "upload-pass");
           const ben = await unlockGallery(party.slug, "upload-pass");
-          const start = async (cookie: string) => {
-            const res = await fetch(`${API}/api/gallery/${party.slug}/upload/init`, {
+          const start = (cookie: string) =>
+            fetch(`${API}/api/gallery/${party.slug}/upload/init`, {
               method: "POST",
               headers: { "Content-Type": "application/json", Cookie: cookie },
               body: JSON.stringify({
@@ -167,12 +167,15 @@ describe("Photo Upload", () => {
                 ],
               }),
             });
-            return res.status;
-          };
 
-          for (let i = 0; i < 50; i++) expect(await start(alice)).toBe(200);
-          expect(await start(alice)).toBe(429);
-          expect(await start(ben)).toBe(200);
+          for (let i = 0; i < 50; i++) expect((await start(alice)).status).toBe(200);
+          const refused = await start(alice);
+          expect(refused.status).toBe(429);
+          // The upload window waits this many seconds of the one-minute limit before it tries again.
+          const seconds = Number(refused.headers.get("Retry-After"));
+          expect(seconds).toBeGreaterThan(0);
+          expect(seconds).toBeLessThanOrEqual(60);
+          expect((await start(ben)).status).toBe(200);
         } finally {
           await deleteEvent(adminCookie, party.id);
         }

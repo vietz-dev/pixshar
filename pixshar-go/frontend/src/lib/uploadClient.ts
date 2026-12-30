@@ -9,6 +9,7 @@
 
 const MAX_FILE_SIZE = 50 * 1024 * 1024; // Must match the API's maxPhotoBytes.
 const RENEW_BEFORE_MS = 5_000;
+const DEFAULT_RETRY_AFTER_SECONDS = 60;
 const ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"]);
 const MIME_BY_EXT: Record<string, string> = {
   jpg: "image/jpeg",
@@ -19,7 +20,7 @@ const MIME_BY_EXT: Record<string, string> = {
   heif: "image/heif",
 };
 
-export type ItemStatus = "uploading" | "done" | "error" | "skipped";
+export type ItemStatus = "queued" | "uploading" | "done" | "error" | "skipped";
 
 export class GuestNameRequiredError extends Error {}
 
@@ -49,6 +50,8 @@ export interface PresignedUploadOptions {
   completeUrl: string;
   photographerName?: string;
   onStatus: (uid: string, status: ItemStatus, progress?: number) => void;
+  /** Seconds until a refused upload start is tried again; 0 once the wait is over. */
+  onWait: (seconds: number) => void;
   shouldAbort?: () => boolean;
   batchSize?: number;
 }
@@ -143,7 +146,7 @@ interface InitResult {
  * uploaded ones has been kicked off.
  */
 export async function presignedUpload(opts: PresignedUploadOptions): Promise<void> {
-  const { items, initUrl, completeUrl, photographerName, onStatus, shouldAbort } = opts;
+  const { items, initUrl, completeUrl, photographerName, onStatus, onWait, shouldAbort } = opts;
   const batchSize = opts.batchSize ?? 4;
   if (items.length === 0) return;
 
@@ -185,17 +188,35 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
     await uploadBatch(valid.slice(offset, offset + 200));
   }
 
+  async function waitToRetry(refusal: Response) {
+    const seconds = Number(refusal.headers.get("Retry-After")) || DEFAULT_RETRY_AFTER_SECONDS;
+    // Background tabs throttle timers, so measure against the clock instead of counting ticks.
+    const until = Date.now() + seconds * 1_000;
+    for (let left = until - Date.now(); left > 0 && !shouldAbort?.(); left = until - Date.now()) {
+      onWait(Math.ceil(left / 1_000));
+      await new Promise((resolve) => setTimeout(resolve, Math.min(left, 1_000)));
+    }
+    onWait(0);
+  }
+
   async function reserve(validBatch: typeof valid) {
     // 2. Init — server dedups and returns URLs for the files that need uploading.
-    const res = await fetch(initUrl, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        files: validBatch.map((v) => v.meta),
-        ...(photographerName ? { photographerName } : {}),
-      }),
-    });
+    const init = () =>
+      fetch(initUrl, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          files: validBatch.map((v) => v.meta),
+          ...(photographerName ? { photographerName } : {}),
+        }),
+      });
+    let res = await init();
+    while (res.status === 429) {
+      await waitToRetry(res);
+      if (shouldAbort?.()) return [];
+      res = await init();
+    }
     if (!res.ok) {
       const error = (await res.json().catch(() => ({}))) as { code?: string };
       if (error.code === "GUEST_NAME_REQUIRED") throw new GuestNameRequiredError();
@@ -265,6 +286,7 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
         canRenew &&
         (status === 403 || (status === 0 && b.expiresAt <= Date.now() + RENEW_BEFORE_MS))
       ) {
+        onStatus(uid, "queued", 0);
         return b;
       }
       onStatus(uid, "error", 0);
