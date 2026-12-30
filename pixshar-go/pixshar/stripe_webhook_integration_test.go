@@ -81,4 +81,7 @@ func TestApprovedSignedPaymentActivatesOnce(t *testing.T) {
 	if !paidAgain.Equal(paid) || count != 1 {
 		t.Fatalf("activation restarted: before=%v after=%v records=%d", paid, paidAgain, count)
 	}
+	if err := app.DB.QueryRow(ctx, `SELECT count(*) FROM pixshar_payment_notification WHERE payment_id=$1 AND kind='paid'`, payment).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("paid notifications = %d, error = %v; want one", count, err)
+	}
 }

@@ -85,6 +85,14 @@ func (a *App) Migrate(ctx context.Context) error {
             );
             ALTER TABLE pixshar_checkout_payment ADD COLUMN IF NOT EXISTS checkout_url text;
             CREATE INDEX IF NOT EXISTS pixshar_checkout_payment_purchase ON pixshar_checkout_payment(purchase_id);
+            CREATE TABLE IF NOT EXISTS pixshar_payment_notification (
+                payment_id text NOT NULL REFERENCES pixshar_checkout_payment(id) ON DELETE CASCADE,
+                kind text NOT NULL CHECK (kind IN ('paid','failed','cancelled','refunded','disputed')),
+                next_attempt_at timestamptz NOT NULL DEFAULT now(), sent_at timestamptz,
+                claim text, lease_until timestamptz, attempts integer NOT NULL DEFAULT 0,
+                PRIMARY KEY(payment_id,kind)
+            );
+            CREATE INDEX IF NOT EXISTS pixshar_payment_notification_due ON pixshar_payment_notification(next_attempt_at) WHERE sent_at IS NULL;
             CREATE TABLE IF NOT EXISTS pixshar_stripe_event (
                 id text PRIMARY KEY, payment_id text NOT NULL REFERENCES pixshar_checkout_payment(id) ON DELETE CASCADE,
                 event_type text NOT NULL, received_at timestamptz NOT NULL DEFAULT now()

@@ -77,6 +77,7 @@ func (a *App) Work(ctx context.Context) error {
 	run(100*time.Second, a.purgeExpiredAlbum)
 	run(100*time.Second, a.purgeDeletedAlbum)
 	run(100*time.Second, a.sendAlbumReminder)
+	run(100*time.Second, a.sendPaymentNotification)
 	run(100*time.Second, a.reconcileAlbumInventory)
 	run(100*time.Second, a.reconcileDeletedAlbumInventory)
 	run(0, a.workArchive)

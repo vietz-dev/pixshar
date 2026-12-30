@@ -87,6 +87,9 @@ func (a *App) acceptStripePaidWebhook(ctx context.Context, payload []byte, signa
 		if _, err := tx.Exec(ctx, `UPDATE pixshar_checkout_payment SET status='paid',provider_payment_id=$2,updated_at=now() WHERE id=$1`, payment, session.PaymentIntent); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `INSERT INTO pixshar_payment_notification(payment_id,kind) VALUES($1,'paid') ON CONFLICT DO NOTHING`, payment); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO pixshar_stripe_event(id,payment_id,event_type) VALUES($1,$2,$3)`, event.ID, payment, string(event.Type))
 		return err
 	})
