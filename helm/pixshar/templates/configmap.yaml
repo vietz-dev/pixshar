@@ -11,6 +11,7 @@ data:
   SESSION_DRIVER: "memory"
   CACHE_STORE: "memory"
   PIXSHAR_SECURE_COOKIES: {{ .Values.config.secureCookies | quote }}
+  PIXSHAR_SUPPORT_EMAIL: {{ .Values.config.supportEmail | quote }}
   S3_ENDPOINT: {{ .Values.config.s3Endpoint | quote }}
   S3_BUCKET: {{ .Values.config.s3Bucket | quote }}
   S3_REGION: {{ .Values.config.s3Region | quote }}

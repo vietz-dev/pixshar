@@ -18,6 +18,7 @@ import {
   Flex,
   Heading,
   Input,
+  Link,
   Portal,
   Progress,
   Text,
@@ -72,6 +73,8 @@ interface PaymentState {
   status: "not_started" | "pending" | "paid" | "failed" | "cancelled" | "refunded" | "disputed";
   reviewRequired: boolean;
   checkoutAvailable: boolean;
+  receiptAvailable: boolean;
+  supportEmail: string;
 }
 
 interface Entitlement {
@@ -115,6 +118,12 @@ export default function EventDetailPage() {
   const paymentError = paymentResult?.eventId === id && paymentResult.error;
   const [startingCheckout, setStartingCheckout] = useState(false);
   const [checkoutError, setCheckoutError] = useState(false);
+  const [loadingReceipt, setLoadingReceipt] = useState(false);
+  const [receiptResult, setReceiptResult] = useState<{
+    eventId: string;
+    url: string | null;
+    error: boolean;
+  } | null>(null);
   const [quotaRevision, setQuotaRevision] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
@@ -177,7 +186,6 @@ export default function EventDetailPage() {
       })
       .then((data) => {
         if (data) {
-          if (data.accessState !== "pending") setPaymentResult(null);
           const saved = savedNamePolicyRef.current;
           setEvent(
             saved && saved.version > policyVersion
@@ -220,7 +228,7 @@ export default function EventDetailPage() {
   }, [id, quotaRevision, uploadStatus.pending, uploadStatus.processed, uploadStatus.failed]);
 
   useEffect(() => {
-    if (event?.accessState !== "pending") return;
+    if (!event?.id) return;
     const controller = new AbortController();
     fetch(`/api/events/${id}/payment`, { credentials: "include", signal: controller.signal })
       .then(async (res) => {
@@ -238,7 +246,33 @@ export default function EventDetailPage() {
         }
       });
     return () => controller.abort();
-  }, [event?.accessState, id, quotaRevision]);
+  }, [event?.id, event?.accessState, id, quotaRevision]);
+
+  const findReceipt = async () => {
+    setLoadingReceipt(true);
+    setReceiptResult(null);
+    try {
+      const response = await fetch(`/api/events/${id}/receipt`, { credentials: "include" });
+      if (!response.ok) throw new Error("Receipt unavailable");
+      const result = (await response.json()) as { url: string };
+      const link = new URL(result.url);
+      if (
+        link.protocol !== "https:" ||
+        link.host !== "pay.stripe.com" ||
+        link.username ||
+        link.password ||
+        link.hash ||
+        !link.pathname.startsWith("/receipts/")
+      ) {
+        throw new Error("Receipt unavailable");
+      }
+      setReceiptResult({ eventId: id, url: link.href, error: false });
+    } catch {
+      setReceiptResult({ eventId: id, url: null, error: true });
+    } finally {
+      setLoadingReceipt(false);
+    }
+  };
 
   const startCheckout = async () => {
     setStartingCheckout(true);
@@ -780,6 +814,60 @@ export default function EventDetailPage() {
     year: "numeric",
   });
 
+  const receipt = receiptResult?.eventId === id ? receiptResult : null;
+  const paymentActions = payment && (
+    <Box mb="16px">
+      {!inactive &&
+        paymentHold &&
+        (paymentStatus === "refunded" ||
+          paymentStatus === "disputed" ||
+          paymentStatus === "review") && (
+          <Text fontSize="13px" fontWeight="600" mb="8px">
+            {t(`payment.${paymentStatus}`)}
+          </Text>
+        )}
+      <Flex gap="10px" align="center" wrap="wrap">
+        {payment.receiptAvailable && (
+          <Button
+            variant="outline"
+            borderRadius="control"
+            loading={loadingReceipt}
+            onClick={findReceipt}
+          >
+            {t("payment.findReceipt")}
+          </Button>
+        )}
+        {payment.supportEmail ? (
+          <Button asChild variant="outline" borderRadius="control">
+            <a href={`mailto:${encodeURIComponent(payment.supportEmail)}?subject=Pixshar%20album`}>
+              {t("payment.contactSupport")}
+            </a>
+          </Button>
+        ) : (
+          <Text fontSize="13px" color="fgMuted">
+            {t("payment.supportUnavailable")}
+          </Text>
+        )}
+      </Flex>
+      {receipt?.url && (
+        <Link
+          href={receipt.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          mt="10px"
+          display="inline-block"
+        >
+          {t("payment.openReceipt")}
+        </Link>
+      )}
+      {receipt?.error && (
+        <Text role="alert" fontSize="13px" color="danger" mt="10px">
+          {t("payment.receiptUnavailable")}
+        </Text>
+      )}
+    </Box>
+  );
+
   const quotaSummary = (
     <>
       {entitlement && (
@@ -882,6 +970,7 @@ export default function EventDetailPage() {
               {expired ? t("quota.expiredDescription") : paymentDescription}
             </Alert.Description>
           </Alert.Root>
+          {paymentActions}
           {checkoutError && (
             <Alert.Root status="error" mb="16px" borderRadius="card">
               <Alert.Indicator />
@@ -1040,6 +1129,8 @@ export default function EventDetailPage() {
               <Alert.Description>{t("quota.paymentHold")}</Alert.Description>
             </Alert.Root>
           )}
+
+          {paymentActions}
 
           {event.status === "DRAFT" && (
             <Alert.Root status="info" mb="16px" borderRadius="card">

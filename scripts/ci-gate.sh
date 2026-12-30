@@ -87,6 +87,13 @@ case "${1:-}" in
     bun run test:e2e tests/e2e/payment-holds.spec.ts
     kill "$web"
     wait "$web" || true
+    export PIXSHAR_SUPPORT_EMAIL=support@example.com
+    "$output/pixshar" serve >"$output/pixshar-web.log" 2>&1 & web=$!
+    ready
+    bun run test:e2e tests/e2e/receipt-actions.spec.ts
+    kill "$web"
+    wait "$web" || true
+    unset PIXSHAR_SUPPORT_EMAIL
     export PIXSHAR_MANUAL_ALBUM_ACTIVATION_ENABLED=true
     "$output/pixshar" serve >"$output/pixshar-web.log" 2>&1 & web=$!
     ready

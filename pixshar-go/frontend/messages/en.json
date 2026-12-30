@@ -166,6 +166,11 @@
         "review": "Payment under review",
         "reviewDescription": "Your payment needs review before this album can be activated.",
         "unavailable": "Payment status could not be loaded. Reload the page.",
+        "findReceipt": "Find receipt",
+        "openReceipt": "Open Stripe receipt",
+        "receiptUnavailable": "The Stripe receipt is not available yet. Try again later or contact support.",
+        "contactSupport": "Contact support",
+        "supportUnavailable": "A support contact has not been configured.",
         "continueCheckout": "Continue to payment",
         "checkoutError": "Checkout is temporarily unavailable. Try again later."
       },

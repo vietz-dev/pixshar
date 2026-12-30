@@ -21,10 +21,14 @@ func AlbumPaymentState(r *web.Request, event string) *web.Response {
 		'status',COALESCE(latest.status,CASE WHEN p.paid_at IS NULL THEN 'not_started' ELSE 'paid' END),
 		'reviewRequired',COALESCE(latest.review_required,false),
 		'checkoutAvailable',$2 AND p.paid_at IS NULL AND NOT COALESCE(latest.review_required,false)
-			AND (latest.status IS NULL OR latest.status IN ('pending','failed','cancelled')))
+			AND (latest.status IS NULL OR latest.status IN ('pending','failed','cancelled')),
+		'receiptAvailable',p.paid_at IS NOT NULL AND EXISTS (SELECT 1 FROM pixshar_album_activation activation
+			JOIN pixshar_checkout_payment paid ON paid.purchase_id=activation.purchase_id AND paid.provider_payment_id=activation.reference
+			WHERE activation.purchase_id=p.id AND activation.method='stripe'),
+		'supportEmail',$3::text)
 		FROM pixshar_album_purchase p LEFT JOIN LATERAL (
 			SELECT status,review_required FROM pixshar_checkout_payment WHERE purchase_id=p.id ORDER BY created_at DESC,id DESC LIMIT 1
-		) latest ON true WHERE p.event_id=$1`, event, a.StripeTestCheckoutEnabled && a.stripeActivationReady)
+		) latest ON true WHERE p.event_id=$1`, event, a.StripeTestCheckoutEnabled && a.stripeActivationReady, a.SupportEmail)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return problem(404, "Album purchase not found")
 	}

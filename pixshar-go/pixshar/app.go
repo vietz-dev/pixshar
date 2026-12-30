@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/mail"
 	"net/netip"
 	"net/url"
 	"strconv"
@@ -52,6 +53,7 @@ type App struct {
 	sweptAt                             time.Time
 	initErr, settingsErr                error
 	Tool, AdminEmail, AdminPassword     string
+	SupportEmail                        string
 	PartBytes                           int64
 	DebounceMax                         time.Duration
 	Debounce                            time.Duration
@@ -80,7 +82,7 @@ func New(env *config.Env) *App {
 		Origin: strings.TrimRight(env.String("APP_URL", ""), "/"), CookiePrefix: env.String("PIXSHAR_COOKIE_PREFIX", ""),
 		Secure: env.Bool("PIXSHAR_SECURE_COOKIES", true), FlyClientIP: env.Bool("PIXSHAR_FLY_CLIENT_IP", false), HostedMode: env.Bool("PIXSHAR_HOSTED_MODE", false), PaidAlbumsEnabled: env.Bool("PIXSHAR_PAID_ALBUMS_ENABLED", false), ManualAlbumActivationEnabled: env.Bool("PIXSHAR_MANUAL_ALBUM_ACTIVATION_ENABLED", false), Mail: newMailer(env), HashSlots: make(chan struct{}, 4), StreamSlots: make(chan struct{}, 256),
 		limits: make(map[string]quota), livePhotos: make(map[string]*photoSnapshot), guestStreams: make(map[[32]byte]int), Tool: env.String("PIXSHAR_MAGICK", "magick"), AdminEmail: env.String("ADMIN_EMAIL", ""),
-		AdminPassword: env.String("ADMIN_PASSWORD", ""), PartBytes: int64(env.Int("DOWNLOAD_MAX_PART_BYTES", 2147483648)),
+		AdminPassword: env.String("ADMIN_PASSWORD", ""), SupportEmail: strings.TrimSpace(env.String("PIXSHAR_SUPPORT_EMAIL", "")), PartBytes: int64(env.Int("DOWNLOAD_MAX_PART_BYTES", 2147483648)),
 		Debounce:    time.Duration(env.Int("DOWNLOAD_DEBOUNCE_SECONDS", 60)) * time.Second,
 		DebounceMax: time.Duration(env.Int("DOWNLOAD_MAX_WAIT_SECONDS", 120)) * time.Second,
 	}
@@ -115,6 +117,19 @@ func New(env *config.Env) *App {
 }
 
 func validateRuntime(env *config.Env) error {
+	support := strings.TrimSpace(env.String("PIXSHAR_SUPPORT_EMAIL", ""))
+	if support != "" {
+		address, err := mail.ParseAddress(support)
+		if err != nil || len(support) > 254 || address.Address != support || strings.Count(support, "@") != 1 || strings.ContainsAny(support, "\r\n") {
+			return errors.New("invalid PIXSHAR_SUPPORT_EMAIL")
+		}
+		domain := strings.SplitN(support, "@", 2)[1]
+		for _, c := range domain {
+			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '.' && c != '-' {
+				return errors.New("invalid PIXSHAR_SUPPORT_EMAIL")
+			}
+		}
+	}
 	if env.Bool("PIXSHAR_STRIPE_TEST_CHECKOUT_ENABLED", false) {
 		if !env.Bool("PIXSHAR_PAID_ALBUMS_ENABLED", false) || !env.Bool("PIXSHAR_HOSTED_MODE", false) || env.Bool("PIXSHAR_MANUAL_ALBUM_ACTIVATION_ENABLED", false) ||
 			!strings.HasPrefix(env.String("PIXSHAR_STRIPE_TEST_SECRET_KEY", ""), "sk_test_") ||

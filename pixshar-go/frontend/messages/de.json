@@ -166,6 +166,11 @@
         "review": "Zahlung wird geprüft",
         "reviewDescription": "Deine Zahlung muss geprüft werden, bevor dieses Album aktiviert werden kann.",
         "unavailable": "Der Zahlungsstatus konnte nicht geladen werden. Lade die Seite erneut.",
+        "findReceipt": "Beleg suchen",
+        "openReceipt": "Stripe-Beleg öffnen",
+        "receiptUnavailable": "Der Stripe-Beleg ist noch nicht verfügbar. Versuche es später erneut oder kontaktiere den Support.",
+        "contactSupport": "Support kontaktieren",
+        "supportUnavailable": "Es wurde noch kein Support-Kontakt eingerichtet.",
         "continueCheckout": "Weiter zur Zahlung",
         "checkoutError": "Die Zahlung ist vorübergehend nicht verfügbar. Versuche es später erneut."
       },

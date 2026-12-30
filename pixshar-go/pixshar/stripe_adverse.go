@@ -27,6 +27,7 @@ type stripeCharge struct {
 	Amount         int               `json:"amount"`
 	AmountCaptured int               `json:"amount_captured"`
 	AmountRefunded int               `json:"amount_refunded"`
+	ReceiptURL     string            `json:"receipt_url"`
 	Metadata       map[string]string `json:"metadata"`
 }
 

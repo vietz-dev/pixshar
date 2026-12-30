@@ -119,9 +119,12 @@ test.describe("Approved owner payment states", () => {
         await page.goto(`${WEB}/admin/events/${eventId}?checkout=success`);
         expect((await (await state).json()) as { status: string }).toMatchObject({ status });
         await expect(page.getByText(label, { exact: true })).toBeVisible();
-        await expect(page.getByText(description, { exact: true })).toBeVisible();
-        await expect(page.getByRole("button", { name: "Preview" })).toHaveCount(0);
-        await expect(page.getByRole("button", { name: "Continue to payment" })).toHaveCount(0);
+        await Promise.all([
+          expect(page.getByText(description, { exact: true })).toBeVisible(),
+          expect(page.getByText("A support contact has not been configured.")).toBeVisible(),
+          expect(page.getByRole("button", { name: "Preview" })).toHaveCount(0),
+          expect(page.getByRole("button", { name: "Continue to payment" })).toHaveCount(0),
+        ]);
       }
     }
   });
