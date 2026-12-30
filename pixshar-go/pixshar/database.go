@@ -64,6 +64,20 @@ func (a *App) Migrate(ctx context.Context) error {
                 ADD COLUMN IF NOT EXISTS deleted_album_prefix text;
             CREATE INDEX IF NOT EXISTS pixshar_album_purge_due ON pixshar_album_purchase(expires_at,purge_next_at)
                 WHERE paid_at IS NOT NULL AND purge_completed_at IS NULL;
+            CREATE TABLE IF NOT EXISTS pixshar_album_activation (
+                purchase_id text PRIMARY KEY REFERENCES pixshar_album_purchase(id) ON DELETE RESTRICT,
+                method text NOT NULL, reference text NOT NULL,
+                verified_by text REFERENCES "user"(id) ON DELETE SET NULL, activated_at timestamptz NOT NULL,
+                UNIQUE(method,reference)
+            );
+            CREATE TABLE IF NOT EXISTS pixshar_album_reminder (
+                purchase_id text NOT NULL REFERENCES pixshar_album_purchase(id) ON DELETE CASCADE,
+                days_before integer NOT NULL CHECK (days_before IN (30,7,1)), due_at timestamptz NOT NULL,
+                next_attempt_at timestamptz NOT NULL, sent_at timestamptz, claim text, lease_until timestamptz,
+                attempts integer NOT NULL DEFAULT 0, PRIMARY KEY(purchase_id,days_before)
+            );
+            CREATE INDEX IF NOT EXISTS pixshar_album_reminder_due ON pixshar_album_reminder(next_attempt_at)
+                WHERE sent_at IS NULL;
             CREATE TABLE IF NOT EXISTS pixshar_original_reservation (
                 photo_id text PRIMARY KEY REFERENCES photo(id) ON DELETE CASCADE,
                 event_id text NOT NULL REFERENCES event(id) ON DELETE CASCADE,
