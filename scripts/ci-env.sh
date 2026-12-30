@@ -17,3 +17,4 @@ export PIXSHAR_TEST_S3_ENDPOINT="$S3_ENDPOINT" PIXSHAR_TEST_S3_ACCESS_KEY="$S3_A
 export PIXSHAR_TEST_S3_SECRET_KEY="$S3_SECRET_KEY" PIXSHAR_TEST_S3_BUCKET="$S3_BUCKET"
 export PIXSHAR_WORKER_DATABASE_URL=postgresql://pixshar:pixshar-ci-password@pixshar-ci.localhost:35432/pixshar_worker_check
 export PIXSHAR_WORKER_S3_ENDPOINT="$S3_ENDPOINT"
+export PIXSHAR_STRIPE_MOCK_ENDPOINT=http://pixshar-ci.localhost:31211

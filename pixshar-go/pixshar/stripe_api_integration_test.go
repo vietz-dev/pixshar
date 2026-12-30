@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
 
 	stripe "github.com/stripe/stripe-go/v87"
@@ -20,15 +19,13 @@ import (
 )
 
 func TestApprovedCheckoutRoutesAreOwnerScopedAndActivationIsHeld(t *testing.T) {
-	if os.Getenv("PIXSHAR_STRIPE_MOCK_TEST") != "1" {
-		t.Skip("requires official stripe-mock on the disposable project endpoint")
-	}
+	endpoint := stripeMockEndpoint(t)
 	a, ctx, event, purchase, owner, other := pendingPurchaseFixture(t)
 	a.HostedMode, a.PaidAlbumsEnabled = true, true
 	a.Origin = "http://pixshar-checkout.localhost"
 	a.stripeTaxBasis = "Germany; VAT-inclusive; rate pending seller confirmation"
 	a.stripeWebhookSecret = "whsec_local_fixture_only"
-	a.stripeCheckout = stripeCheckoutClient{endpoint: "http://pixshar-checkout.localhost:31211", key: "sk_test_pixsharfixture", http: http.DefaultClient}
+	a.stripeCheckout = stripeCheckoutClient{endpoint: endpoint, key: "sk_test_pixsharfixture", http: http.DefaultClient}
 	if _, err := a.DB.Exec(ctx, `UPDATE "user" SET "emailVerified"=true WHERE id=ANY($1)`, []string{owner, other}); err != nil {
 		t.Fatal(err)
 	}

@@ -23,12 +23,12 @@ case "${1:-}" in
     go -C pixshar-go vet ./...
     ;;
   services)
-    "${compose[@]}" up -d --wait postgres s3
+    "${compose[@]}" up -d --wait postgres s3 stripe-mock
     "${compose[@]}" run --rm s3-init
     "${compose[@]}" exec -T postgres createdb -U pixshar pixshar_app_check
     ;;
   race)
-    PIXSHAR_WORKER_TEST=1 PIXSHAR_TEST_MULTIPART=1 S3_BUCKET=pixshar-go-worker-check \
+    PIXSHAR_WORKER_TEST=1 PIXSHAR_STRIPE_MOCK_TEST=1 PIXSHAR_TEST_MULTIPART=1 S3_BUCKET=pixshar-go-worker-check \
       DATABASE_URL="$PIXSHAR_WORKER_DATABASE_URL" go -C pixshar-go test -race -count=1 ./...
     ;;
   image)

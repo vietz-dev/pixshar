@@ -13,6 +13,16 @@ services:
       timeout: 2s
       retries: 30
 
+  stripe-mock:
+    image: stripe/stripe-mock@sha256:ecaee43a151c7313ada1c02db1ef299da6b0d1cee8f0b9414a8ac1df980c5dbf
+    ports:
+      - "127.0.0.1:31211:12111"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null --header='Authorization: Bearer sk_test_fixture' http://127.0.0.1:12111/v1/charges"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
   s3:
     image: pgsty/silo@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
     command: ["server", "/data"]

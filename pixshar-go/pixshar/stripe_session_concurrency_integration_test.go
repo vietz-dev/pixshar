@@ -2,7 +2,6 @@ package pixshar
 
 import (
 	"net/http"
-	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -18,9 +17,7 @@ func (c *checkoutCountingTransport) RoundTrip(req *http.Request) (*http.Response
 }
 
 func TestReviewedConcurrentCheckoutCreatesOneProviderSession(t *testing.T) {
-	if os.Getenv("PIXSHAR_STRIPE_MOCK_TEST") != "1" {
-		t.Skip("requires official stripe-mock on the disposable project endpoint")
-	}
+	endpoint := stripeMockEndpoint(t)
 	app, ctx, _, purchase, _, _ := pendingPurchaseFixture(t)
 	var payment string
 	if err := pgx.BeginFunc(ctx, app.DB, func(tx pgx.Tx) error {
@@ -31,7 +28,7 @@ func TestReviewedConcurrentCheckoutCreatesOneProviderSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	transport := &checkoutCountingTransport{}
-	client := stripeCheckoutClient{endpoint: "http://pixshar-checkout.localhost:31211", key: "sk_test_pixsharfixture", http: &http.Client{Transport: transport}}
+	client := stripeCheckoutClient{endpoint: endpoint, key: "sk_test_pixsharfixture", http: &http.Client{Transport: transport}}
 	start := make(chan struct{})
 	sessions := make([]stripeCheckoutSession, 4)
 	errs := make([]error, len(sessions))

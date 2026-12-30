@@ -4,16 +4,13 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"os"
 	"testing"
 )
 
 func TestReviewedStripeTaxAndInvoicesRequireOptIn(t *testing.T) {
-	if os.Getenv("PIXSHAR_STRIPE_MOCK_TEST") != "1" {
-		t.Skip("requires official stripe-mock on the disposable project endpoint")
-	}
+	endpoint := stripeMockEndpoint(t)
 	observed := &checkoutObservingTransport{}
-	client := stripeCheckoutClient{endpoint: "http://pixshar-checkout.localhost:31211", key: "sk_test_pixsharfixture", http: &http.Client{Transport: observed}, automaticTax: true, invoiceCreation: true}
+	client := stripeCheckoutClient{endpoint: endpoint, key: "sk_test_pixsharfixture", http: &http.Client{Transport: observed}, automaticTax: true, invoiceCreation: true}
 	if _, err := client.createSession(context.Background(), "weddingpayment", 2400, 5_000_000_000, 90, "https://pixshar-checkout.localhost/success", "https://pixshar-checkout.localhost/cancel"); err != nil {
 		t.Fatal(err)
 	}

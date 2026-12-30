@@ -4,7 +4,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 
@@ -31,9 +30,7 @@ func (o *checkoutObservingTransport) RoundTrip(req *http.Request) (*http.Respons
 }
 
 func TestApprovedCheckoutUsesServerSnapshotWithStripeMock(t *testing.T) {
-	if os.Getenv("PIXSHAR_STRIPE_MOCK_TEST") != "1" {
-		t.Skip("requires official stripe-mock on the disposable project endpoint")
-	}
+	endpoint := stripeMockEndpoint(t)
 	app, ctx, event, owner, _ := purchaseFixture(t)
 	var payment string
 	err := pgx.BeginFunc(ctx, app.DB, func(tx pgx.Tx) error {
@@ -48,7 +45,7 @@ func TestApprovedCheckoutUsesServerSnapshotWithStripeMock(t *testing.T) {
 		t.Fatal(err)
 	}
 	observed := &checkoutObservingTransport{}
-	client := stripeCheckoutClient{endpoint: "http://pixshar-checkout.localhost:31211", key: "sk_test_pixsharfixture", http: &http.Client{Transport: observed}}
+	client := stripeCheckoutClient{endpoint: endpoint, key: "sk_test_pixsharfixture", http: &http.Client{Transport: observed}}
 	session, err := app.createCheckoutSession(ctx, client, payment, "https://pixshar-checkout.localhost/success", "https://pixshar-checkout.localhost/cancel")
 	if err != nil {
 		t.Fatal(err)
