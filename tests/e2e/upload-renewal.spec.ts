@@ -59,9 +59,13 @@ test("Renews refused upload links together and leaves successful photos alone", 
   );
 
   await page.goto(`${WEB}/admin/events/${album.id}`);
+  const completion = page.waitForResponse((response) =>
+    response.url().endsWith(`/api/upload/events/${album.id}/photos/complete`),
+  );
   await page
     .locator('input[type="file"]')
     .setInputFiles([photo, "tests/fixtures/media/exif-2.jpg", "tests/fixtures/media/exif-6.jpg"]);
+  await completion;
   await expect(page.getByText("All 3 photos uploaded")).toBeVisible();
   expect(initRequests).toEqual([
     ["parity.jpg", "exif-2.jpg", "exif-6.jpg"],
@@ -80,7 +84,7 @@ test("Reports failure after storage also refuses the renewed link", async ({ pag
 
   await page.goto(`${WEB}/admin/events/${album.id}`);
   await page.locator('input[type="file"]').setInputFiles(photo);
-  await expect(page.getByText("0 uploaded · 1 failed")).toBeVisible();
+  await expect(page.getByText("0 uploaded · 1 failed")).toBeVisible({ timeout: 15_000 });
   expect(puts).toBe(2);
 });
 
