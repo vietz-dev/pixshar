@@ -114,14 +114,10 @@
       "title": "Event erstellen",
       "subtitle": "Erstelle eine neue private Galerie für deinen Kunden.",
       "namePlaceholder": "z. B. Marlowe & June",
-      "nameLabel": "Eventname",
-      "shareLinkLabel": "Freigabelink",
       "slugPlaceholder": "slug",
       "slugHint": "Wird automatisch aus dem Namen generiert. Kann geändert werden.",
-      "descriptionLabel": "Beschreibung",
       "optional": "(optional)",
       "descriptionPlaceholder": "Eine Notiz, die deine Gäste auf dem Cover sehen.",
-      "passwordLabel": "Galerie-Passwort",
       "passwordPlaceholder": "Gäste geben dies zum Entsperren ein",
       "generatePassword": "Generieren",
       "saveDraft": "Als Entwurf speichern",
@@ -130,6 +126,19 @@
       "creating": "Wird erstellt...",
       "createButton": "Event erstellen",
       "createFailed": "Event konnte nicht erstellt werden"
+    },
+    "albumFields": {
+      "name": "Eventname",
+      "slug": "Freigabelink",
+      "description": "Beschreibung",
+      "password": "Galerie-Passwort",
+      "required": {
+        "name": "Gib einen Eventnamen ein.",
+        "slug": "Gib einen Freigabelink mit a–z, 0–9 oder Bindestrichen ein.",
+        "password": "Gib ein Galerie-Passwort ein."
+      },
+      "tooLong": "{field}: Verwende höchstens {maximum} Zeichen.",
+      "invalid": "{field}: Prüfe die Eingabe und versuche es erneut."
     },
     "eventDetail": {
       "quota": {

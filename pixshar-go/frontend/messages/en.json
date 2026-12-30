@@ -114,14 +114,10 @@
       "title": "Create event",
       "subtitle": "Set up a new private gallery for your client.",
       "namePlaceholder": "e.g. Marlowe & June",
-      "nameLabel": "Event name",
-      "shareLinkLabel": "Share link",
       "slugPlaceholder": "slug",
       "slugHint": "Auto-generated from the name. Edit if you like.",
-      "descriptionLabel": "Description",
       "optional": "(optional)",
       "descriptionPlaceholder": "A note your guests will see on the cover.",
-      "passwordLabel": "Gallery password",
       "passwordPlaceholder": "Guests enter this to unlock",
       "generatePassword": "Generate",
       "saveDraft": "Save draft",
@@ -130,6 +126,19 @@
       "creating": "Creating...",
       "createButton": "Create event",
       "createFailed": "Failed to create event"
+    },
+    "albumFields": {
+      "name": "Event name",
+      "slug": "Share link",
+      "description": "Description",
+      "password": "Gallery password",
+      "required": {
+        "name": "Enter an event name.",
+        "slug": "Enter a share link using a–z, 0–9, or hyphens.",
+        "password": "Enter a gallery password."
+      },
+      "tooLong": "{field}: Use at most {maximum} characters.",
+      "invalid": "{field}: Check the value and try again."
     },
     "eventDetail": {
       "quota": {
