@@ -59,6 +59,11 @@ func (a *App) Migrate(ctx context.Context) error {
                 CHECK ((paid_at IS NULL AND expires_at IS NULL) OR
                     (paid_at IS NOT NULL AND expires_at = paid_at + term_days * interval '24 hours'))
             );
+            ALTER TABLE pixshar_album_purchase ADD COLUMN IF NOT EXISTS purge_started_at timestamptz,
+                ADD COLUMN IF NOT EXISTS purge_next_at timestamptz, ADD COLUMN IF NOT EXISTS purge_completed_at timestamptz,
+                ADD COLUMN IF NOT EXISTS deleted_album_prefix text;
+            CREATE INDEX IF NOT EXISTS pixshar_album_purge_due ON pixshar_album_purchase(expires_at,purge_next_at)
+                WHERE paid_at IS NOT NULL AND purge_completed_at IS NULL;
             CREATE TABLE IF NOT EXISTS pixshar_original_reservation (
                 photo_id text PRIMARY KEY REFERENCES photo(id) ON DELETE CASCADE,
                 event_id text NOT NULL REFERENCES event(id) ON DELETE CASCADE,

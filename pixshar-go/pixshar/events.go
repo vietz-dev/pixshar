@@ -286,20 +286,45 @@ func ChangeGalleryPassword(r *web.Request, id string) *web.Response {
 }
 
 func DeleteEvent(r *web.Request, id string) *web.Response {
-	a := From(r)
-	err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(r, "DELETE FROM event WHERE id=$1", id); err != nil {
-			return err
-		}
-		return enqueueCleanup(r, tx, id+"/", true, 16*time.Minute)
-	})
-	if err != nil {
+	if err := From(r).deleteAlbum(r, id); err != nil {
 		return failure(err)
 	}
-	if err := a.deletePrefix(r, id+"/"); err != nil {
+	return jsonResponse(Object{"success": true})
+}
+
+func (a *App) deleteAlbum(ctx context.Context, id string) error {
+	err := pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
+		var locked string
+		if err := tx.QueryRow(ctx, `SELECT id FROM event WHERE id=$1 FOR UPDATE`, id).Scan(&locked); err != nil {
+			return err
+		}
+		var purchased bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pixshar_album_purchase WHERE event_id=$1)`, id).Scan(&purchased); err != nil {
+			return err
+		}
+		if purchased {
+			if !validPhotoObjectKey(id, "scope", id+"/scope/check") {
+				return errors.New("invalid deleted album object scope")
+			}
+			if _, err := tx.Exec(ctx, `UPDATE pixshar_album_purchase SET deleted_album_prefix=$2,
+				purge_started_at=COALESCE(purge_started_at,clock_timestamp()),purge_completed_at=NULL,
+				purge_next_at=greatest(COALESCE(purge_next_at,clock_timestamp()),clock_timestamp()+interval '16 minutes')
+				WHERE event_id=$1`, id, id+"/"); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM event WHERE id=$1", id); err != nil {
+			return err
+		}
+		return enqueueCleanup(ctx, tx, id+"/", true, 16*time.Minute)
+	})
+	if err != nil {
+		return err
+	}
+	if err := a.deletePrefix(ctx, id+"/"); err != nil {
 		log.Printf("Pixshar event cleanup scheduled for retry: %v", err)
 	}
-	return jsonResponse(Object{"success": true})
+	return nil
 }
 
 func GalleryInfo(r *web.Request) *web.Response {

@@ -74,6 +74,8 @@ func (a *App) Work(ctx context.Context) error {
 	run(100*time.Second, a.probeGuestUploads)
 	run(100*time.Second, a.cleanObjects)
 	run(100*time.Second, a.releaseAbandonedReservation)
+	run(100*time.Second, a.purgeExpiredAlbum)
+	run(100*time.Second, a.purgeDeletedAlbum)
 	run(0, a.workArchive)
 	workers.Wait()
 	return nil

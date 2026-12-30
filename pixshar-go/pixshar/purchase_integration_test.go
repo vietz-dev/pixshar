@@ -37,7 +37,7 @@ func purchaseFixture(t *testing.T) (*App, context.Context, string, string, strin
 		if _, err := app.DB.Exec(ctx, `DELETE FROM pixshar_staging_reservation WHERE event_id=$1`, event); err != nil {
 			t.Error(err)
 		}
-		if _, err := app.DB.Exec(ctx, `DELETE FROM pixshar_album_purchase WHERE event_id=$1`, event); err != nil {
+		if _, err := app.DB.Exec(ctx, `DELETE FROM pixshar_album_purchase WHERE event_id=$1 OR deleted_album_prefix=$1||'/'`, event); err != nil {
 			t.Error(err)
 		}
 		if _, err := app.DB.Exec(ctx, `DELETE FROM event WHERE id=$1`, event); err != nil {
