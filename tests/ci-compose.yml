@@ -18,7 +18,11 @@ services:
     ports:
       - "127.0.0.1:31211:12111"
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null --header='Authorization: Bearer sk_test_fixture' http://127.0.0.1:12111/v1/charges"]
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q -O /dev/null --header='Authorization: Bearer sk_test_fixture' http://127.0.0.1:12111/v1/charges",
+        ]
       interval: 2s
       timeout: 2s
       retries: 30

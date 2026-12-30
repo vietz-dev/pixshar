@@ -43,6 +43,7 @@ func TestApprovedCheckoutRoutesAreOwnerScopedAndActivationIsHeld(t *testing.T) {
 	env := config.ReadEnv(".").With(map[string]string{"APP_ENV": "testing", "DATABASE_URL": ""})
 	application, err := laravel.New(laravel.Options{Env: env, Services: func(*config.Env, *laravel.App) any { return a }, Routes: laravel.Routes{API: func(r *routing.Router, _ *config.Config) {
 		r.Post("/events/{id}/checkout", Owner(StartStripeCheckout))
+		r.Get("/events/{id}/payment", Owner(AlbumPaymentState))
 		r.Post("/stripe/webhook", StripeWebhook)
 	}}})
 	if err != nil {
@@ -105,6 +106,40 @@ func TestApprovedCheckoutRoutesAreOwnerScopedAndActivationIsHeld(t *testing.T) {
 	var count int
 	if err := a.DB.QueryRow(ctx, `SELECT min(id),min(provider_session_id),count(*) FROM pixshar_checkout_payment WHERE purchase_id=$1`, purchase).Scan(&payment, &session, &count); err != nil || count != 1 {
 		t.Fatalf("payment count = %d, error = %v", count, err)
+	}
+	getPayment := func(user string) (int, map[string]interface{}) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, base+"/api/events/"+event+"/payment", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		token := tokens[user]
+		req.AddCookie(&http.Cookie{Name: a.identityName("session_token"), Value: token + "." + a.mac(token, base64.StdEncoding)})
+		response, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var state map[string]interface{}
+		if err := json.NewDecoder(response.Body).Decode(&state); err != nil {
+			t.Fatal(err)
+		}
+		return response.StatusCode, state
+	}
+	if status, _ := getPayment(other); status != http.StatusForbidden {
+		t.Fatalf("other owner payment status = %d, want 403", status)
+	}
+	for _, state := range []string{"pending", "failed", "cancelled"} {
+		if _, err := a.DB.Exec(ctx, `UPDATE pixshar_checkout_payment SET status=$2 WHERE id=$1`, payment, state); err != nil {
+			t.Fatal(err)
+		}
+		status, body := getPayment(owner)
+		if status != http.StatusOK || body["status"] != state || body["checkoutAvailable"] != false || body["reviewRequired"] != false {
+			t.Fatalf("payment state = %v, status = %d; want %s and held checkout", body, status, state)
+		}
+	}
+	if _, err := a.DB.Exec(ctx, `UPDATE pixshar_checkout_payment SET status='pending' WHERE id=$1`, payment); err != nil {
+		t.Fatal(err)
 	}
 	payload := []byte(fmt.Sprintf(`{"id":"evt_test_route","object":"event","api_version":%q,"type":"checkout.session.completed","livemode":false,"data":{"object":{"id":%q,"object":"checkout.session","livemode":false,"mode":"payment","status":"complete","payment_status":"paid","payment_intent":"pi_test_route","currency":"eur","amount_total":2400,"client_reference_id":%q,"metadata":{"payment_id":%q}}}}`, stripe.APIVersion, session, payment, payment))
 	signed := webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Payload: payload, Secret: a.stripeWebhookSecret})

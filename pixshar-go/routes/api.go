@@ -43,6 +43,7 @@ func API(r *routing.Router, _ *config.Config) {
 	r.Get("/album-offers", pixshar.AlbumOffers)
 	r.Post("/events/{id}/purchase", pixshar.Admin(pixshar.CreateAlbumPurchase))
 	r.Post("/events/{id}/checkout", pixshar.Owner(pixshar.StartStripeCheckout))
+	r.Get("/events/{id}/payment", pixshar.Owner(pixshar.AlbumPaymentState))
 	r.Post("/stripe/webhook", pixshar.StripeWebhook)
 	r.Get("/events/{id}/entitlement", pixshar.Owner(pixshar.AlbumEntitlement))
 	r.Get("/events", pixshar.Admin(pixshar.Events))

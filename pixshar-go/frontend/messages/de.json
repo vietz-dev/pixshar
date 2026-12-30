@@ -153,6 +153,21 @@
         "reconciling": "Der Speicher wird geprüft. Versuche den Upload später erneut.",
         "unavailable": "Der Speicherstand konnte nicht geladen werden. Lade die Seite erneut."
       },
+      "payment": {
+        "failed": "Zahlung fehlgeschlagen",
+        "failedDescription": "Die Zahlung konnte nicht abgeschlossen werden. Versuche es erneut, sobald die Zahlung verfügbar ist.",
+        "cancelled": "Zahlung abgebrochen",
+        "cancelledDescription": "Die Zahlung wurde abgebrochen. Dieses Album wurde nicht aktiviert.",
+        "refunded": "Zahlung erstattet",
+        "refundedDescription": "Diese Zahlung wurde erstattet. Kontaktiere den Support, wenn du Hilfe benötigst.",
+        "disputed": "Zahlung angefochten",
+        "disputedDescription": "Diese Zahlung wurde angefochten. Kontaktiere den Support, wenn du Hilfe benötigst.",
+        "review": "Zahlung wird geprüft",
+        "reviewDescription": "Deine Zahlung muss geprüft werden, bevor dieses Album aktiviert werden kann.",
+        "unavailable": "Der Zahlungsstatus konnte nicht geladen werden. Lade die Seite erneut.",
+        "continueCheckout": "Weiter zur Zahlung",
+        "checkoutError": "Die Zahlung ist vorübergehend nicht verfügbar. Versuche es später erneut."
+      },
       "backToEvents": "Zurück zu Events",
       "preview": "Vorschau",
       "shareGallery": "Galerie teilen",

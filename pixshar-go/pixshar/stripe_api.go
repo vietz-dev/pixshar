@@ -12,6 +12,28 @@ import (
 
 var errCheckoutUnavailable = errors.New("checkout session needs reconciliation")
 
+func AlbumPaymentState(r *web.Request, event string) *web.Response {
+	a := From(r)
+	if !a.HostedMode || !a.PaidAlbumsEnabled {
+		return problem(404, "Not found")
+	}
+	value, err := object(r, `SELECT jsonb_build_object(
+		'status',COALESCE(latest.status,CASE WHEN p.paid_at IS NULL THEN 'not_started' ELSE 'paid' END),
+		'reviewRequired',COALESCE(latest.review_required,false),
+		'checkoutAvailable',$2 AND p.paid_at IS NULL AND NOT COALESCE(latest.review_required,false)
+			AND (latest.status IS NULL OR latest.status IN ('pending','failed','cancelled')))
+		FROM pixshar_album_purchase p LEFT JOIN LATERAL (
+			SELECT status,review_required FROM pixshar_checkout_payment WHERE purchase_id=p.id ORDER BY created_at DESC,id DESC LIMIT 1
+		) latest ON true WHERE p.event_id=$1`, event, a.StripeTestCheckoutEnabled && a.stripeActivationReady)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return problem(404, "Album purchase not found")
+	}
+	if err != nil {
+		return failure(err)
+	}
+	return jsonResponse(value)
+}
+
 func StartStripeCheckout(r *web.Request, event string) *web.Response {
 	a := From(r)
 	if !a.HostedMode || !a.PaidAlbumsEnabled || !a.StripeTestCheckoutEnabled {

@@ -77,6 +77,11 @@ case "${1:-}" in
     bun run test:e2e tests/e2e/paid-album-quota.spec.ts
     kill "$web"
     wait "$web" || true
+    "$output/pixshar" serve >"$output/pixshar-web.log" 2>&1 & web=$!
+    ready
+    bun run test:e2e tests/e2e/payment-states.spec.ts
+    kill "$web"
+    wait "$web" || true
     export PIXSHAR_MANUAL_ALBUM_ACTIVATION_ENABLED=true
     "$output/pixshar" serve >"$output/pixshar-web.log" 2>&1 & web=$!
     ready

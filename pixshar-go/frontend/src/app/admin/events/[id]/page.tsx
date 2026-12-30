@@ -68,6 +68,12 @@ interface EventDetail {
   accessState?: "pending" | "expired";
 }
 
+interface PaymentState {
+  status: "not_started" | "pending" | "paid" | "failed" | "cancelled" | "refunded" | "disputed";
+  reviewRequired: boolean;
+  checkoutAvailable: boolean;
+}
+
 interface Entitlement {
   originalBytes: number;
   usedOriginalBytes: number;
@@ -99,6 +105,15 @@ export default function EventDetailPage() {
   const [event, setEvent] = useState<EventDetail | null>(null);
   const [entitlement, setEntitlement] = useState<Entitlement | null>(null);
   const [entitlementError, setEntitlementError] = useState(false);
+  const [paymentResult, setPaymentResult] = useState<{
+    eventId: string;
+    value: PaymentState | null;
+    error: boolean;
+  } | null>(null);
+  const payment = paymentResult?.eventId === id ? paymentResult.value : null;
+  const paymentError = paymentResult?.eventId === id && paymentResult.error;
+  const [startingCheckout, setStartingCheckout] = useState(false);
+  const [checkoutError, setCheckoutError] = useState(false);
   const [quotaRevision, setQuotaRevision] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
@@ -161,6 +176,7 @@ export default function EventDetailPage() {
       })
       .then((data) => {
         if (data) {
+          if (data.accessState !== "pending") setPaymentResult(null);
           const saved = savedNamePolicyRef.current;
           setEvent(
             saved && saved.version > policyVersion
@@ -201,6 +217,44 @@ export default function EventDetailPage() {
       });
     return () => controller.abort();
   }, [id, quotaRevision, uploadStatus.pending, uploadStatus.processed, uploadStatus.failed]);
+
+  useEffect(() => {
+    if (event?.accessState !== "pending") return;
+    const controller = new AbortController();
+    fetch(`/api/events/${id}/payment`, { credentials: "include", signal: controller.signal })
+      .then(async (res) => {
+        if (res.status === 404) return null;
+        if (!res.ok) throw new Error("Payment status unavailable");
+        return (await res.json()) as PaymentState;
+      })
+      .then((value) => {
+        setPaymentResult({ eventId: id, value, error: false });
+        return value;
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setPaymentResult({ eventId: id, value: null, error: true });
+        }
+      });
+    return () => controller.abort();
+  }, [event?.accessState, id, quotaRevision]);
+
+  const startCheckout = async () => {
+    setStartingCheckout(true);
+    setCheckoutError(false);
+    try {
+      const response = await fetch(`/api/events/${id}/checkout`, {
+        method: "POST",
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error("Checkout unavailable");
+      const result = (await response.json()) as { url: string };
+      window.location.assign(result.url);
+    } catch {
+      setCheckoutError(true);
+      setStartingCheckout(false);
+    }
+  };
 
   useEffect(() => {
     if (!entitlement?.expiresAt) return;
@@ -661,10 +715,31 @@ export default function EventDetailPage() {
   const inactive = expired || pending;
   const quotaFull = !!entitlement && entitlement.usedOriginalBytes >= entitlement.originalBytes;
   const uploadUnavailable = quotaFull || !!entitlement?.uploadBlocked;
+  const paymentStatus =
+    payment?.reviewRequired && payment.status !== "refunded" && payment.status !== "disputed"
+      ? "review"
+      : payment?.status;
+  const paymentLabel =
+    paymentStatus === "failed" ||
+    paymentStatus === "cancelled" ||
+    paymentStatus === "refunded" ||
+    paymentStatus === "disputed" ||
+    paymentStatus === "review"
+      ? t(`payment.${paymentStatus}`)
+      : t("quota.pending");
+  const paymentDescription = paymentError
+    ? t("payment.unavailable")
+    : paymentStatus === "failed" ||
+        paymentStatus === "cancelled" ||
+        paymentStatus === "refunded" ||
+        paymentStatus === "disputed" ||
+        paymentStatus === "review"
+      ? t(`payment.${paymentStatus}Description`)
+      : t("quota.pendingDescription");
   const statusLabel = expired
     ? t("quota.expired")
     : pending
-      ? t("quota.pending")
+      ? paymentLabel
       : event.status === "DRAFT"
         ? t("status.draft")
         : event.status === "READY"
@@ -785,12 +860,37 @@ export default function EventDetailPage() {
             </Button>
           </Flex>
           {quotaSummary}
-          <Alert.Root status={expired ? "warning" : "info"} mb="16px" borderRadius="card">
+          <Alert.Root
+            status={
+              expired ||
+              paymentError ||
+              paymentStatus === "failed" ||
+              paymentStatus === "cancelled" ||
+              paymentStatus === "refunded" ||
+              paymentStatus === "disputed" ||
+              paymentStatus === "review"
+                ? "warning"
+                : "info"
+            }
+            mb="16px"
+            borderRadius="card"
+          >
             <Alert.Indicator />
             <Alert.Description>
-              {expired ? t("quota.expiredDescription") : t("quota.pendingDescription")}
+              {expired ? t("quota.expiredDescription") : paymentDescription}
             </Alert.Description>
           </Alert.Root>
+          {checkoutError && (
+            <Alert.Root status="error" mb="16px" borderRadius="card">
+              <Alert.Indicator />
+              <Alert.Description>{t("payment.checkoutError")}</Alert.Description>
+            </Alert.Root>
+          )}
+          {pending && payment?.checkoutAvailable && (
+            <Button onClick={startCheckout} loading={startingCheckout} colorPalette="accent">
+              {t("payment.continueCheckout")}
+            </Button>
+          )}
           {error && (
             <Text fontSize="13px" color="danger" mt="12px">
               {error}
