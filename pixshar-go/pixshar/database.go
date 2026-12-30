@@ -85,6 +85,10 @@ func (a *App) Migrate(ctx context.Context) error {
             );
             ALTER TABLE pixshar_checkout_payment ADD COLUMN IF NOT EXISTS checkout_url text;
             CREATE INDEX IF NOT EXISTS pixshar_checkout_payment_purchase ON pixshar_checkout_payment(purchase_id);
+            CREATE TABLE IF NOT EXISTS pixshar_stripe_event (
+                id text PRIMARY KEY, payment_id text NOT NULL REFERENCES pixshar_checkout_payment(id) ON DELETE CASCADE,
+                event_type text NOT NULL, received_at timestamptz NOT NULL DEFAULT now()
+            );
             CREATE TABLE IF NOT EXISTS pixshar_album_activation (
                 purchase_id text PRIMARY KEY REFERENCES pixshar_album_purchase(id) ON DELETE RESTRICT,
                 method text NOT NULL, reference text NOT NULL,

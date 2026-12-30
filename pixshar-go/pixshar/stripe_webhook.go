@@ -1,0 +1,93 @@
+package pixshar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/stripe/stripe-go/v87/webhook"
+)
+
+var errStripePaymentMismatch = errors.New("Stripe payment does not match the pending order")
+
+type stripePaidSession struct {
+	ID                string            `json:"id"`
+	Object            string            `json:"object"`
+	Livemode          bool              `json:"livemode"`
+	Mode              string            `json:"mode"`
+	Status            string            `json:"status"`
+	PaymentStatus     string            `json:"payment_status"`
+	PaymentIntent     string            `json:"payment_intent"`
+	Currency          string            `json:"currency"`
+	AmountTotal       int               `json:"amount_total"`
+	ClientReferenceID string            `json:"client_reference_id"`
+	Metadata          map[string]string `json:"metadata"`
+}
+
+func (a *App) acceptStripePaidWebhook(ctx context.Context, payload []byte, signature, secret string, enabled bool) error {
+	if !enabled || secret == "" {
+		return errors.New("Stripe activation is disabled")
+	}
+	event, err := webhook.ConstructEvent(payload, signature, secret)
+	if err != nil {
+		return err
+	}
+	if event.Livemode || event.Object != "event" || event.ID == "" || event.Data == nil ||
+		(event.Type != "checkout.session.completed" && event.Type != "checkout.session.async_payment_succeeded") {
+		return errStripePaymentMismatch
+	}
+	var session stripePaidSession
+	if err := json.Unmarshal(event.Data.Raw, &session); err != nil {
+		return err
+	}
+	payment := session.Metadata["payment_id"]
+	if session.Object != "checkout.session" || session.Livemode || session.Mode != "payment" ||
+		session.Status != "complete" || session.PaymentStatus != "paid" || session.ID == "" ||
+		!strings.HasPrefix(session.PaymentIntent, "pi_") || payment == "" || session.ClientReferenceID != payment {
+		return errStripePaymentMismatch
+	}
+	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
+		var album, purchase string
+		if err := tx.QueryRow(ctx, `SELECT a.event_id,a.id FROM pixshar_checkout_payment p
+			JOIN pixshar_album_purchase a ON a.id=p.purchase_id WHERE p.id=$1`, payment).Scan(&album, &purchase); err != nil {
+			return err
+		}
+		var locked string
+		if err := tx.QueryRow(ctx, `SELECT id FROM event WHERE id=$1 AND native_entitlement_required FOR UPDATE`, album).Scan(&locked); err != nil {
+			return err
+		}
+		var status, currency, sessionID string
+		var cents int
+		var intent *string
+		if err := tx.QueryRow(ctx, `SELECT status,currency,gross_cents,COALESCE(provider_session_id,''),provider_payment_id
+			FROM pixshar_checkout_payment WHERE id=$1 AND purchase_id=$2 FOR UPDATE`, payment, purchase).
+			Scan(&status, &currency, &cents, &sessionID, &intent); err != nil {
+			return err
+		}
+		if (status != "pending" && status != "paid") || sessionID != session.ID || !strings.EqualFold(currency, session.Currency) ||
+			cents != session.AmountTotal || (intent != nil && *intent != session.PaymentIntent) {
+			return errStripePaymentMismatch
+		}
+		var recordedPayment string
+		err := tx.QueryRow(ctx, `SELECT payment_id FROM pixshar_stripe_event WHERE id=$1`, event.ID).Scan(&recordedPayment)
+		if err == nil {
+			if recordedPayment != payment {
+				return errStripePaymentMismatch
+			}
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if _, err := activateLockedAlbumPayment(ctx, tx, purchase, album, "stripe", session.PaymentIntent, nil); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE pixshar_checkout_payment SET status='paid',provider_payment_id=$2,updated_at=now() WHERE id=$1`, payment, session.PaymentIntent); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO pixshar_stripe_event(id,payment_id,event_type) VALUES($1,$2,$3)`, event.ID, payment, string(event.Type))
+		return err
+	})
+}
