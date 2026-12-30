@@ -104,6 +104,27 @@ test.describe("Approved album entitlement owner view", () => {
     await expect(page.getByRole("button", { name: "Preview" })).toBeVisible();
     await expect(page.getByText("browse", { exact: true })).toBeVisible();
 
+    const initUpload = page.waitForResponse((response) =>
+      response.url().endsWith(`/api/upload/events/${eventId}/photos/init`),
+    );
+    const directUpload = page.waitForResponse((response) => response.request().method() === "PUT");
+    const completeUpload = page.waitForResponse((response) =>
+      response.url().endsWith(`/api/upload/events/${eventId}/photos/complete`),
+    );
+    await page.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.jpg");
+    const init = await initUpload;
+    expect(init.status()).toBe(200);
+    const uploadedPhoto = ((await init.json()) as { photos: { id: string }[] }).photos[0];
+    const put = await directUpload;
+    expect(put.request().headers()["if-none-match"]).toBe("*");
+    expect(put.status()).toBe(200);
+    expect((await completeUpload).status()).toBe(202);
+    const deletion = await fetch(`${API}/api/events/${eventId}/photos/${uploadedPhoto.id}`, {
+      method: "DELETE",
+      headers: { Cookie: cookie },
+    });
+    expect(deletion.status).toBe(200);
+
     sql(`INSERT INTO photo(id,"eventId","originalKey","displayKey","thumbKey",status,"updatedAt")
       SELECT 'quota-'||n||'-${eventId}','${eventId}','${eventId}/quota-'||n||'-${eventId}/original.jpg','','','PENDING',now()
       FROM generate_series(1,10) AS n;

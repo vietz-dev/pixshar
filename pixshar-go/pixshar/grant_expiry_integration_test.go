@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
 func TestApprovedSignedGrantsAreBoundedByAlbumExpiry(t *testing.T) {
@@ -25,11 +27,11 @@ func TestApprovedSignedGrantsAreBoundedByAlbumExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lifetime, err := albumGrantLifetime(ctx, app.DB, event, putLifetime)
+	lifetime, _, err := albumGrantLifetime(ctx, app.DB, event, putLifetime)
 	if err != nil {
 		t.Fatal(err)
 	}
-	write, _, err := app.putURL(ctx, key, "image/jpeg", 1024, lifetime)
+	write, _, err := app.putURL(ctx, key, "image/jpeg", 1024, lifetime, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,11 +52,25 @@ func TestApprovedSignedGrantsAreBoundedByAlbumExpiry(t *testing.T) {
 			t.Fatalf("signed grant ends at %v, album expires at %v", signed.Add(time.Duration(seconds)*time.Second), expiry)
 		}
 	}
+	late, err := app.Browser.PresignGetObject(ctx, &s3.GetObjectInput{Bucket: &app.Bucket, Key: &key}, s3.WithPresignExpires(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lateDeadline, err := signedURLDeadline(late.URL, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkAlbumGrantDeadline(&expiry, lateDeadline); !errors.Is(err, errAlbumInactive) {
+		t.Fatalf("late signed grant ending at %v = %v, want inactive", lateDeadline, err)
+	}
+	if err := checkAlbumGrantDeadline(&expiry, expiry); err != nil {
+		t.Fatalf("grant ending exactly at expiry: %v", err)
+	}
 	setExpiry("-1 minute")
 	if _, err := app.getURL(ctx, event, key, ""); !errors.Is(err, errAlbumInactive) {
 		t.Fatalf("expired read grant = %v, want inactive album", err)
 	}
-	if _, err := albumGrantLifetime(ctx, app.DB, event, putLifetime); !errors.Is(err, errAlbumInactive) {
+	if _, _, err := albumGrantLifetime(ctx, app.DB, event, putLifetime); !errors.Is(err, errAlbumInactive) {
 		t.Fatalf("expired write grant = %v, want inactive album", err)
 	}
 }

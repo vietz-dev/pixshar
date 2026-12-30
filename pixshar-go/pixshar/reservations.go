@@ -18,7 +18,7 @@ var (
 	errInventoryBlocked    = errors.New("album inventory needs reconciliation")
 )
 
-func albumGrantLifetime(ctx context.Context, db rowQueryer, event string, maximum time.Duration) (time.Duration, error) {
+func albumGrantLifetime(ctx context.Context, db rowQueryer, event string, maximum time.Duration) (time.Duration, *time.Time, error) {
 	var required bool
 	var paidAt, expiry *time.Time
 	var databaseNow time.Time
@@ -26,20 +26,27 @@ func albumGrantLifetime(ctx context.Context, db rowQueryer, event string, maximu
 		FROM event e LEFT JOIN pixshar_album_purchase p ON p.event_id=e.id WHERE e.id=$1`, event).
 		Scan(&required, &paidAt, &expiry, &databaseNow)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if !required {
-		return maximum, nil
+		return maximum, nil, nil
 	}
 	if paidAt == nil || expiry == nil {
-		return 0, errAlbumInactive
+		return 0, nil, errAlbumInactive
 	}
 	// S3 signs at whole-second precision; account for database and signer clocks.
 	remaining := min(expiry.Sub(databaseNow), time.Until(*expiry)) - time.Second
 	if remaining < time.Second {
-		return 0, errAlbumInactive
+		return 0, nil, errAlbumInactive
 	}
-	return min(maximum, remaining.Truncate(time.Second)), nil
+	return min(maximum, remaining.Truncate(time.Second)), expiry, nil
+}
+
+func checkAlbumGrantDeadline(expiry *time.Time, deadline time.Time) error {
+	if expiry != nil && deadline.After(*expiry) {
+		return errAlbumInactive
+	}
+	return nil
 }
 
 // The event lock serializes every reservation against deletion and other uploads.

@@ -46,7 +46,7 @@ func isMissingObject(err error) bool {
 }
 
 func (a *App) getURL(ctx context.Context, event, key, name string) (string, error) {
-	lifetime, err := albumGrantLifetime(ctx, a.DB, event, time.Hour)
+	lifetime, expiry, err := albumGrantLifetime(ctx, a.DB, event, time.Hour)
 	if err != nil {
 		return "", err
 	}
@@ -58,25 +58,42 @@ func (a *App) getURL(ctx context.Context, event, key, name string) (string, erro
 	if err != nil {
 		return "", err
 	}
+	deadline, err := signedURLDeadline(request.URL, lifetime)
+	if err != nil {
+		return "", err
+	}
+	if err := checkAlbumGrantDeadline(expiry, deadline); err != nil {
+		return "", err
+	}
 	return request.URL, nil
 }
 
-func (a *App) putURL(ctx context.Context, key, contentType string, size int64, lifetime time.Duration) (string, time.Time, error) {
-	request, err := a.Browser.PresignPutObject(ctx, &s3.PutObjectInput{
-		Bucket: &a.Bucket, Key: &key, ContentType: &contentType, ContentLength: &size,
-	}, s3.WithPresignExpires(lifetime))
+func (a *App) putURL(ctx context.Context, key, contentType string, size int64, lifetime time.Duration, singleUse bool) (string, time.Time, error) {
+	input := &s3.PutObjectInput{Bucket: &a.Bucket, Key: &key, ContentType: &contentType, ContentLength: &size}
+	if singleUse {
+		input.IfNoneMatch = aws.String("*")
+	}
+	request, err := a.Browser.PresignPutObject(ctx, input, s3.WithPresignExpires(lifetime))
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	link, err := url.Parse(request.URL)
+	deadline, err := signedURLDeadline(request.URL, lifetime)
 	if err != nil {
-		return "", time.Time{}, errors.New("invalid signed PUT URL")
+		return "", time.Time{}, err
+	}
+	return request.URL, deadline, nil
+}
+
+func signedURLDeadline(raw string, lifetime time.Duration) (time.Time, error) {
+	link, err := url.Parse(raw)
+	if err != nil {
+		return time.Time{}, errors.New("invalid signed URL")
 	}
 	signedAt, err := time.Parse("20060102T150405Z", link.Query().Get("X-Amz-Date"))
 	if err != nil {
-		return "", time.Time{}, errors.New("invalid signed PUT timestamp")
+		return time.Time{}, errors.New("invalid signed URL timestamp")
 	}
-	return request.URL, signedAt.Add(lifetime), nil
+	return signedAt.Add(lifetime), nil
 }
 
 func (a *App) objectSize(ctx context.Context, key string) (int64, error) {
@@ -275,24 +292,32 @@ func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, ph
 		(p.Status != "FAILED" && (p.Staging == nil || p.Expected == nil)) {
 		return nil, uploadMetadata
 	}
+	key := canonical
+	attempt := ""
+	if guest != "" || paidAlbum {
+		digest := sha256.Sum256([]byte(ID()))
+		attempt = hex.EncodeToString(digest[:])
+		binding := attempt
+		if guest != "" {
+			binding = guest + "-" + attempt
+		}
+		key = stagingKey(event, p.ID, ext, binding)
+	}
+	staging := canonical
+	if guest == "" {
+		staging = key
+	}
 	// A compatible failed legacy row is adopted only after all stored metadata agrees.
 	_, err = tx.Exec(ctx, `UPDATE photo SET native_expected_size=$2,native_upload_key=$3,
 		native_probe_at=now()+interval '30 seconds',"updatedAt"=now(),
 		attempts=CASE WHEN status='FAILED' THEN 0 ELSE attempts END,
 		"lastError"=CASE WHEN status='FAILED' THEN NULL ELSE "lastError" END,
 		native_ready_at=NULL,native_claim=NULL,native_lease_until=NULL,status='PENDING'
-		WHERE id=$1`, p.ID, file.Size, canonical)
+		WHERE id=$1`, p.ID, file.Size, staging)
 	if err != nil {
 		return nil, err
 	}
-	key := canonical
-	attempt := ""
-	if guest != "" {
-		digest := sha256.Sum256([]byte(ID()))
-		attempt = hex.EncodeToString(digest[:])
-		key = stagingKey(event, p.ID, ext, guest+"-"+attempt)
-	}
-	lifetime, err := albumGrantLifetime(ctx, tx, event, putLifetime)
+	lifetime, expiry, err := albumGrantLifetime(ctx, tx, event, putLifetime)
 	if err != nil {
 		return nil, err
 	}
@@ -304,8 +329,11 @@ func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, ph
 			return nil, err
 		}
 	}
-	link, signedExpiry, err := a.putURL(ctx, key, file.ContentType, file.Size, lifetime)
+	link, signedExpiry, err := a.putURL(ctx, key, file.ContentType, file.Size, lifetime, paidAlbum)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkAlbumGrantDeadline(expiry, signedExpiry); err != nil {
 		return nil, err
 	}
 	if paidAlbum {
@@ -334,7 +362,7 @@ func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, ph
 			return nil, err
 		}
 	}
-	return Object{"fileHash": file.Hash, "duplicate": false, "status": "PENDING", "id": p.ID, "uploadUrl": link, "contentType": file.ContentType, "uploadToken": attempt}, nil
+	return Object{"fileHash": file.Hash, "duplicate": false, "status": "PENDING", "id": p.ID, "uploadUrl": link, "contentType": file.ContentType, "uploadToken": attempt, "singleUse": paidAlbum}, nil
 }
 
 func validStagingKey(event, photo, ext, key string) bool {

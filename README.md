@@ -12,7 +12,7 @@ The application is a standalone Laravel Go binary. Its React frontend and Postgr
 
 For `APP_KEY`, prefix a randomly generated 32-byte base64 value with `base64:`. Keep it stable across restarts and replicas. Set `APP_URL` to the exact public application origin. Use HTTPS and set `PIXSHAR_SECURE_COOKIES=true` outside local development.
 
-Compose uses PostgreSQL and Silo, a MinIO-compatible S3 server, with persistent volumes. Back up an existing MinIO volume before upgrading. The browser must be able to reach `S3_PUBLIC_ENDPOINT`; it may differ from the internal `S3_ENDPOINT`. Configure the bucket's CORS policy to allow the application origin to use GET, HEAD and PUT. Do not make the bucket public: signed URLs provide access. Older Compose versions enabled anonymous bucket reads; this upgrade does not remove an existing bucket policy, so review it before relying on gallery privacy.
+Compose uses PostgreSQL and Silo, a MinIO-compatible S3 server, with persistent volumes. Back up an existing MinIO volume before upgrading. The browser must be able to reach `S3_PUBLIC_ENDPOINT`; it may differ from the internal `S3_ENDPOINT`. Configure the bucket's CORS policy to allow the application origin to use GET, HEAD and PUT and to send the `If-None-Match` header for paid uploads. Do not make the bucket public: signed URLs provide access. Older Compose versions enabled anonymous bucket reads; this upgrade does not remove an existing bucket policy, so review it before relying on gallery privacy.
 
 ## Build and run the binary
 
