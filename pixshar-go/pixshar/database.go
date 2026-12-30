@@ -83,6 +83,7 @@ func (a *App) Migrate(ctx context.Context) error {
                 provider_session_id text UNIQUE, provider_payment_id text UNIQUE,
                 created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
             );
+            ALTER TABLE pixshar_checkout_payment ADD COLUMN IF NOT EXISTS checkout_url text;
             CREATE INDEX IF NOT EXISTS pixshar_checkout_payment_purchase ON pixshar_checkout_payment(purchase_id);
             CREATE TABLE IF NOT EXISTS pixshar_album_activation (
                 purchase_id text PRIMARY KEY REFERENCES pixshar_album_purchase(id) ON DELETE RESTRICT,
