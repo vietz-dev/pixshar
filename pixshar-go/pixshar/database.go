@@ -86,7 +86,12 @@ func (a *App) Migrate(ctx context.Context) error {
             );
             ALTER TABLE pixshar_checkout_payment ADD COLUMN IF NOT EXISTS checkout_url text,
                 ADD COLUMN IF NOT EXISTS buyer_user_id text, ADD COLUMN IF NOT EXISTS buyer_email text,
-                ADD COLUMN IF NOT EXISTS review_required boolean NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS review_reason text;
+                ADD COLUMN IF NOT EXISTS review_required boolean NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS review_reason text,
+                ADD COLUMN IF NOT EXISTS reconcile_next_at timestamptz NOT NULL DEFAULT now(),
+                ADD COLUMN IF NOT EXISTS reconcile_claim text, ADD COLUMN IF NOT EXISTS reconcile_lease_until timestamptz,
+                ADD COLUMN IF NOT EXISTS reconcile_paid_intent text;
+            CREATE INDEX IF NOT EXISTS pixshar_checkout_reconcile_due ON pixshar_checkout_payment(reconcile_next_at)
+                WHERE status='pending' AND provider_session_id IS NOT NULL;
             CREATE INDEX IF NOT EXISTS pixshar_checkout_payment_purchase ON pixshar_checkout_payment(purchase_id);
             CREATE UNIQUE INDEX IF NOT EXISTS pixshar_checkout_payment_pending ON pixshar_checkout_payment(purchase_id) WHERE status='pending';
             CREATE TABLE IF NOT EXISTS pixshar_payment_notification (

@@ -79,11 +79,11 @@ func (a *App) acceptStripePaidWebhook(ctx context.Context, payload []byte, signa
 		}
 		var status, currency, sessionID string
 		var cents int
-		var intent, existingReason *string
+		var intent, reconciledIntent, existingReason *string
 		var reviewRequired bool
-		if err := tx.QueryRow(ctx, `SELECT status,currency,gross_cents,COALESCE(provider_session_id,''),provider_payment_id,review_required,review_reason
+		if err := tx.QueryRow(ctx, `SELECT status,currency,gross_cents,COALESCE(provider_session_id,''),provider_payment_id,reconcile_paid_intent,review_required,review_reason
 			FROM pixshar_checkout_payment WHERE id=$1 AND purchase_id=$2 FOR UPDATE`, payment, purchase).
-			Scan(&status, &currency, &cents, &sessionID, &intent, &reviewRequired, &existingReason); err != nil {
+			Scan(&status, &currency, &cents, &sessionID, &intent, &reconciledIntent, &reviewRequired, &existingReason); err != nil {
 			return err
 		}
 		if sessionID != session.ID || !strings.EqualFold(currency, session.Currency) || cents != session.AmountTotal {
@@ -120,7 +120,9 @@ func (a *App) acceptStripePaidWebhook(ctx context.Context, payload []byte, signa
 			reason = "album_deleted"
 		case intent != nil && *intent != session.PaymentIntent:
 			reason = "duplicate_capture"
-		case reviewRequired:
+		case reconciledIntent != nil && *reconciledIntent != session.PaymentIntent:
+			reason = "provider_intent_mismatch"
+		case reviewRequired && (existingReason == nil || *existingReason != "provider_paid_without_webhook"):
 			if existingReason != nil {
 				reason = *existingReason
 			} else {
