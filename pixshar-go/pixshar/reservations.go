@@ -3,6 +3,8 @@ package pixshar
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -14,6 +16,30 @@ var (
 	errAlbumStagingFull    = errors.New("album staging capacity is full")
 	errReservationMismatch = errors.New("upload reservation does not match")
 )
+
+func albumGrantLifetime(ctx context.Context, db rowQueryer, event string, maximum time.Duration) (time.Duration, error) {
+	var required bool
+	var paidAt, expiry *time.Time
+	var databaseNow time.Time
+	err := db.QueryRow(ctx, `SELECT e.native_entitlement_required,p.paid_at,p.expires_at,clock_timestamp()
+		FROM event e LEFT JOIN pixshar_album_purchase p ON p.event_id=e.id WHERE e.id=$1`, event).
+		Scan(&required, &paidAt, &expiry, &databaseNow)
+	if err != nil {
+		return 0, err
+	}
+	if !required {
+		return maximum, nil
+	}
+	if paidAt == nil || expiry == nil {
+		return 0, errAlbumInactive
+	}
+	// S3 signs at whole-second precision; account for database and signer clocks.
+	remaining := min(expiry.Sub(databaseNow), time.Until(*expiry)) - time.Second
+	if remaining < time.Second {
+		return 0, errAlbumInactive
+	}
+	return min(maximum, remaining.Truncate(time.Second)), nil
+}
 
 // The event lock serializes every reservation against deletion and other uploads.
 func lockAlbumBudget(ctx context.Context, tx pgx.Tx, event string) (int64, error) {
@@ -65,7 +91,8 @@ func reserveOriginal(ctx context.Context, tx pgx.Tx, event, photo string, size i
 }
 
 func reserveStaging(ctx context.Context, tx pgx.Tx, event, photo, key string, size int64, grantUntil time.Time) error {
-	if size <= 0 || size > maxPhotoBytes || !validPhotoObjectKey(event, photo, key) {
+	ext := strings.TrimPrefix(filepath.Ext(key), ".")
+	if size <= 0 || size > maxPhotoBytes || ext == "" || (ext != "jpg" && imageTypes["image/"+ext] != ext) || !validStagingKey(event, photo, ext, key) {
 		return errReservationMismatch
 	}
 	limit, err := lockAlbumBudget(ctx, tx, event)

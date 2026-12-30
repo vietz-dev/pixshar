@@ -47,6 +47,7 @@ func (a *App) Migrate(ctx context.Context) error {
             ALTER TABLE "user" ADD COLUMN IF NOT EXISTS native_role text NOT NULL DEFAULT 'ADMIN';
             ALTER TABLE event ADD COLUMN IF NOT EXISTS native_gallery_password_version bigint NOT NULL DEFAULT 0;
             ALTER TABLE event ADD COLUMN IF NOT EXISTS "guestNameRequired" boolean NOT NULL DEFAULT false;
+            ALTER TABLE event ADD COLUMN IF NOT EXISTS native_entitlement_required boolean NOT NULL DEFAULT false;
             CREATE INDEX IF NOT EXISTS pixshar_event_owner_created ON event("createdById", "createdAt" DESC);
             CREATE TABLE IF NOT EXISTS pixshar_album_purchase (
                 id text PRIMARY KEY,
@@ -64,6 +65,7 @@ func (a *App) Migrate(ctx context.Context) error {
                 bytes bigint NOT NULL CHECK (bytes > 0)
             );
             CREATE INDEX IF NOT EXISTS pixshar_original_reservation_event ON pixshar_original_reservation(event_id);
+            -- Deletion of an album cannot revoke a signed PUT; retain these rows until the sweep.
             CREATE TABLE IF NOT EXISTS pixshar_staging_reservation (
                 object_key text PRIMARY KEY, event_id text NOT NULL, photo_id text NOT NULL,
                 bytes bigint NOT NULL CHECK (bytes > 0), grant_until timestamptz NOT NULL

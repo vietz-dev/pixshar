@@ -253,7 +253,7 @@ func PhotoStream(r *web.Request, id string) *web.Response {
 				if !validPhotoObjectKey(id, photo["id"].(string), key) {
 					return nil, nil
 				}
-				url, err := From(r).getURL(r, key, "")
+				url, err := From(r).getURL(r, id, key, "")
 				if err != nil {
 					return nil, err
 				}
@@ -298,7 +298,7 @@ func ArchiveStream(r *web.Request, id string) *web.Response {
 			return nil, nil
 		}
 		if guest {
-			current, err = signGuestArchives(r, current)
+			current, err = signGuestArchives(r, id, current)
 			if err != nil {
 				return nil, err
 			}

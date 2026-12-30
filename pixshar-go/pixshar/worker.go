@@ -462,6 +462,10 @@ func (a *App) cleanObjects(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		deferred, err := deferStagingCleanup(ctx, tx, key, prefix)
+		if err != nil || deferred {
+			return err
+		}
 		if prefix {
 			err = a.deletePrefix(ctx, key)
 		} else {
@@ -470,9 +474,47 @@ func (a *App) cleanObjects(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `DELETE FROM pixshar_staging_reservation
+			WHERE (NOT $2 AND object_key=$1) OR ($2 AND left(object_key,length($1))=$1)`, key, prefix); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, "DELETE FROM pixshar_object_cleanup WHERE key=$1 AND prefix=$2", key, prefix)
 		return err
 	})
+}
+
+func deferStagingCleanup(ctx context.Context, tx pgx.Tx, key string, prefix bool) (bool, error) {
+	rows, err := tx.Query(ctx, `SELECT s.grant_until,clock_timestamp(),
+		EXISTS(SELECT 1 FROM photo p WHERE p.id=s.photo_id AND p.status IN ('PENDING','PROCESSING') AND p.native_upload_key=s.object_key)
+		FROM pixshar_staging_reservation s
+		WHERE (NOT $2 AND s.object_key=$1) OR ($2 AND left(s.object_key,length($1))=$1)
+		ORDER BY s.object_key FOR UPDATE OF s`, key, prefix)
+	if err != nil {
+		return false, err
+	}
+	var deferUntil time.Time
+	for rows.Next() {
+		var grantUntil, now time.Time
+		var inUse bool
+		if err := rows.Scan(&grantUntil, &now, &inUse); err != nil {
+			rows.Close()
+			return false, err
+		}
+		if grantUntil.After(now) && grantUntil.After(deferUntil) {
+			deferUntil = grantUntil
+		}
+		if inUse && now.Add(time.Minute).After(deferUntil) {
+			deferUntil = now.Add(time.Minute)
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil || deferUntil.IsZero() {
+		return false, err
+	}
+	_, err = tx.Exec(ctx, `UPDATE pixshar_object_cleanup SET scheduled_at=greatest(scheduled_at,$3)
+		WHERE key=$1 AND prefix=$2`, key, prefix, deferUntil)
+	return true, err
 }
 
 func (a *App) publishOriginal(ctx context.Context, key, path, mediaType, digest string) error {

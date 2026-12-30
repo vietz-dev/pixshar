@@ -16,7 +16,7 @@ import (
 	"go.laravel.com/web"
 )
 
-const eventJSON = `to_jsonb(event)-ARRAY['passwordHash','native_gallery_password_version']||jsonb_build_object(
+const eventJSON = `to_jsonb(event)-ARRAY['passwordHash','native_gallery_password_version','native_entitlement_required']||jsonb_build_object(
     'createdAt',to_char("createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'updatedAt',to_char("updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
 const photoJSON = `to_jsonb(photo)-ARRAY['native_ready_at','native_claim','native_lease_until','native_expected_size','native_put_expires_at','native_upload_key','native_probe_at']||
@@ -75,9 +75,9 @@ func CreateEvent(r *web.Request, admin adminSession) *web.Response {
 	if err != nil {
 		return failure(err)
 	}
-	value, err := object(r, `INSERT INTO event (id,slug,name,description,"passwordHash",password,status,"createdById","createdAt","updatedAt")
-        VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,now(),now()) ON CONFLICT (slug) DO NOTHING RETURNING `+eventJSON,
-		"c"+ID()[:24], slug, name, description, hash, encrypted, status, admin.ID)
+	value, err := object(r, `INSERT INTO event (id,slug,name,description,"passwordHash",password,status,"createdById",native_entitlement_required,"createdAt","updatedAt")
+        VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,now(),now()) ON CONFLICT (slug) DO NOTHING RETURNING `+eventJSON,
+		"c"+ID()[:24], slug, name, description, hash, encrypted, status, admin.ID, a.PaidAlbumsEnabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return problem(409, "Slug already exists")
 	}
@@ -370,7 +370,7 @@ func photosWithURLs(r *web.Request, id string, guest bool) ([]Object, error) {
 				if !validPhotoObjectKey(id, photo["id"].(string), key) {
 					return nil, errors.New("photo variant outside event scope")
 				}
-				url, err = a.getURL(r, key, "")
+				url, err = a.getURL(r, id, key, "")
 				if err != nil {
 					return nil, err
 				}

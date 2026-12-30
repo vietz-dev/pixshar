@@ -16,7 +16,7 @@ var (
 // A purchase is deliberately not activated by this operation.
 func createAlbumPurchase(ctx context.Context, tx pgx.Tx, event, owner, offerID string, version int) (string, error) {
 	var owned string
-	if err := tx.QueryRow(ctx, `SELECT id FROM event WHERE id=$1 AND "createdById"=$2 FOR UPDATE`, event, owner).Scan(&owned); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT id FROM event WHERE id=$1 AND "createdById"=$2 AND native_entitlement_required FOR UPDATE`, event, owner).Scan(&owned); err != nil {
 		return "", err
 	}
 	var id, existingOffer string

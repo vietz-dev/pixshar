@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   API,
@@ -49,58 +51,73 @@ describe("Approved album offers", () => {
   });
 });
 
-describe.skipIf(process.env.PIXSHAR_HOSTED_MODE !== "true")(
-  "Approved hosted album purchase",
-  () => {
-    let cookie: string;
-    let album: TestEvent;
+describe.skipIf(
+  process.env.PIXSHAR_HOSTED_MODE !== "true" || process.env.PIXSHAR_PAID_ALBUMS_ENABLED !== "true",
+)("Approved hosted album purchase", () => {
+  let cookie: string;
+  let album: TestEvent;
 
-    beforeAll(async () => {
-      cookie = await signInAdmin();
-      album = await createEvent(cookie, { name: "Wedding album" });
-    });
+  beforeAll(async () => {
+    cookie = await signInAdmin();
+    album = await createEvent(cookie, { name: "Wedding album" });
+  });
 
-    afterAll(async () => {
-      if (album) await deleteEvent(cookie, album.id);
-    });
+  afterAll(async () => {
+    if (album) await deleteEvent(cookie, album.id);
+  });
 
-    it("snapshots server terms without activating and handles retries", async () => {
-      const path = `/api/events/${album.id}/purchase`;
-      const request = () =>
-        authedFetch(path, cookie, {
-          method: "POST",
-          body: JSON.stringify({
-            offerId: "5gb-90d",
-            version: 1,
-            grossCents: 1,
-            originalBytes: 99999999999,
-          }),
-        });
-      expect((await fetch(`${API}${path}`, { method: "POST" })).status).toBe(401);
-      const created = await request();
-      expect(created.status).toBe(201);
-      const { id } = (await created.json()) as { id: string };
-      const retried = await request();
-      expect(retried.status).toBe(201);
-      expect(await retried.json()).toEqual({ id });
-      const entitlement = await authedFetch(`/api/events/${album.id}/entitlement`, cookie);
-      expect(entitlement.status).toBe(200);
-      expect(await entitlement.json()).toEqual({
-        id,
-        offerId: "5gb-90d",
-        version: 1,
-        currency: "EUR",
-        grossCents: 2400,
-        originalBytes: 5000000000,
-        termDays: 90,
-        paidAt: null,
-        expiresAt: null,
-      });
-      const conflict = await authedFetch(path, cookie, {
+  it("snapshots server terms without activating and handles retries", async () => {
+    const path = `/api/events/${album.id}/purchase`;
+    const request = () =>
+      authedFetch(path, cookie, {
         method: "POST",
-        body: JSON.stringify({ offerId: "25gb-365d", version: 1 }),
+        body: JSON.stringify({
+          offerId: "5gb-90d",
+          version: 1,
+          grossCents: 1,
+          originalBytes: 99999999999,
+        }),
       });
-      expect(conflict.status).toBe(409);
+    expect((await fetch(`${API}${path}`, { method: "POST" })).status).toBe(401);
+    const created = await request();
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    const retried = await request();
+    expect(retried.status).toBe(201);
+    expect(await retried.json()).toEqual({ id });
+    const entitlement = await authedFetch(`/api/events/${album.id}/entitlement`, cookie);
+    expect(entitlement.status).toBe(200);
+    expect(await entitlement.json()).toEqual({
+      id,
+      offerId: "5gb-90d",
+      version: 1,
+      currency: "EUR",
+      grossCents: 2400,
+      originalBytes: 5000000000,
+      termDays: 90,
+      paidAt: null,
+      expiresAt: null,
     });
-  },
-);
+    const photo = readFileSync("pixshar-go/pixshar/testdata/bell-100px.heic");
+    const upload = await authedFetch(`/api/upload/events/${album.id}/photos/init`, cookie, {
+      method: "POST",
+      body: JSON.stringify({
+        files: [
+          {
+            fileName: "bell-100px.heic",
+            ext: "heic",
+            contentType: "image/heic",
+            size: photo.length,
+            fileHash: createHash("sha256").update(photo).digest("hex"),
+          },
+        ],
+      }),
+    });
+    expect(upload.status).toBe(403);
+    const conflict = await authedFetch(path, cookie, {
+      method: "POST",
+      body: JSON.stringify({ offerId: "25gb-365d", version: 1 }),
+    });
+    expect(conflict.status).toBe(409);
+  });
+});

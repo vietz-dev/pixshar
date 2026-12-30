@@ -31,6 +31,9 @@ func purchaseFixture(t *testing.T) (*App, context.Context, string, string, strin
 	}
 	owner, other, event := ID(), ID(), ID()
 	t.Cleanup(func() {
+		if _, err := app.DB.Exec(ctx, `DELETE FROM pixshar_object_cleanup WHERE left(key,length($1)+1)=$1||'/'`, event); err != nil {
+			t.Error(err)
+		}
 		if _, err := app.DB.Exec(ctx, `DELETE FROM pixshar_staging_reservation WHERE event_id=$1`, event); err != nil {
 			t.Error(err)
 		}
@@ -49,7 +52,7 @@ func purchaseFixture(t *testing.T) (*App, context.Context, string, string, strin
 			t.Fatal(err)
 		}
 	}
-	if _, err := app.DB.Exec(ctx, `INSERT INTO event(id,slug,name,"passwordHash",status,"createdById","updatedAt") VALUES($1,$1,'Wedding album','fixture','DRAFT',$2,now())`, event, owner); err != nil {
+	if _, err := app.DB.Exec(ctx, `INSERT INTO event(id,slug,name,"passwordHash",status,"createdById",native_entitlement_required,"updatedAt") VALUES($1,$1,'Wedding album','fixture','DRAFT',$2,true,now())`, event, owner); err != nil {
 		t.Fatal(err)
 	}
 	return app, ctx, event, owner, other

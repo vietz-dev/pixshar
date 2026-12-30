@@ -89,7 +89,7 @@ func guestArchiveState(r *web.Request, id string) (Object, error) {
 	return value, nil
 }
 
-func signGuestArchives(r *web.Request, state Object) (Object, error) {
+func signGuestArchives(r *web.Request, event string, state Object) (Object, error) {
 	value := maps.Clone(state)
 	variants := make(Object)
 	for quality, raw := range state["variants"].(Object) {
@@ -106,7 +106,7 @@ func signGuestArchives(r *web.Request, state Object) (Object, error) {
 			if len(parts) > 1 {
 				name = fmt.Sprintf("%s-part-%d-of-%d.zip", base, part["index"].(int), len(parts))
 			}
-			url, err := From(r).getURL(r, part["url"].(string), name)
+			url, err := From(r).getURL(r, event, part["url"].(string), name)
 			if err != nil {
 				return nil, err
 			}
@@ -128,7 +128,7 @@ func guestArchives(r *web.Request, id string) (Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	return signGuestArchives(r, state)
+	return signGuestArchives(r, id, state)
 }
 
 func archiveVariant(r *web.Request, id, quality string) (Object, error) {
