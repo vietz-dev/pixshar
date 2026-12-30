@@ -446,6 +446,9 @@ func CompleteUpload(actor string) func(*web.Request, string) *web.Response {
 			return strings.Compare(left.ID, right.ID)
 		})
 		err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+			if err := lockAlbumForMedia(r, tx, event); err != nil {
+				return err
+			}
 			for _, item := range items {
 				current, err := a.completion(r, tx, event, item.ID, guest, selection.UploadTokens[item.ID], true)
 				if err != nil {
@@ -475,6 +478,9 @@ func CompleteUpload(actor string) func(*web.Request, string) *web.Response {
 
 func (a *App) completeBatch(ctx context.Context, event string, ids []string, guest string) error {
 	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
+		if err := lockAlbumForMedia(ctx, tx, event); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT p.id,p."originalKey",p.status,p.native_upload_key,
             COALESCE(p."fileHash",''),p.native_expected_size,p.native_ready_at IS NOT NULL,
             CASE WHEN $3::text='' THEN COALESCE(p.native_upload_key,p."originalKey") ELSE

@@ -137,8 +137,11 @@ func (a *App) archivePartsVisible(ctx context.Context, job, event string) ([]arc
 func (a *App) workArchive(ctx context.Context) error {
 	job := archiveJob{Token: ID()}
 	err := a.DB.QueryRow(ctx, `WITH next AS(
-        SELECT id FROM download_job WHERE status='QUEUED' OR (status='DEBOUNCING' AND "debounceUntil"<=now())
-            OR (status='BUILDING' AND native_lease_until<=now())
+        SELECT id FROM download_job WHERE (status='QUEUED' OR (status='DEBOUNCING' AND "debounceUntil"<=now())
+            OR (status='BUILDING' AND native_lease_until<=now()))
+        AND EXISTS (SELECT 1 FROM event e WHERE e.id=download_job."eventId" AND
+            (NOT e.native_entitlement_required OR EXISTS (SELECT 1 FROM pixshar_album_purchase p
+                WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp())))
         ORDER BY COALESCE("queuedAt","debounceUntil","createdAt"),id FOR UPDATE SKIP LOCKED LIMIT 1
         ) UPDATE download_job j SET status='BUILDING',native_claim=$1,native_lease_until=now()+interval '2 minutes',
           native_dirty=false,"processedPhotos"=0,"uploadProgress"=0,"heartbeatAt"=now(),"updatedAt"=now()
@@ -193,7 +196,10 @@ func (a *App) workArchive(ctx context.Context) error {
       "uploadProgress"=CASE WHEN native_revision=$3 AND NOT native_dirty AND $4 IS NULL THEN 100 ELSE 0 END,
       "processedPhotos"=CASE WHEN native_revision=$3 AND NOT native_dirty AND $4 IS NULL THEN "photoCount" ELSE 0 END,
       "updatedAt"=now(),native_claim=NULL,native_lease_until=NULL,native_dirty=false
-      WHERE id=$1 AND native_claim=$2 AND native_lease_until>now()`, job.ID, job.Token, job.Revision, reason)
+      WHERE id=$1 AND native_claim=$2 AND native_lease_until>now()
+      AND EXISTS (SELECT 1 FROM event e WHERE e.id=download_job."eventId" AND
+          (NOT e.native_entitlement_required OR EXISTS (SELECT 1 FROM pixshar_album_purchase p
+              WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp())))`, job.ID, job.Token, job.Revision, reason)
 	return errors.Join(err, updateErr)
 }
 
@@ -201,7 +207,10 @@ func (a *App) renewArchiveLease(ctx context.Context, job archiveJob, advanced bo
 	tag, err := a.DB.Exec(ctx, `UPDATE download_job SET
         native_lease_until=CASE WHEN $4 THEN now()+interval '2 minutes' ELSE native_lease_until END,
         "heartbeatAt"=CASE WHEN $4 THEN now() ELSE "heartbeatAt" END
-        WHERE id=$1 AND native_claim=$2 AND native_revision=$3 AND native_lease_until>clock_timestamp()`,
+        WHERE id=$1 AND native_claim=$2 AND native_revision=$3 AND native_lease_until>clock_timestamp()
+        AND EXISTS (SELECT 1 FROM event e WHERE e.id=download_job."eventId" AND
+            (NOT e.native_entitlement_required OR EXISTS (SELECT 1 FROM pixshar_album_purchase p
+                WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp())))`,
 		job.ID, job.Token, job.Revision, advanced)
 	return err == nil && tag.RowsAffected() == 1, err
 }
@@ -350,6 +359,9 @@ func (a *App) publishArchivePart(ctx context.Context, job archiveJob, slug strin
 		}
 	}
 	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
+		if err := lockAlbumForMedia(ctx, tx, job.Event); err != nil {
+			return err
+		}
 		var state int
 		err := tx.QueryRow(ctx, `SELECT 1 FROM download_job WHERE id=$1 AND native_claim=$2 AND native_revision=$3 AND native_lease_until>clock_timestamp() FOR UPDATE`,
 			job.ID, job.Token, job.Revision).Scan(&state)

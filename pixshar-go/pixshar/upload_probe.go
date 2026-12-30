@@ -50,6 +50,12 @@ func (a *App) probeGuestUploads(ctx context.Context) error {
 	var rejected uploadProblem
 	terminal := errors.As(checkErr, &rejected)
 	err = pgx.BeginFunc(finish, a.DB, func(tx pgx.Tx) error {
+		if err := lockAlbumForMedia(finish, tx, event); err != nil {
+			if errors.Is(err, errAlbumInactive) || errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
 		current, err := readUploadPhoto(finish, tx, event, photo, true)
 		if err != nil || current.Status != "PENDING" || current.Ready {
 			return err

@@ -85,6 +85,9 @@ func (a *App) claimPhoto(ctx context.Context) (photoClaim, error) {
         SELECT id FROM photo
         WHERE native_ready_at<=now() AND (
             status='PENDING' OR (status='PROCESSING' AND native_lease_until<=now()))
+        AND EXISTS (SELECT 1 FROM event e WHERE e.id=photo."eventId" AND
+            (NOT e.native_entitlement_required OR EXISTS (SELECT 1 FROM pixshar_album_purchase p
+                WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp())))
         ORDER BY native_ready_at,id FOR UPDATE SKIP LOCKED LIMIT 1
         )
         UPDATE photo p SET status='PROCESSING',native_claim=$1,native_lease_until=now()+interval '2 minutes',
@@ -218,10 +221,10 @@ func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
 		size += info.Size()
 	}
 	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
-		var event string
-		if err := tx.QueryRow(ctx, "SELECT id FROM event WHERE id=$1 FOR UPDATE", claim.Event).Scan(&event); err != nil {
+		if err := lockAlbumForMedia(ctx, tx, claim.Event); err != nil {
 			return err
 		}
+		var event string
 		err := tx.QueryRow(ctx, `UPDATE photo SET status='PROCESSED',native_claim=NULL,native_lease_until=NULL,native_ready_at=NULL,
           "originalKey"=$3,"displayKey"=$4,"thumbKey"=$5,"sizeBytes"=$6,"placeholderDataUrl"=$7,"lastError"=NULL,"updatedAt"=now()
           WHERE id=$1 AND native_claim=$2 AND native_lease_until>clock_timestamp() RETURNING "eventId"`,
@@ -437,7 +440,10 @@ func (a *App) probeUploads(ctx context.Context) error {
         AND COALESCE("fileHash",'')=$7 AND native_expected_size IS NOT DISTINCT FROM $8`
 	args := []any{photo.ID, updated, lease, putExpiry, photo.Original, photo.Staging, photo.Hash, photo.Expected}
 	if err == nil {
-		_, err = a.DB.Exec(finish, `UPDATE photo SET native_ready_at=now() `+claimFilter, args...)
+		_, err = a.DB.Exec(finish, `UPDATE photo SET native_ready_at=now() `+claimFilter+`
+			AND EXISTS (SELECT 1 FROM event e WHERE e.id=photo."eventId" AND
+				(NOT e.native_entitlement_required OR EXISTS (SELECT 1 FROM pixshar_album_purchase p
+					WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp())))`, args...)
 		return err
 	}
 	var rejected uploadProblem

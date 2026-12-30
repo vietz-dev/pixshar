@@ -43,9 +43,16 @@ func albumGrantLifetime(ctx context.Context, db rowQueryer, event string, maximu
 
 // The event lock serializes every reservation against deletion and other uploads.
 func lockAlbumBudget(ctx context.Context, tx pgx.Tx, event string) (int64, error) {
+	var locked string
+	if err := tx.QueryRow(ctx, `SELECT id FROM event WHERE id=$1 FOR UPDATE`, event).Scan(&locked); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, errAlbumInactive
+		}
+		return 0, err
+	}
 	var limit int64
-	err := tx.QueryRow(ctx, `SELECT p.original_bytes FROM event e JOIN pixshar_album_purchase p ON p.event_id=e.id
-		WHERE e.id=$1 AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp() FOR UPDATE OF e`, event).Scan(&limit)
+	err := tx.QueryRow(ctx, `SELECT original_bytes FROM pixshar_album_purchase
+		WHERE event_id=$1 AND paid_at IS NOT NULL AND expires_at>clock_timestamp()`, event).Scan(&limit)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, errAlbumInactive
 	}

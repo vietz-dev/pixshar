@@ -104,6 +104,20 @@ func EventDetail(r *web.Request, id string) *web.Response {
 			return failure(err)
 		}
 	}
+	active, pending, err := albumAccess(r, From(r).DB, id)
+	if err != nil {
+		return failure(err)
+	}
+	if !active {
+		value["photos"] = []Object{}
+		if pending {
+			value["accessState"] = "pending"
+		} else {
+			value["accessState"] = "expired"
+			delete(value, "password")
+		}
+		return jsonResponse(value)
+	}
 	photos, err := photosWithURLs(r, id, false)
 	if err != nil {
 		return failure(err)
@@ -144,7 +158,9 @@ func (a *App) updateEventFields(ctx context.Context, id string, hasName bool, na
         native_gallery_password_version = CASE WHEN $10 THEN native_gallery_password_version + 1 ELSE native_gallery_password_version END,
         "guestNameRequired" = CASE WHEN $13 THEN $14 ELSE "guestNameRequired" END,
         "updatedAt" = now()
-        WHERE id=$1 RETURNING `+eventJSON,
+        WHERE id=$1 AND (NOT native_entitlement_required OR NOT EXISTS
+            (SELECT 1 FROM pixshar_album_purchase p WHERE p.event_id=event.id AND p.paid_at IS NOT NULL AND p.expires_at<=clock_timestamp()))
+        RETURNING `+eventJSON,
 		id, hasName, name, hasSlug, slug, hasDescription, description, hasStatus, status, hasPassword, hash, encrypted, hasGuestNameRequired, guestNameRequired).Scan(&value)
 	return value, err
 }
@@ -205,6 +221,9 @@ func UpdateEvent(r *web.Request, id string) *web.Response {
 	}
 	a := From(r)
 	value, err := a.updateEventFields(r, id, hasName, name, hasSlug, slug, hasDescription, description, hasStatus, status, hasPassword, password, hasGuestNameRequired, guestNameRequired)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return problem(403, "Album has expired")
+	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return problem(409, "Slug already exists")
@@ -258,6 +277,9 @@ func ChangeGalleryPassword(r *web.Request, id string) *web.Response {
 		return problem(400, "Invalid password")
 	}
 	if _, err := From(r).updateEventFields(r, id, false, "", false, "", false, "", false, "", true, input.Password, false, false); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return problem(403, "Album has expired")
+		}
 		return failure(err)
 	}
 	return jsonResponse(Object{"success": true})
@@ -281,7 +303,9 @@ func DeleteEvent(r *web.Request, id string) *web.Response {
 }
 
 func GalleryInfo(r *web.Request) *web.Response {
-	value, err := object(r, `SELECT jsonb_build_object('id',id,'name',name,'description',description) FROM event WHERE slug=$1 AND status<>'DRAFT'`, r.PathValue("slug"))
+	value, err := object(r, `SELECT jsonb_build_object('id',id,'name',name,'description',description) FROM event WHERE slug=$1 AND status<>'DRAFT'
+		AND (NOT native_entitlement_required OR EXISTS (SELECT 1 FROM pixshar_album_purchase p
+			WHERE p.event_id=event.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp()))`, r.PathValue("slug"))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return problem(404, "Gallery not found")
 	}
@@ -310,7 +334,9 @@ func Unlock(r *web.Request) *web.Response {
 	slug := r.PathValue("slug")
 	var id, hash string
 	var version int64
-	err := a.DB.QueryRow(r, `SELECT id,"passwordHash",native_gallery_password_version FROM event WHERE slug=$1 AND status<>'DRAFT'`, slug).Scan(&id, &hash, &version)
+	err := a.DB.QueryRow(r, `SELECT id,"passwordHash",native_gallery_password_version FROM event WHERE slug=$1 AND status<>'DRAFT'
+		AND (NOT native_entitlement_required OR EXISTS (SELECT 1 FROM pixshar_album_purchase p
+			WHERE p.event_id=event.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp()))`, slug).Scan(&id, &hash, &version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return problem(404, "Gallery not found")
 	}

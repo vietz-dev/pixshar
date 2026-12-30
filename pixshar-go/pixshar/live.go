@@ -211,7 +211,11 @@ func liveAuthorized(r *web.Request, id string) bool {
 	}
 	var owner string
 	err = a.DB.QueryRow(r, `SELECT "createdById" FROM event WHERE id=$1`, id).Scan(&owner)
-	return err == nil && admin.ID == owner
+	if err != nil || admin.ID != owner {
+		return false
+	}
+	active, _, err := albumAccess(r, a.DB, id)
+	return err == nil && active
 }
 
 func PhotoStream(r *web.Request, id string) *web.Response {

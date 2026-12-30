@@ -507,7 +507,9 @@ func (a *App) guestID(r *web.Request, slug string) (string, error) {
 		return "", pgx.ErrNoRows
 	}
 	var id string
-	err = a.DB.QueryRow(r, "SELECT id FROM event WHERE slug=$1 AND id=$2 AND native_gallery_password_version=$3 AND status<>'DRAFT'", slug, claims.EventID, claims.Version).Scan(&id)
+	err = a.DB.QueryRow(r, `SELECT id FROM event WHERE slug=$1 AND id=$2 AND native_gallery_password_version=$3 AND status<>'DRAFT'
+		AND (NOT native_entitlement_required OR EXISTS (SELECT 1 FROM pixshar_album_purchase p
+			WHERE p.event_id=event.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp()))`, slug, claims.EventID, claims.Version).Scan(&id)
 	return id, err
 }
 
