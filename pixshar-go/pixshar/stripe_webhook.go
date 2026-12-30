@@ -86,7 +86,8 @@ func (a *App) acceptStripePaidWebhook(ctx context.Context, payload []byte, signa
 			Scan(&status, &currency, &cents, &sessionID, &intent, &reconciledIntent, &reviewRequired, &existingReason); err != nil {
 			return err
 		}
-		if sessionID != session.ID || !strings.EqualFold(currency, session.Currency) || cents != session.AmountTotal {
+		// A timed-out creation can leave a signed paid event as the first durable record of its session.
+		if (sessionID != "" && sessionID != session.ID) || !strings.EqualFold(currency, session.Currency) || cents != session.AmountTotal {
 			return errStripePaymentMismatch
 		}
 		var recordedPayment string
@@ -146,7 +147,8 @@ func (a *App) acceptStripePaidWebhook(ctx context.Context, payload []byte, signa
 			}
 		}
 		if _, err := tx.Exec(ctx, `UPDATE pixshar_checkout_payment SET status=$2,provider_payment_id=COALESCE(provider_payment_id,$3),
-			review_required=$4,review_reason=NULLIF($5,''),updated_at=now() WHERE id=$1`, payment, nextStatus, session.PaymentIntent, reason != "", reason); err != nil {
+			review_required=$4,review_reason=NULLIF($5,''),provider_session_id=COALESCE(provider_session_id,$6),updated_at=now() WHERE id=$1`,
+			payment, nextStatus, session.PaymentIntent, reason != "", reason, session.ID); err != nil {
 			return err
 		}
 		if nextStatus == "paid" {

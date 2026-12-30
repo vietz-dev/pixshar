@@ -26,6 +26,36 @@ func signedPaidOrderFixture(t *testing.T, payment, sessionID, eventID, intent st
 	return webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Payload: payload, Secret: "whsec_local_fixture_only"})
 }
 
+func TestApprovedPaidWebhookRecoversUnrecordedSession(t *testing.T) {
+	app, ctx, event, purchase, _, _ := pendingPurchaseFixture(t)
+	var payment string
+	if err := pgx.BeginFunc(ctx, app.DB, func(tx pgx.Tx) error {
+		var err error
+		payment, err = createCheckoutPayment(ctx, tx, purchase, "Germany; VAT-inclusive")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	signed := signedPaidOrderFixture(t, payment, "cs_test_recovered", "evt_test_recovered", "pi_test_recovered")
+	for range 2 {
+		if err := app.acceptStripePaidWebhook(ctx, signed.Payload, signed.Header, "whsec_local_fixture_only", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var session string
+	var captures, activations int
+	if err := app.DB.QueryRow(ctx, `SELECT provider_session_id,
+		(SELECT count(*) FROM pixshar_stripe_capture WHERE payment_id=$1),
+		(SELECT count(*) FROM pixshar_album_activation WHERE purchase_id=$2)
+		FROM pixshar_checkout_payment WHERE id=$1`, payment, purchase).Scan(&session, &captures, &activations); err != nil {
+		t.Fatal(err)
+	}
+	active, _, err := albumAccess(ctx, app.DB, event)
+	if err != nil || !active || session != "cs_test_recovered" || captures != 1 || activations != 1 {
+		t.Fatalf("recovered session=%q active=%v captures=%d activations=%d error=%v", session, active, captures, activations, err)
+	}
+}
+
 func TestReviewedPaidWebhookAfterAlbumDeletionIsRecorded(t *testing.T) {
 	app, ctx, event, purchase, _, _ := pendingPurchaseFixture(t)
 	var payment string
