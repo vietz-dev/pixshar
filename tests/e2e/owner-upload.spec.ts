@@ -9,7 +9,7 @@ test("uploads a photo the owner drops on 'Drop photos here'", async ({ page }) =
     password: "gallery-pass-123",
   });
   try {
-    await page.goto(`${WEB}/admin/events/${album.id}`);
+    await page.goto(`${WEB}/admin/events/${album.id}`, { waitUntil: "commit" });
     await page.getByText(/Drop photos here/).drop({ files: "tests/fixtures/media/parity.jpg" });
     await expect(page.getByText("All 1 photos uploaded", { exact: true })).toBeVisible();
   } finally {
