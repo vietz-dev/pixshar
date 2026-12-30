@@ -128,7 +128,8 @@ test.describe("Approved album entitlement owner view", () => {
     await expect(page.getByText("Payment pending", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Preview" })).toHaveCount(0);
 
-    sql(`UPDATE pixshar_album_purchase SET paid_at=timestamptz '2040-06-01 12:34:56+00'-interval '90 days',
+    // The schema counts a term in 24-hour days; interval '90 days' would follow the database's clock changes.
+    sql(`UPDATE pixshar_album_purchase SET paid_at=timestamptz '2040-06-01 12:34:56+00'-term_days*interval '24 hours',
       expires_at=timestamptz '2040-06-01 12:34:56+00',inventory_next_at=now()+interval '1 day' WHERE event_id='${eventId}'`);
     const entitlementResponse = await fetch(`${API}/api/events/${eventId}/entitlement`, {
       headers: { Cookie: cookie },
@@ -241,23 +242,32 @@ test.describe("Approved album entitlement owner view", () => {
       );
       // Keep the modal mounted to test its upload rejection independently of stream-driven navigation.
       expect(await stopStreams(guestPage)).toBeGreaterThan(0);
-      sql(`WITH t AS (SELECT clock_timestamp()+interval '2 seconds' AS expiry)
-        UPDATE pixshar_album_purchase SET paid_at=t.expiry-interval '90 days',expires_at=t.expiry FROM t
-        WHERE event_id='${eventId}'`);
+      // Only an album's last two seconds answer 403; after them the guest session itself gets 401. Expiry is set
+      // as the request leaves, so a slow page cannot use those seconds up.
+      await guestPage.route(
+        `**/api/gallery/${slug}/upload/init`,
+        async (route) => {
+          sql(`WITH t AS (SELECT clock_timestamp()+interval '2 seconds' AS expiry)
+            UPDATE pixshar_album_purchase SET paid_at=t.expiry-term_days*interval '24 hours',expires_at=t.expiry FROM t
+            WHERE event_id='${eventId}'`);
+          await route.continue();
+        },
+        { times: 1 },
+      );
       await guestPage.getByRole("button", { name: "Upload 1 photo" }).click();
       expect((await guestDenied).status()).toBe(403);
       await expect(
         guestPage.getByText("This album is not currently available for uploads."),
       ).toBeVisible();
       await guestPage.getByRole("button", { name: "Clear" }).click();
-      sql(`UPDATE pixshar_album_purchase SET paid_at=now()-interval '91 days',expires_at=now()-interval '1 day'
+      sql(`UPDATE pixshar_album_purchase SET paid_at=now()-(term_days+1)*interval '24 hours',expires_at=now()-interval '24 hours'
         WHERE event_id='${eventId}'`);
       await page.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.jpg");
       await expect(
         page.getByText("This album has expired. Photos and downloads are no longer available."),
       ).toBeVisible();
       await uploadGuest("Your session has ended or this album is no longer available.");
-      sql(`UPDATE pixshar_album_purchase SET paid_at=timestamptz '2040-06-01 12:34:56+00'-interval '90 days',
+      sql(`UPDATE pixshar_album_purchase SET paid_at=timestamptz '2040-06-01 12:34:56+00'-term_days*interval '24 hours',
         expires_at=timestamptz '2040-06-01 12:34:56+00' WHERE event_id='${eventId}'`);
       await page.reload();
     } catch (error) {
@@ -309,7 +319,7 @@ test.describe("Approved album entitlement owner view", () => {
     await expect(page.getByText("browse", { exact: true })).not.toBeVisible();
 
     sql(`DELETE FROM photo WHERE "eventId"='${eventId}';
-      UPDATE pixshar_album_purchase SET paid_at=now()-interval '91 days',expires_at=now()-interval '1 day',
+      UPDATE pixshar_album_purchase SET paid_at=now()-(term_days+1)*interval '24 hours',expires_at=now()-interval '24 hours',
       purge_next_at=now()+interval '1 day' WHERE event_id='${eventId}'`);
     await page.reload();
     await expect(page.getByText("Expired", { exact: true })).toBeVisible();
@@ -322,7 +332,7 @@ test.describe("Approved album entitlement owner view", () => {
     await expect(card.getByText("Expired", { exact: true })).toBeVisible();
     await expect(card.getByText("View gallery", { exact: true })).toHaveCount(0);
 
-    sql(`UPDATE pixshar_album_purchase SET paid_at=timestamptz '2040-06-01 12:34:56+00'-interval '90 days',
+    sql(`UPDATE pixshar_album_purchase SET paid_at=timestamptz '2040-06-01 12:34:56+00'-term_days*interval '24 hours',
       expires_at=timestamptz '2040-06-01 12:34:56+00' WHERE event_id='${eventId}'`);
     const refreshPage = await page.context().newPage();
     try {
