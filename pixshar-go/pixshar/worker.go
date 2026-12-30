@@ -94,7 +94,7 @@ func (a *App) claimPhoto(ctx context.Context) (photoClaim, error) {
             status='PENDING' OR (status='PROCESSING' AND native_lease_until<=now()))
         AND EXISTS (SELECT 1 FROM event e WHERE e.id=photo."eventId" AND
             (NOT e.native_entitlement_required OR EXISTS (SELECT 1 FROM pixshar_album_purchase p
-                WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp() AND NOT p.inventory_blocked)))
+                WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp() AND NOT p.inventory_blocked AND p.payment_hold_reason IS NULL)))
         ORDER BY native_ready_at,id FOR UPDATE SKIP LOCKED LIMIT 1
         )
         UPDATE photo p SET status='PROCESSING',native_claim=$1,native_lease_until=now()+interval '2 minutes',

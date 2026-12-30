@@ -171,6 +171,8 @@ func uploadFailure(err error) *web.Response {
 		return problem(409, "Upload reservation does not match")
 	case errors.Is(err, errInventoryBlocked):
 		return jsonResponse(Object{"error": "Album storage is being reconciled; please try again later", "code": "ALBUM_RECONCILING"}).WithStatus(503)
+	case errors.Is(err, errPaymentHold):
+		return jsonResponse(Object{"error": "Album uploads are on payment hold", "code": "ALBUM_PAYMENT_HOLD"}).WithStatus(403)
 	}
 	var rejection uploadProblem
 	if errors.As(err, &rejection) {

@@ -16,6 +16,7 @@ var (
 	errAlbumStagingFull    = errors.New("album staging capacity is full")
 	errReservationMismatch = errors.New("upload reservation does not match")
 	errInventoryBlocked    = errors.New("album inventory needs reconciliation")
+	errPaymentHold         = errors.New("album uploads are on payment hold")
 )
 
 func albumGrantLifetime(ctx context.Context, db rowQueryer, event string, maximum time.Duration) (time.Duration, *time.Time, error) {

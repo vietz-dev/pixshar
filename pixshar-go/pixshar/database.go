@@ -61,7 +61,8 @@ func (a *App) Migrate(ctx context.Context) error {
             );
             ALTER TABLE pixshar_album_purchase ADD COLUMN IF NOT EXISTS purge_started_at timestamptz,
                 ADD COLUMN IF NOT EXISTS purge_next_at timestamptz, ADD COLUMN IF NOT EXISTS purge_completed_at timestamptz,
-                ADD COLUMN IF NOT EXISTS deleted_album_prefix text;
+                ADD COLUMN IF NOT EXISTS deleted_album_prefix text,
+                ADD COLUMN IF NOT EXISTS payment_hold_reason text CHECK (payment_hold_reason IN ('failed','refunded','disputed'));
             CREATE INDEX IF NOT EXISTS pixshar_album_purge_due ON pixshar_album_purchase(expires_at,purge_next_at)
                 WHERE paid_at IS NOT NULL AND purge_completed_at IS NULL;
             ALTER TABLE pixshar_album_purchase ADD COLUMN IF NOT EXISTS inventory_next_at timestamptz NOT NULL DEFAULT now(),
