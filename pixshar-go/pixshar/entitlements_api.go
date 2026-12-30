@@ -2,6 +2,7 @@ package pixshar
 
 import (
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"go.laravel.com/web"
@@ -43,6 +44,42 @@ func CreateAlbumPurchase(r *web.Request, admin adminSession) *web.Response {
 		return failure(err)
 	}
 	return jsonResponse(Object{"id": purchase}).WithStatus(201)
+}
+
+func ActivateVerifiedAlbum(r *web.Request, admin adminSession) *web.Response {
+	a := From(r)
+	if !a.HostedMode || !a.PaidAlbumsEnabled || !a.ManualAlbumActivationEnabled {
+		return problem(404, "Not found")
+	}
+	if response := throttle(r, "album-activation:"+admin.ID, 30); response != nil {
+		return response
+	}
+	var input struct {
+		Reference string `json:"reference"`
+		Verified  bool   `json:"verified"`
+	}
+	if r.JSONInto(&input) != nil || !input.Verified {
+		return problem(400, "Verified payment attestation is required")
+	}
+	var activated time.Time
+	err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+		var err error
+		activated, err = attestAlbumPayment(r, tx, r.PathValue("id"), admin.ID, input.Reference)
+		return err
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return problem(404, "Purchase not found")
+	case errors.Is(err, errActivationForbidden):
+		return problem(403, "Forbidden")
+	case errors.Is(err, errInvalidPaymentRef):
+		return problem(400, "Invalid payment reference")
+	case errors.Is(err, errActivationConflict), errors.Is(err, errPaymentReference):
+		return problem(409, "Payment activation conflicts with an existing record")
+	case err != nil:
+		return failure(err)
+	}
+	return jsonResponse(Object{"paidAt": activated})
 }
 
 func AlbumStorageInventory(r *web.Request, admin adminSession) *web.Response {

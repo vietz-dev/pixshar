@@ -43,8 +43,7 @@ func attestAlbumPayment(ctx context.Context, tx pgx.Tx, purchase, verifier, refe
 		return time.Time{}, errActivationForbidden
 	}
 	var paidAt *time.Time
-	var termDays int
-	if err := tx.QueryRow(ctx, `SELECT paid_at,term_days FROM pixshar_album_purchase WHERE id=$1 AND event_id=$2 FOR UPDATE`, purchase, *event).Scan(&paidAt, &termDays); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT paid_at FROM pixshar_album_purchase WHERE id=$1 AND event_id=$2 FOR UPDATE`, purchase, *event).Scan(&paidAt); err != nil {
 		return time.Time{}, err
 	}
 	var method, existingReference string

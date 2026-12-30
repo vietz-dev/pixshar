@@ -1,14 +1,40 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  API,
-  authedFetch,
-  createEvent,
-  deleteEvent,
-  signInAdmin,
-  type TestEvent,
-} from "./helpers.js";
+import { API, authedFetch, createEvent, signInAdmin, type TestEvent } from "./helpers.js";
+
+async function removeAlbumFixture(cookie: string, album: TestEvent) {
+  const response = await authedFetch(`/api/events/${album.id}`, cookie, { method: "DELETE" });
+  expect(response.status).toBe(200);
+  const project = process.env.PIXSHAR_CI_PROJECT;
+  if (!project || !/^[a-z0-9_-]+$/.test(project) || !/^[a-z0-9]+$/.test(album.id)) {
+    throw new Error("A disposable Compose project and album are required");
+  }
+  execFileSync("docker", [
+    "compose",
+    "-p",
+    project,
+    "-f",
+    "tests/ci-compose.yml",
+    "exec",
+    "-T",
+    "postgres",
+    "psql",
+    "-U",
+    "pixshar",
+    "-d",
+    "pixshar_app_check",
+    "-X",
+    "-q",
+    "-v",
+    "ON_ERROR_STOP=1",
+    "-c",
+    `DELETE FROM pixshar_album_activation WHERE purchase_id IN (SELECT id FROM pixshar_album_purchase WHERE deleted_album_prefix='${album.id}/');
+     DELETE FROM pixshar_album_purchase WHERE deleted_album_prefix='${album.id}/';
+     DELETE FROM pixshar_object_cleanup WHERE key='${album.id}/' AND prefix`,
+  ]);
+}
 
 describe("Approved album offers", () => {
   it("publishes the four versioned, gross EUR offers", async () => {
@@ -63,7 +89,7 @@ describe.skipIf(
   });
 
   afterAll(async () => {
-    if (album) await deleteEvent(cookie, album.id);
+    if (album) await removeAlbumFixture(cookie, album);
   });
 
   it("snapshots server terms without activating and handles retries", async () => {
@@ -82,6 +108,13 @@ describe.skipIf(
     const created = await request();
     expect(created.status).toBe(201);
     const { id } = (await created.json()) as { id: string };
+    if (process.env.PIXSHAR_MANUAL_ALBUM_ACTIVATION_ENABLED !== "true") {
+      const disabled = await authedFetch(`/api/admin/album-purchases/${id}/verify-paid`, cookie, {
+        method: "POST",
+        body: JSON.stringify({ verified: true, reference: `bank-${id}` }),
+      });
+      expect(disabled.status).toBe(404);
+    }
     const retried = await request();
     expect(retried.status).toBe(201);
     expect(await retried.json()).toEqual({ id });
@@ -134,4 +167,71 @@ describe.skipIf(
     });
     expect(conflict.status).toBe(409);
   });
+
+  it.skipIf(process.env.PIXSHAR_MANUAL_ALBUM_ACTIVATION_ENABLED !== "true")(
+    "starts one fixed term only after a trusted administrator attests verified payment",
+    async () => {
+      const target = await createEvent(cookie, { name: "Verified wedding album" });
+      try {
+        const created = await authedFetch(`/api/events/${target.id}/purchase`, cookie, {
+          method: "POST",
+          body: JSON.stringify({ offerId: "5gb-90d", version: 1 }),
+        });
+        expect(created.status).toBe(201);
+        const { id: purchaseId } = (await created.json()) as { id: string };
+        const path = `/api/admin/album-purchases/${purchaseId}/verify-paid`;
+        const reference = `bank-${purchaseId}`;
+        const attest = (verified: boolean, value: string) =>
+          authedFetch(path, cookie, {
+            method: "POST",
+            body: JSON.stringify({ verified, reference: value }),
+          });
+        expect((await fetch(`${API}${path}`, { method: "POST" })).status).toBe(401);
+        expect((await attest(false, reference)).status).toBe(400);
+        expect((await attest(true, "x")).status).toBe(400);
+        const activated = await attest(true, reference);
+        expect(activated.status).toBe(200);
+        const result = (await activated.json()) as { paidAt: string };
+        const retried = await attest(true, reference);
+        expect(retried.status).toBe(200);
+        expect(await retried.json()).toEqual(result);
+        expect((await attest(true, `${reference}-different`)).status).toBe(409);
+        const entitlementResponse = await authedFetch(
+          `/api/events/${target.id}/entitlement`,
+          cookie,
+        );
+        expect(entitlementResponse.status).toBe(200);
+        const entitlement = (await entitlementResponse.json()) as {
+          paidAt: string;
+          expiresAt: string;
+        };
+        expect(Date.parse(entitlement.paidAt)).toBe(Date.parse(result.paidAt));
+        expect(Date.parse(entitlement.expiresAt) - Date.parse(entitlement.paidAt)).toBe(
+          90 * 24 * 60 * 60 * 1000,
+        );
+        const other = await createEvent(cookie, { name: "Another wedding album" });
+        try {
+          const secondPurchase = await authedFetch(`/api/events/${other.id}/purchase`, cookie, {
+            method: "POST",
+            body: JSON.stringify({ offerId: "5gb-90d", version: 1 }),
+          });
+          expect(secondPurchase.status).toBe(201);
+          const { id } = (await secondPurchase.json()) as { id: string };
+          const duplicate = await authedFetch(
+            `/api/admin/album-purchases/${id}/verify-paid`,
+            cookie,
+            {
+              method: "POST",
+              body: JSON.stringify({ verified: true, reference }),
+            },
+          );
+          expect(duplicate.status).toBe(409);
+        } finally {
+          await removeAlbumFixture(cookie, other);
+        }
+      } finally {
+        await removeAlbumFixture(cookie, target);
+      }
+    },
+  );
 });

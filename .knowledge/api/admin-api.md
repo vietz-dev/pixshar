@@ -20,7 +20,7 @@ Returns an array of events owned by the signed-in user (`createdById = session.u
 Creates a new event owned by the signed-in user. `status` defaults to `READY` and also accepts `DRAFT`. Slug must be unique and lowercase. Returns `409` on slug conflict.
 
 ## GET /api/events/:id
-Returns full event details (owner-scoped) including all photos with presigned URLs. Archive status is a separate endpoint.
+Returns owner-scoped event details. Active albums include photos with presigned URLs; pending and expired paid albums return no photos and report `accessState`, with the expired gallery password omitted. Archive status is a separate endpoint.
 
 ## PATCH /api/events/:id
 **Body:** `{ name?, slug?, description?, status?, password?, guestNameRequired? }`
@@ -31,7 +31,13 @@ Owner-scoped update for editing share settings (slug, name, description, passwor
 Owner-scoped endpoint returning a `image/png` QR code encoding only `{APP_URL}/gallery/{slug}` (never the gallery password).
 
 ## DELETE /api/events/:id
-Deletes the event, all its photos, all S3 objects under `{eventId}/`, and all associated DB rows (cascade). This is irreversible.
+Deletes the event and its photo and archive rows. Storage cleanup is scheduled and retried, including versioned objects and incomplete multipart uploads. A purchased album retains its detached purchase and cleanup state until the prefix is verified empty. This is irreversible.
+
+# Paid album entitlements
+
+`GET /api/album-offers` publishes the versioned gross-EUR catalogue. `POST /api/events/:id/purchase` creates an owner-scoped immutable offer snapshot or returns the same snapshot on retry. `GET /api/events/:id/entitlement` returns that snapshot, the paid and expiry times, current original-byte reservations and the reconciliation hold. Pending or expired purchases cannot access media.
+
+Manual verified-payment attestation is disabled unless both paid albums and manual activation are explicitly enabled. `POST /api/admin/album-purchases/:id/verify-paid` requires a verified installation administrator, `verified: true` and a stable payment reference; a trusted administrator must verify payment outside Pixshar. A repeated reference for the same purchase is idempotent and a reference used for another purchase conflicts. `GET /api/admin/album-purchases/:id/inventory` exposes internal versioned-object and multipart byte totals and reconciliation status to installation administrators only. See [paid album operations](../../docs/paid-albums.md) for retention and safety gates.
 
 # Processing Status & SSE
 
