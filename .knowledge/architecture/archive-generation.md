@@ -14,7 +14,7 @@ The Go worker fetches each source object and writes a ZIP in store mode to tempo
 
 # Scheduling and recovery
 
-Photo completion debounces both variants. A photo arriving during a build marks the job dirty without canceling its current snapshot. After that snapshot finishes, a later reconcile incorporates the new photo. Deletions and explicit invalidations advance the revision so an obsolete builder cannot publish.
+Photo completion debounces both variants. A photo arriving during a build marks the job dirty without canceling its current snapshot. After that snapshot finishes, a later reconcile incorporates the new photo. Deletions and explicit invalidations advance the revision so an obsolete builder cannot publish. Changing or clearing a processed photo's photographer credit advances both revisions and marks only parts containing changed photos stale, because the credit appears in the ZIP path. Saving the same credit does not schedule a build.
 
 A claimed archive gets a two-minute lease. The worker checks its claim every 20 seconds and extends the lease only when it has made progress, such as scanning records, reading photos or uploading bytes. An expired or invalidated claim cannot publish; stalled builds can be reclaimed. Storage failures return the job to a debounced retry rather than making the archive permanently failed.
 
