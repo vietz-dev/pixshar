@@ -30,13 +30,15 @@ func (a *App) acceptStripePaidWebhook(ctx context.Context, payload []byte, signa
 	if !enabled || secret == "" {
 		return errors.New("Stripe activation is disabled")
 	}
-	event, err := webhook.ConstructEvent(payload, signature, secret)
+	event, err := webhook.ConstructEventWithOptions(payload, signature, secret, webhook.ConstructEventOptions{IgnoreAPIVersionMismatch: true})
 	if err != nil {
 		return err
 	}
-	if event.Livemode || event.Object != "event" || event.ID == "" || event.Data == nil ||
-		(event.Type != "checkout.session.completed" && event.Type != "checkout.session.async_payment_succeeded") {
+	if event.Livemode || event.Object != "event" || event.ID == "" || event.Data == nil {
 		return errStripePaymentMismatch
+	}
+	if event.Type != "checkout.session.completed" && event.Type != "checkout.session.async_payment_succeeded" {
+		return nil
 	}
 	var session stripePaidSession
 	if err := json.Unmarshal(event.Data.Raw, &session); err != nil {
@@ -44,8 +46,13 @@ func (a *App) acceptStripePaidWebhook(ctx context.Context, payload []byte, signa
 	}
 	payment := session.Metadata["payment_id"]
 	if session.Object != "checkout.session" || session.Livemode || session.Mode != "payment" ||
-		session.Status != "complete" || session.PaymentStatus != "paid" || session.ID == "" ||
-		!strings.HasPrefix(session.PaymentIntent, "pi_") || payment == "" || session.ClientReferenceID != payment {
+		session.Status != "complete" || session.ID == "" || payment == "" || session.ClientReferenceID != payment {
+		return errStripePaymentMismatch
+	}
+	if event.Type == "checkout.session.completed" && session.PaymentStatus == "unpaid" {
+		return nil
+	}
+	if session.PaymentStatus != "paid" || !strings.HasPrefix(session.PaymentIntent, "pi_") {
 		return errStripePaymentMismatch
 	}
 	return pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {

@@ -1,7 +1,9 @@
 package pixshar
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -23,6 +25,16 @@ func TestApprovedSignedPaymentActivatesOnce(t *testing.T) {
 	}
 	if _, err := app.DB.Exec(ctx, `UPDATE pixshar_checkout_payment SET provider_session_id='cs_test_wedding' WHERE id=$1`, payment); err != nil {
 		t.Fatal(err)
+	}
+	err = pgx.BeginFunc(ctx, app.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT id FROM event WHERE id=$1 FOR UPDATE`, event); err != nil {
+			return err
+		}
+		_, err := activateLockedAlbumPayment(ctx, tx, purchase, event, "stripe", "pi_invalid!", nil)
+		return err
+	})
+	if !errors.Is(err, errInvalidPaymentRef) {
+		t.Fatalf("invalid payment reference = %v, want invalid reference", err)
 	}
 	const secret = "whsec_local_fixture_only"
 	sign := func(eventID string, amount int, currency, sessionID, paymentStatus string) *webhook.SignedPayload {
@@ -51,18 +63,23 @@ func TestApprovedSignedPaymentActivatesOnce(t *testing.T) {
 		sign("evt_test_bad_amount", 2401, "eur", "cs_test_wedding", "paid"),
 		sign("evt_test_bad_currency", 2400, "usd", "cs_test_wedding", "paid"),
 		sign("evt_test_bad_session", 2400, "eur", "cs_test_other", "paid"),
-		sign("evt_test_unpaid", 2400, "eur", "cs_test_wedding", "unpaid"),
 	} {
 		if err := app.acceptStripePaidWebhook(ctx, invalid.Payload, invalid.Header, secret, true); err == nil {
 			t.Fatalf("invalid payment fixture %d accepted", i)
 		}
 	}
+	unpaid := sign("evt_test_unpaid", 2400, "eur", "cs_test_wedding", "unpaid")
+	if err := app.acceptStripePaidWebhook(ctx, unpaid.Payload, unpaid.Header, secret, true); err != nil {
+		t.Fatalf("signed unpaid completion was not acknowledged: %v", err)
+	}
 	active, _, err := albumAccess(ctx, app.DB, event)
 	if err != nil || active {
 		t.Fatalf("invalid payment activated album: active=%v error=%v", active, err)
 	}
-	if err := app.acceptStripePaidWebhook(ctx, valid.Payload, valid.Header, secret, true); err != nil {
-		t.Fatal(err)
+	oldVersion := bytes.Replace(valid.Payload, []byte(stripe.APIVersion), []byte("2025-03-31.basil"), 1)
+	oldSigned := webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Payload: oldVersion, Secret: secret})
+	if err := app.acceptStripePaidWebhook(ctx, oldSigned.Payload, oldSigned.Header, secret, true); err != nil {
+		t.Fatalf("signed earlier API version was rejected: %v", err)
 	}
 	var paid time.Time
 	if err := app.DB.QueryRow(ctx, `SELECT paid_at FROM pixshar_album_purchase WHERE id=$1`, purchase).Scan(&paid); err != nil {

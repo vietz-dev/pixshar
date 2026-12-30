@@ -46,6 +46,9 @@ func attestAlbumPayment(ctx context.Context, tx pgx.Tx, purchase, verifier, refe
 }
 
 func activateLockedAlbumPayment(ctx context.Context, tx pgx.Tx, purchase, event, method, reference string, verifier *string) (time.Time, error) {
+	if !paymentRefPattern.MatchString(reference) {
+		return time.Time{}, errInvalidPaymentRef
+	}
 	var paidAt *time.Time
 	if err := tx.QueryRow(ctx, `SELECT paid_at FROM pixshar_album_purchase WHERE id=$1 AND event_id=$2 FOR UPDATE`, purchase, event).Scan(&paidAt); err != nil {
 		return time.Time{}, err
