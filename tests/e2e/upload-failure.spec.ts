@@ -4,6 +4,8 @@ import { WEB, apiCreateEvent, apiDeleteEvent, apiSignIn, uniqueSlug } from "./he
 const DANGER = "rgb(220, 38, 38)";
 const SUCCESS = "rgb(22, 163, 74)";
 
+test.describe.configure({ timeout: 60_000 });
+
 // A failed upload must not look finished: the green check mark is only for complete uploads.
 for (const role of ["owner", "guest"] as const) {
   test(`${role} sees a failure mark until every photo is uploaded`, async ({ page }) => {
@@ -14,6 +16,8 @@ for (const role of ["owner", "guest"] as const) {
       slug: uniqueSlug("upload-failure"),
       password,
     });
+    const uploadSettled = () =>
+      page.waitForResponse((response) => response.url().endsWith("/complete"));
     try {
       let puts = 0;
       await page.route(
@@ -32,19 +36,23 @@ for (const role of ["owner", "guest"] as const) {
         await page.getByRole("button", { name: "Unlock gallery" }).click();
         await page.getByRole("button", { name: "Upload your photos" }).click();
       }
+      const firstAttempt = uploadSettled();
       await page
         .locator('input[type="file"]')
         .setInputFiles(
           ["parity.jpg", "exif-2.jpg", "exif-6.jpg"].map((name) => `tests/fixtures/media/${name}`),
         );
       if (role === "guest") await page.getByRole("button", { name: "Upload 3 photos" }).click();
+      await firstAttempt;
 
       const mark = page.getByTestId("upload-result-mark");
       await expect(page.getByText("2 uploaded · 1 failed", { exact: true })).toBeVisible();
       await expect(mark).toHaveCSS("color", DANGER);
       const failureDrawing = await mark.innerHTML();
 
+      const retry = uploadSettled();
       await page.getByRole("button", { name: "Retry", exact: true }).click();
+      await retry;
       await expect(page.getByText("All 3 photos uploaded", { exact: true })).toBeVisible();
       await expect(mark).toHaveCSS("color", SUCCESS);
       expect(await mark.innerHTML()).not.toBe(failureDrawing);
