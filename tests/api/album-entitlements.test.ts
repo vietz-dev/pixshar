@@ -158,6 +158,7 @@ describe.skipIf(
       originalBytes: 5000000000,
       usedOriginalBytes: 0,
       uploadBlocked: false,
+      paymentHold: false,
       termDays: 90,
       paidAt: null,
       expiresAt: null,

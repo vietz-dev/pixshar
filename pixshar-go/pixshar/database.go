@@ -61,7 +61,8 @@ func (a *App) Migrate(ctx context.Context) error {
             );
             ALTER TABLE pixshar_album_purchase ADD COLUMN IF NOT EXISTS purge_started_at timestamptz,
                 ADD COLUMN IF NOT EXISTS purge_next_at timestamptz, ADD COLUMN IF NOT EXISTS purge_completed_at timestamptz,
-                ADD COLUMN IF NOT EXISTS deleted_album_prefix text;
+                ADD COLUMN IF NOT EXISTS deleted_album_prefix text,
+                ADD COLUMN IF NOT EXISTS payment_hold_reason text CHECK (payment_hold_reason IN ('failed','refunded','disputed'));
             CREATE INDEX IF NOT EXISTS pixshar_album_purge_due ON pixshar_album_purchase(expires_at,purge_next_at)
                 WHERE paid_at IS NOT NULL AND purge_completed_at IS NULL;
             ALTER TABLE pixshar_album_purchase ADD COLUMN IF NOT EXISTS inventory_next_at timestamptz NOT NULL DEFAULT now(),
@@ -73,6 +74,52 @@ func (a *App) Migrate(ctx context.Context) error {
                 ADD COLUMN IF NOT EXISTS inventory_blocked boolean NOT NULL DEFAULT false;
             CREATE INDEX IF NOT EXISTS pixshar_album_inventory_due ON pixshar_album_purchase(inventory_next_at)
                 WHERE paid_at IS NOT NULL AND purge_completed_at IS NULL;
+            CREATE TABLE IF NOT EXISTS pixshar_checkout_payment (
+                id text PRIMARY KEY,
+                purchase_id text NOT NULL REFERENCES pixshar_album_purchase(id) ON DELETE CASCADE,
+                buyer_user_id text NOT NULL, buyer_email text NOT NULL,
+                status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','paid','failed','cancelled','refunded','disputed')),
+                currency text NOT NULL CHECK (currency = 'EUR'), gross_cents integer NOT NULL CHECK (gross_cents > 0),
+                tax_basis text NOT NULL CHECK (length(trim(tax_basis)) > 0),
+                ordered_at timestamptz NOT NULL DEFAULT now(),
+                provider_session_id text UNIQUE, provider_payment_id text UNIQUE,
+                created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+            );
+            ALTER TABLE pixshar_checkout_payment ADD COLUMN IF NOT EXISTS checkout_url text,
+                ADD COLUMN IF NOT EXISTS buyer_user_id text, ADD COLUMN IF NOT EXISTS buyer_email text,
+                ADD COLUMN IF NOT EXISTS review_required boolean NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS review_reason text,
+                ADD COLUMN IF NOT EXISTS reconcile_next_at timestamptz NOT NULL DEFAULT now(),
+                ADD COLUMN IF NOT EXISTS reconcile_claim text, ADD COLUMN IF NOT EXISTS reconcile_lease_until timestamptz,
+                ADD COLUMN IF NOT EXISTS reconcile_paid_intent text,
+                ADD COLUMN IF NOT EXISTS refunded_cents integer NOT NULL DEFAULT 0 CHECK (refunded_cents >= 0);
+            CREATE INDEX IF NOT EXISTS pixshar_checkout_reconcile_due ON pixshar_checkout_payment(reconcile_next_at)
+                WHERE status='pending' AND provider_session_id IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS pixshar_checkout_payment_purchase ON pixshar_checkout_payment(purchase_id);
+            CREATE UNIQUE INDEX IF NOT EXISTS pixshar_checkout_payment_pending ON pixshar_checkout_payment(purchase_id) WHERE status='pending';
+            CREATE TABLE IF NOT EXISTS pixshar_payment_notification (
+                payment_id text NOT NULL REFERENCES pixshar_checkout_payment(id) ON DELETE CASCADE,
+                kind text NOT NULL CHECK (kind IN ('paid','failed','cancelled','refunded','disputed')),
+                next_attempt_at timestamptz NOT NULL DEFAULT now(), sent_at timestamptz,
+                claim text, lease_until timestamptz, attempts integer NOT NULL DEFAULT 0,
+                PRIMARY KEY(payment_id,kind)
+            );
+            CREATE INDEX IF NOT EXISTS pixshar_payment_notification_due ON pixshar_payment_notification(next_attempt_at) WHERE sent_at IS NULL;
+            CREATE TABLE IF NOT EXISTS pixshar_stripe_capture (
+                reference text PRIMARY KEY, payment_id text NOT NULL REFERENCES pixshar_checkout_payment(id) ON DELETE CASCADE,
+                gross_cents integer NOT NULL CHECK (gross_cents > 0), currency text NOT NULL CHECK (currency='EUR'),
+                recorded_at timestamptz NOT NULL DEFAULT now()
+            );
+            ALTER TABLE pixshar_stripe_capture ADD COLUMN IF NOT EXISTS refunded_cents integer NOT NULL DEFAULT 0 CHECK (refunded_cents >= 0);
+            CREATE TABLE IF NOT EXISTS pixshar_stripe_dispute (
+                id text PRIMARY KEY, payment_id text NOT NULL REFERENCES pixshar_checkout_payment(id) ON DELETE CASCADE,
+                charge_id text NOT NULL, amount_cents integer NOT NULL CHECK (amount_cents > 0),
+                currency text NOT NULL CHECK (currency='EUR'), status text NOT NULL, closed boolean NOT NULL DEFAULT false,
+                updated_at timestamptz NOT NULL DEFAULT now()
+            );
+            CREATE TABLE IF NOT EXISTS pixshar_stripe_event (
+                id text PRIMARY KEY, payment_id text NOT NULL REFERENCES pixshar_checkout_payment(id) ON DELETE CASCADE,
+                event_type text NOT NULL, received_at timestamptz NOT NULL DEFAULT now()
+            );
             CREATE TABLE IF NOT EXISTS pixshar_album_activation (
                 purchase_id text PRIMARY KEY REFERENCES pixshar_album_purchase(id) ON DELETE RESTRICT,
                 method text NOT NULL, reference text NOT NULL,

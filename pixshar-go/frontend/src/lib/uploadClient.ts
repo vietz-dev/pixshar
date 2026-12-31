@@ -20,11 +20,11 @@ const MIME_BY_EXT: Record<string, string> = {
   heif: "image/heif",
 };
 
-export type ItemStatus = "queued" | "uploading" | "done" | "error" | "skipped";
+export type ItemStatus = "queued" | "uploading" | "staged" | "done" | "error" | "skipped";
 
 export class GuestNameRequiredError extends Error {}
 
-export type UploadBlock = "quota" | "staging" | "reconciling" | "inactive" | "session";
+export type UploadBlock = "quota" | "staging" | "reconciling" | "inactive" | "session" | "payment";
 
 export class UploadBlockedError extends Error {
   constructor(public readonly reason: UploadBlock) {
@@ -32,12 +32,23 @@ export class UploadBlockedError extends Error {
   }
 }
 
-const UPLOAD_BLOCKS: Record<string, UploadBlock> = {
+const UPLOAD_BLOCKS: Partial<Record<string, UploadBlock>> = {
   ALBUM_QUOTA_FULL: "quota",
   ALBUM_STAGING_FULL: "staging",
   ALBUM_RECONCILING: "reconciling",
   ALBUM_INACTIVE: "inactive",
+  ALBUM_PAYMENT_HOLD: "payment",
 };
+
+async function requireUploadAccepted(response: Response, failure: string) {
+  if (response.ok) return;
+  const { code } = (await response.json().catch(() => ({}))) as { code?: string };
+  if (code === "GUEST_NAME_REQUIRED") throw new GuestNameRequiredError();
+  const block = code && Object.hasOwn(UPLOAD_BLOCKS, code) ? UPLOAD_BLOCKS[code] : undefined;
+  if (block) throw new UploadBlockedError(block);
+  if (response.status === 401) throw new UploadBlockedError("session");
+  throw new Error(failure);
+}
 
 export interface UploadFileItem {
   uid: string;
@@ -140,11 +151,6 @@ interface InitResult {
   singleUse?: boolean;
 }
 
-/**
- * Run the full presigned upload for a batch of files. Resolves once every item
- * has reached a terminal state (done / skipped / error) and processing for the
- * uploaded ones has been kicked off.
- */
 export async function presignedUpload(opts: PresignedUploadOptions): Promise<void> {
   const { items, initUrl, completeUrl, photographerName, onStatus, onWait, shouldAbort } = opts;
   const batchSize = opts.batchSize ?? 4;
@@ -217,14 +223,7 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
       if (shouldAbort?.()) return [];
       res = await init();
     }
-    if (!res.ok) {
-      const error = (await res.json().catch(() => ({}))) as { code?: string };
-      if (error.code === "GUEST_NAME_REQUIRED") throw new GuestNameRequiredError();
-      const block = error.code ? UPLOAD_BLOCKS[error.code] : undefined;
-      if (block) throw new UploadBlockedError(block);
-      if (res.status === 401) throw new UploadBlockedError("session");
-      throw new Error("Upload init failed");
-    }
+    await requireUploadAccepted(res, "Upload init failed");
     // The signing clock may differ from the browser's clock.
     const serverTime = Date.parse(res.headers.get("Date") ?? "");
     const clockOffset = Number.isFinite(serverTime) ? Date.now() - serverTime : 0;
@@ -266,8 +265,7 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
 
   async function uploadBatch(validBatch: typeof valid) {
     const fresh = await reserve(validBatch);
-    const uploadedIds: string[] = [];
-    const uploadTokens: Record<string, string> = {};
+    const staged: typeof fresh = [];
 
     async function send(b: (typeof fresh)[number], canRenew: boolean) {
       const { uid, file } = b.it;
@@ -276,9 +274,8 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
         onStatus(uid, "uploading", pct),
       ).catch(() => 0);
       if (status >= 200 && status < 300) {
-        onStatus(uid, "done", 100);
-        uploadedIds.push(b.id);
-        if (b.uploadToken) uploadTokens[b.id] = b.uploadToken;
+        onStatus(uid, "staged", 100);
+        staged.push(b);
         return null;
       }
       // Some stores omit CORS headers on expiry, so the browser cannot expose the 403.
@@ -293,6 +290,7 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
       return null;
     }
 
+    let transferFailure: { error: unknown } | undefined;
     try {
       for (let idx = 0; idx < fresh.length && !shouldAbort?.(); idx += batchSize) {
         const batch = fresh.slice(idx, idx + batchSize);
@@ -306,21 +304,35 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
         if (shouldAbort?.()) break;
         await Promise.all(renewed.map((b) => send(b, false)));
       }
-    } finally {
-      // A late renewal rejection must not leave successful PUTs unconfirmed.
-      if (uploadedIds.length > 0) {
-        await fetch(completeUrl, {
-          method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            photoIds: uploadedIds,
-            ...(uploadedIds.length === 1 && uploadTokens[uploadedIds[0]]
-              ? { uploadTokens: { [uploadedIds[0]]: uploadTokens[uploadedIds[0]] } }
-              : {}),
-          }),
-        }).catch(() => {});
+    } catch (error) {
+      transferFailure = { error };
+    }
+    // A late renewal rejection must not leave successful PUTs unconfirmed.
+    if (staged.length > 0) {
+      const [first] = staged;
+      const response = await fetch(completeUrl, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          photoIds: staged.map(({ id }) => id),
+          ...(staged.length === 1 && first.uploadToken
+            ? { uploadTokens: { [first.id]: first.uploadToken } }
+            : {}),
+        }),
+      }).catch(() => undefined);
+      if (response?.status === 401) throw new UploadBlockedError("session");
+      // A lost or temporary completion response leaves the original PUT available to the recovery probe.
+      if (response && response.status < 500 && response.status !== 408 && response.status !== 429) {
+        try {
+          await requireUploadAccepted(response, "Upload completion refused");
+        } catch (error) {
+          for (const { it } of staged) onStatus(it.uid, "error", 0);
+          throw error;
+        }
+        for (const { it } of staged) onStatus(it.uid, "done", 100);
       }
     }
+    if (transferFailure) throw transferFailure.error;
   }
 }

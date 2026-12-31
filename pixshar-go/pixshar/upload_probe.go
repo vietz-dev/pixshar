@@ -25,6 +25,7 @@ func (a *App) probeGuestUploads(ctx context.Context) error {
 		SELECT g.photo_id,g.guest,g.attempt,p."eventId"
 		FROM pixshar_guest_upload g JOIN photo p ON p.id=g.photo_id
 		WHERE g.probe_at<=now() AND p.status='PENDING' AND p.native_ready_at IS NULL
+		AND NOT EXISTS (SELECT 1 FROM pixshar_album_purchase a WHERE a.event_id=p."eventId" AND a.payment_hold_reason IS NOT NULL)
 		ORDER BY g.probe_at,g.photo_id,g.guest LIMIT 1 FOR UPDATE OF g SKIP LOCKED
 		) UPDATE pixshar_guest_upload g SET probe_at=clock_timestamp()+interval '2 minutes'
 		FROM next WHERE g.photo_id=next.photo_id AND g.guest=next.guest AND g.attempt=next.attempt
@@ -51,7 +52,7 @@ func (a *App) probeGuestUploads(ctx context.Context) error {
 	terminal := errors.As(checkErr, &rejected)
 	err = pgx.BeginFunc(finish, a.DB, func(tx pgx.Tx) error {
 		if err := lockAlbumForUpload(finish, tx, event); err != nil {
-			if errors.Is(err, errAlbumInactive) || errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, errAlbumInactive) || errors.Is(err, errPaymentHold) || errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
 			return err

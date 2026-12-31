@@ -23,12 +23,12 @@ case "${1:-}" in
     go -C pixshar-go vet ./...
     ;;
   services)
-    "${compose[@]}" up -d --wait postgres s3
+    "${compose[@]}" up -d --wait postgres s3 stripe-mock
     "${compose[@]}" run --rm s3-init
     "${compose[@]}" exec -T postgres createdb -U pixshar pixshar_app_check
     ;;
   race)
-    PIXSHAR_WORKER_TEST=1 PIXSHAR_TEST_MULTIPART=1 S3_BUCKET=pixshar-go-worker-check \
+    PIXSHAR_WORKER_TEST=1 PIXSHAR_STRIPE_MOCK_TEST=1 PIXSHAR_TEST_MULTIPART=1 S3_BUCKET=pixshar-go-worker-check \
       DATABASE_URL="$PIXSHAR_WORKER_DATABASE_URL" go -C pixshar-go test -race -count=1 ./...
     ;;
   image)
@@ -77,6 +77,28 @@ case "${1:-}" in
     bun run test:e2e tests/e2e/paid-album-quota.spec.ts
     kill "$web"
     wait "$web" || true
+    "$output/pixshar" serve >"$output/pixshar-web.log" 2>&1 & web=$!
+    ready
+    bun run test:e2e tests/e2e/payment-states.spec.ts
+    kill "$web"
+    wait "$web" || true
+    "$output/pixshar" serve >"$output/pixshar-web.log" 2>&1 & web=$!
+    ready
+    bun run test:e2e tests/e2e/draft-policy.spec.ts
+    kill "$web"
+    wait "$web" || true
+    "$output/pixshar" serve >"$output/pixshar-web.log" 2>&1 & web=$!
+    ready
+    bun run test:e2e tests/e2e/payment-holds.spec.ts
+    kill "$web"
+    wait "$web" || true
+    export PIXSHAR_SUPPORT_EMAIL=support@example.com
+    "$output/pixshar" serve >"$output/pixshar-web.log" 2>&1 & web=$!
+    ready
+    bun run test:e2e tests/e2e/receipt-actions.spec.ts
+    kill "$web"
+    wait "$web" || true
+    unset PIXSHAR_SUPPORT_EMAIL
     export PIXSHAR_MANUAL_ALBUM_ACTIVATION_ENABLED=true
     "$output/pixshar" serve >"$output/pixshar-web.log" 2>&1 & web=$!
     ready

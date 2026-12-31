@@ -42,16 +42,23 @@ func attestAlbumPayment(ctx context.Context, tx pgx.Tx, purchase, verifier, refe
 	if role != "ADMIN" || !verified {
 		return time.Time{}, errActivationForbidden
 	}
+	return activateLockedAlbumPayment(ctx, tx, purchase, *event, "manual", reference, &verifier)
+}
+
+func activateLockedAlbumPayment(ctx context.Context, tx pgx.Tx, purchase, event, method, reference string, verifier *string) (time.Time, error) {
+	if !paymentRefPattern.MatchString(reference) {
+		return time.Time{}, errInvalidPaymentRef
+	}
 	var paidAt *time.Time
-	if err := tx.QueryRow(ctx, `SELECT paid_at FROM pixshar_album_purchase WHERE id=$1 AND event_id=$2 FOR UPDATE`, purchase, *event).Scan(&paidAt); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT paid_at FROM pixshar_album_purchase WHERE id=$1 AND event_id=$2 FOR UPDATE`, purchase, event).Scan(&paidAt); err != nil {
 		return time.Time{}, err
 	}
-	var method, existingReference string
+	var existingMethod, existingReference string
 	var activatedAt time.Time
 	err := tx.QueryRow(ctx, `SELECT method,reference,activated_at FROM pixshar_album_activation WHERE purchase_id=$1`, purchase).
-		Scan(&method, &existingReference, &activatedAt)
+		Scan(&existingMethod, &existingReference, &activatedAt)
 	if err == nil {
-		if method == "manual" && existingReference == reference && paidAt != nil && paidAt.Equal(activatedAt) {
+		if existingMethod == method && existingReference == reference && paidAt != nil && paidAt.Equal(activatedAt) {
 			return activatedAt, nil
 		}
 		return time.Time{}, errActivationConflict
@@ -66,7 +73,7 @@ func attestAlbumPayment(ctx context.Context, tx pgx.Tx, purchase, verifier, refe
 		return time.Time{}, err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO pixshar_album_activation(purchase_id,method,reference,verified_by,activated_at)
-		VALUES($1,'manual',$2,$3,$4)`, purchase, reference, verifier, activatedAt)
+		VALUES($1,$2,$3,$4,$5)`, purchase, method, reference, verifier, activatedAt)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return time.Time{}, errPaymentReference

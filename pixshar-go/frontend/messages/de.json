@@ -6,6 +6,10 @@
     "close": "Schließen",
     "anonymous": "Anonym"
   },
+  "draftPolicy": {
+    "back": "Zurück zu den Alben",
+    "unavailable": "Dieser Entwurf ist nur für Installationsadministratoren verfügbar."
+  },
   "auth": {
     "login": {
       "subtitle": "In dein Studio einloggen",
@@ -151,7 +155,29 @@
         "pendingDescription": "Dieses Album ist erst nach bestätigter Zahlung verfügbar.",
         "full": "Der Speicher ist voll. Lösche Fotos oder warte, bis Reservierungen freigegeben werden.",
         "reconciling": "Der Speicher wird geprüft. Versuche den Upload später erneut.",
+        "paymentHold": "Uploads sind wegen eines Zahlungsproblems pausiert. Vorhandene Fotos und Downloads bleiben bis zum Ende der Laufzeit verfügbar.",
         "unavailable": "Der Speicherstand konnte nicht geladen werden. Lade die Seite erneut."
+      },
+      "payment": {
+        "failed": "Zahlung fehlgeschlagen",
+        "failedDescription": "Die Zahlung konnte nicht abgeschlossen werden. Versuche es erneut, sobald die Zahlung verfügbar ist.",
+        "cancelled": "Zahlung abgebrochen",
+        "cancelledDescription": "Die Zahlung wurde abgebrochen. Dieses Album wurde nicht aktiviert.",
+        "refunded": "Zahlung erstattet",
+        "refundedDescription": "Diese Zahlung wurde erstattet.",
+        "disputed": "Zahlung angefochten",
+        "disputedDescription": "Diese Zahlung wurde angefochten.",
+        "review": "Zahlung wird geprüft",
+        "reviewDescription": "Deine Zahlung muss geprüft werden, bevor dieses Album aktiviert werden kann.",
+        "unavailable": "Der Zahlungsstatus konnte nicht geladen werden.",
+        "findReceipt": "Beleg suchen",
+        "openReceipt": "Stripe-Beleg öffnen",
+        "receiptUnavailable": "Der Stripe-Beleg ist noch nicht verfügbar. Versuche es später erneut.",
+        "contactSupport": "Support kontaktieren",
+        "supportUnavailable": "Es wurde noch kein Support-Kontakt eingerichtet.",
+        "refresh": "Zahlungsstatus aktualisieren",
+        "continueCheckout": "Weiter zur Zahlung",
+        "checkoutError": "Die Zahlung ist vorübergehend nicht verfügbar. Versuche es später erneut."
       },
       "backToEvents": "Zurück zu Events",
       "preview": "Vorschau",
@@ -322,6 +348,7 @@
       "staging": "Der Upload-Speicher ist vorübergehend voll. Bitte versuche es später erneut.",
       "reconciling": "Der Albumspeicher wird überprüft. Bitte versuche es später erneut.",
       "inactive": "In dieses Album können derzeit keine Fotos hochgeladen werden.",
+      "payment": "Uploads für dieses Album sind pausiert. Bitte kontaktiere die Person, der das Album gehört.",
       "session": "Deine Sitzung ist abgelaufen oder dieses Album ist nicht mehr verfügbar."
     },
     "modal": {
@@ -356,6 +383,8 @@
       "retryNeededSubtitle": "Einige Fotos müssen erneut versucht werden.",
       "alreadyInGallerySubtitle": "{count, plural, one {# war bereits in der Galerie.} other {# waren bereits in der Galerie.}}",
       "addedNowSubtitle": "Gerade zur Galerie hinzugefügt.",
+      "confirmingTitle": "{count, plural, one {# Foto wartet auf Bestätigung} other {# Fotos warten auf Bestätigung}}",
+      "confirmingSubtitle": "{count, plural, one {Die Galerie prüft # bereits gesendetes Foto. Lade es noch nicht erneut hoch.} other {Die Galerie prüft # bereits gesendete Fotos. Lade sie noch nicht erneut hoch.}}",
       "cancelButton": "Abbrechen",
       "clearButton": "Leeren",
       "continueButton": "Upload fortsetzen",
@@ -363,6 +392,7 @@
       "failedCount": "{count, plural, one {# Foto konnte nicht hochgeladen werden} other {# Fotos konnten nicht hochgeladen werden}}",
       "retryButton": "Wiederholen",
       "statusDone": "Fertig",
+      "statusConfirming": "Wird bestätigt",
       "statusFailed": "Fehlgeschlagen",
       "statusAlreadyUploaded": "Bereits hochgeladen",
       "statusNotUploaded": "Nicht hochgeladen",

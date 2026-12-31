@@ -191,6 +191,7 @@ secrets:
 config:
   webUrl: "https://pixshar.local"
   secureCookies: true
+  supportEmail: ""
   s3Endpoint: "https://s3.amazonaws.com"
   s3Bucket: "pixshar"
   s3Region: "us-east-1"

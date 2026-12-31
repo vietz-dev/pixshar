@@ -42,6 +42,10 @@ func API(r *routing.Router, _ *config.Config) {
 	r.Get("/auth/delete-user/callback", pixshar.AuthDisabled)
 	r.Get("/album-offers", pixshar.AlbumOffers)
 	r.Post("/events/{id}/purchase", pixshar.Admin(pixshar.CreateAlbumPurchase))
+	r.Post("/events/{id}/checkout", pixshar.Owner(pixshar.StartStripeCheckout))
+	r.Get("/events/{id}/payment", pixshar.Owner(pixshar.AlbumPaymentState))
+	r.Get("/events/{id}/receipt", pixshar.Owner(pixshar.AlbumStripeReceipt))
+	r.Post("/stripe/webhook", pixshar.StripeWebhook)
 	r.Get("/events/{id}/entitlement", pixshar.Owner(pixshar.AlbumEntitlement))
 	r.Get("/events", pixshar.Admin(pixshar.Events))
 	r.Post("/events", pixshar.Admin(pixshar.CreateEvent))
@@ -78,6 +82,7 @@ func API(r *routing.Router, _ *config.Config) {
 	r.Get("/gallery/{slug}/download/stream", pixshar.Guest(pixshar.ArchiveStream)).Timeout(0)
 	r.Post("/admin/album-purchases/{id}/verify-paid", pixshar.SuperAdmin(pixshar.ActivateVerifiedAlbum))
 	r.Get("/admin/album-purchases/{id}/inventory", pixshar.SuperAdmin(pixshar.AlbumStorageInventory))
+	r.Get("/admin/draft-refund-policy", pixshar.SuperAdmin(pixshar.DraftRefundPolicy))
 	r.Get("/admin/backfill/status", pixshar.SuperAdmin(pixshar.BackfillStatus))
 	r.Post("/admin/backfill/start", pixshar.SuperAdmin(pixshar.Backfill)).Timeout(0)
 }

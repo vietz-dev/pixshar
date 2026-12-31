@@ -41,18 +41,28 @@ type albumUploadBudget struct {
 
 func lockAlbumUpload(ctx context.Context, tx pgx.Tx, event string) (albumUploadBudget, error) {
 	var budget albumUploadBudget
-	var active, blocked bool
-	err := tx.QueryRow(ctx, `SELECT e.native_entitlement_required,e."guestNameRequired",COALESCE(p.original_bytes,0),
-		COALESCE(p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp(),false),COALESCE(p.inventory_blocked,false)
-		FROM event e LEFT JOIN pixshar_album_purchase p ON p.event_id=e.id WHERE e.id=$1 FOR UPDATE OF e`, event).
-		Scan(&budget.required, &budget.guestNameRequired, &budget.limit, &active, &blocked)
+	if err := tx.QueryRow(ctx, `SELECT native_entitlement_required,"guestNameRequired" FROM event WHERE id=$1 FOR UPDATE`, event).
+		Scan(&budget.required, &budget.guestNameRequired); err != nil || !budget.required {
+		return budget, err
+	}
+	// The lock statement may have waited for a payment update; read the purchase in a fresh snapshot.
+	var active, blocked, paymentHeld bool
+	err := tx.QueryRow(ctx, `SELECT original_bytes,COALESCE(paid_at IS NOT NULL AND expires_at>clock_timestamp(),false),
+		inventory_blocked,payment_hold_reason IS NOT NULL FROM pixshar_album_purchase WHERE event_id=$1`, event).
+		Scan(&budget.limit, &active, &blocked, &paymentHeld)
+	if err == pgx.ErrNoRows {
+		return budget, errAlbumInactive
+	}
 	if err != nil {
 		return budget, err
 	}
-	if budget.required && !active {
+	if !active {
 		return budget, errAlbumInactive
 	}
-	if budget.required && blocked {
+	if paymentHeld {
+		return budget, errPaymentHold
+	}
+	if blocked {
 		return budget, errInventoryBlocked
 	}
 	return budget, nil

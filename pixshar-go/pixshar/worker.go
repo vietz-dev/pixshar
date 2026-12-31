@@ -77,6 +77,8 @@ func (a *App) Work(ctx context.Context) error {
 	run(100*time.Second, a.purgeExpiredAlbum)
 	run(100*time.Second, a.purgeDeletedAlbum)
 	run(100*time.Second, a.sendAlbumReminder)
+	run(100*time.Second, a.sendPaymentNotification)
+	run(100*time.Second, a.reconcileStripePayment)
 	run(100*time.Second, a.reconcileAlbumInventory)
 	run(100*time.Second, a.reconcileDeletedAlbumInventory)
 	run(0, a.workArchive)
@@ -92,7 +94,7 @@ func (a *App) claimPhoto(ctx context.Context) (photoClaim, error) {
             status='PENDING' OR (status='PROCESSING' AND native_lease_until<=now()))
         AND EXISTS (SELECT 1 FROM event e WHERE e.id=photo."eventId" AND
             (NOT e.native_entitlement_required OR EXISTS (SELECT 1 FROM pixshar_album_purchase p
-                WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp() AND NOT p.inventory_blocked)))
+                WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp() AND NOT p.inventory_blocked AND p.payment_hold_reason IS NULL)))
         ORDER BY native_ready_at,id FOR UPDATE SKIP LOCKED LIMIT 1
         )
         UPDATE photo p SET status='PROCESSING',native_claim=$1,native_lease_until=now()+interval '2 minutes',
@@ -422,6 +424,7 @@ func (a *App) probeUploads(ctx context.Context) error {
 	var putExpiry *time.Time
 	err := a.DB.QueryRow(ctx, `WITH next AS (
         SELECT id FROM photo WHERE status='PENDING' AND native_ready_at IS NULL AND native_probe_at<=now()
+        AND NOT EXISTS (SELECT 1 FROM pixshar_album_purchase a WHERE a.event_id=photo."eventId" AND a.payment_hold_reason IS NOT NULL)
         ORDER BY native_probe_at,id FOR UPDATE SKIP LOCKED LIMIT 1
         ) UPDATE photo p SET native_probe_at=clock_timestamp()+interval '2 minutes' FROM next WHERE p.id=next.id
         RETURNING p.id,p."eventId",p."updatedAt",statement_timestamp()::timestamp,p.native_probe_at,p.native_put_expires_at,
@@ -446,26 +449,43 @@ func (a *App) probeUploads(ctx context.Context) error {
         AND "originalKey"=$5 AND native_upload_key IS NOT DISTINCT FROM $6
         AND COALESCE("fileHash",'')=$7 AND native_expected_size IS NOT DISTINCT FROM $8`
 	args := []any{photo.ID, updated, lease, putExpiry, photo.Original, photo.Staging, photo.Hash, photo.Expected}
-	if err == nil {
-		_, err = a.DB.Exec(finish, `UPDATE photo SET native_ready_at=now() `+claimFilter+`
-			AND EXISTS (SELECT 1 FROM event e WHERE e.id=photo."eventId" AND
-				(NOT e.native_entitlement_required OR EXISTS (SELECT 1 FROM pixshar_album_purchase p
-					WHERE p.event_id=e.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp() AND NOT p.inventory_blocked)))`, args...)
-		return err
-	}
-	var rejected uploadProblem
-	if errors.As(err, &rejected) {
-		tag, err := a.DB.Exec(finish, `UPDATE photo SET status='FAILED',"lastError"=$10,"updatedAt"=now() `+
-			claimFilter+` AND COALESCE(native_put_expires_at,"updatedAt"+interval '15 minutes 30 seconds')+interval '1 minute'<=$9
-            AND NOT EXISTS (SELECT 1 FROM pixshar_guest_upload g WHERE g.photo_id=photo.id)`, append(args, observedAt, incompleteUploadMessage)...)
-		if err != nil || tag.RowsAffected() != 0 {
+	checkErr := err
+	var retryCause error
+	err = pgx.BeginFunc(finish, a.DB, func(tx pgx.Tx) error {
+		lockErr := lockAlbumForUpload(finish, tx, event)
+		inventoryBlocked := errors.Is(lockErr, errInventoryBlocked)
+		if lockErr != nil && !inventoryBlocked {
+			if errors.Is(lockErr, errAlbumInactive) || errors.Is(lockErr, errPaymentHold) || errors.Is(lockErr, pgx.ErrNoRows) {
+				return nil
+			}
+			return lockErr
+		}
+		if checkErr == nil {
+			if inventoryBlocked {
+				return nil
+			}
+			_, err := tx.Exec(finish, `UPDATE photo SET native_ready_at=now() `+claimFilter, args...)
 			return err
 		}
-		err = nil
-	}
-	_, retryErr := a.DB.Exec(finish, `UPDATE photo SET native_probe_at=clock_timestamp()+interval '30 seconds' `+
-		claimFilter, args...)
-	return errors.Join(err, retryErr)
+		// A bad expired PUT can itself cause inventory drift. Retire it without admitting valid media.
+		var rejected uploadProblem
+		if errors.As(checkErr, &rejected) {
+			tag, err := tx.Exec(finish, `UPDATE photo SET status='FAILED',"lastError"=$10,"updatedAt"=now() `+
+				claimFilter+` AND COALESCE(native_put_expires_at,"updatedAt"+interval '15 minutes 30 seconds')+interval '1 minute'<=$9
+            AND NOT EXISTS (SELECT 1 FROM pixshar_guest_upload g WHERE g.photo_id=photo.id)`, append(args, observedAt, incompleteUploadMessage)...)
+			if err != nil || tag.RowsAffected() != 0 {
+				return err
+			}
+			checkErr = nil
+		}
+		if inventoryBlocked {
+			return nil
+		}
+		retryCause = checkErr
+		_, err := tx.Exec(finish, `UPDATE photo SET native_probe_at=clock_timestamp()+interval '30 seconds' `+claimFilter, args...)
+		return err
+	})
+	return errors.Join(retryCause, err)
 }
 
 func (a *App) cleanObjects(ctx context.Context) error {

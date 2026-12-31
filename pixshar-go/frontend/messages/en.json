@@ -6,6 +6,10 @@
     "close": "Close",
     "anonymous": "Anonymous"
   },
+  "draftPolicy": {
+    "back": "Back to events",
+    "unavailable": "This draft is available only to installation administrators."
+  },
   "auth": {
     "login": {
       "subtitle": "Sign in to your studio",
@@ -151,7 +155,29 @@
         "pendingDescription": "This album becomes available after payment is confirmed.",
         "full": "Storage is full. Delete photos or wait for reservations to be released.",
         "reconciling": "Storage is being checked. Try uploading again later.",
+        "paymentHold": "Uploads are paused because of a payment issue. Existing photos and downloads remain available until hosting ends.",
         "unavailable": "Storage usage could not be loaded. Reload the page."
+      },
+      "payment": {
+        "failed": "Payment failed",
+        "failedDescription": "The payment could not be completed. Try again when checkout is available.",
+        "cancelled": "Payment cancelled",
+        "cancelledDescription": "The payment was cancelled. This album has not been activated.",
+        "refunded": "Payment refunded",
+        "refundedDescription": "This payment was refunded.",
+        "disputed": "Payment disputed",
+        "disputedDescription": "This payment is disputed.",
+        "review": "Payment under review",
+        "reviewDescription": "Your payment needs review before this album can be activated.",
+        "unavailable": "Payment status could not be loaded.",
+        "findReceipt": "Find receipt",
+        "openReceipt": "Open Stripe receipt",
+        "receiptUnavailable": "The Stripe receipt is not available yet. Try again later.",
+        "contactSupport": "Contact support",
+        "supportUnavailable": "A support contact has not been configured.",
+        "refresh": "Refresh payment status",
+        "continueCheckout": "Continue to payment",
+        "checkoutError": "Checkout is temporarily unavailable. Try again later."
       },
       "backToEvents": "Back to events",
       "preview": "Preview",
@@ -322,6 +348,7 @@
       "staging": "Upload space is temporarily full. Please try again later.",
       "reconciling": "Album storage is being checked. Please try again later.",
       "inactive": "This album is not currently available for uploads.",
+      "payment": "Uploads are paused for this album. Please contact the album owner.",
       "session": "Your session has ended or this album is no longer available."
     },
     "modal": {
@@ -356,6 +383,8 @@
       "retryNeededSubtitle": "A few photos need another try.",
       "alreadyInGallerySubtitle": "{count, plural, one {# was already in gallery.} other {# were already in gallery.}}",
       "addedNowSubtitle": "Added to gallery just now.",
+      "confirmingTitle": "{count, plural, one {# photo awaiting confirmation} other {# photos awaiting confirmation}}",
+      "confirmingSubtitle": "{count, plural, one {The gallery will check # photo you already sent. Don’t resend it yet.} other {The gallery will check # photos you already sent. Don’t resend them yet.}}",
       "cancelButton": "Cancel",
       "clearButton": "Clear",
       "continueButton": "Continue upload",
@@ -363,6 +392,7 @@
       "failedCount": "{count, plural, one {# photo failed to upload} other {# photos failed to upload}}",
       "retryButton": "Retry",
       "statusDone": "Done",
+      "statusConfirming": "Confirming",
       "statusFailed": "Failed",
       "statusAlreadyUploaded": "Already uploaded",
       "statusNotUploaded": "Not uploaded",

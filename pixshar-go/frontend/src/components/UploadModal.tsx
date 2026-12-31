@@ -68,16 +68,15 @@ export default function UploadModal({
     (q) => q.status === "queued" || q.status === "cancelled" || q.status === "error",
   );
   const actionableCount = pendingItems.length;
-  const allDone = total > 0 && !uploading && actionableCount === 0;
+  const canClose = submitted && total > 0 && !uploading && actionableCount === 0;
+  const awaitingConfirmation = queue.some((q) => q.status === "staged");
 
   const submitLabel =
     uploadPhase === "uploading"
       ? t(waitSeconds > 0 ? "waiting" : "uploading")
-      : submitted && allDone
-        ? t("uploaded")
-        : actionableCount > 0
-          ? t("uploadCount", { count: actionableCount })
-          : t("chooseFirst");
+      : actionableCount > 0
+        ? t("uploadCount", { count: actionableCount })
+        : t("chooseFirst");
 
   const fileMapRef = useRef<Map<string, File>>(new Map());
 
@@ -392,10 +391,10 @@ export default function UploadModal({
               )}
 
               {/* Button: Upload or Close */}
-              {submitted && allDone ? (
+              {canClose ? (
                 <Button
                   onClick={onClose}
-                  colorPalette="green"
+                  colorPalette={awaitingConfirmation ? "gray" : "green"}
                   w="100%"
                   h="42px"
                   mt="14px"
