@@ -53,8 +53,6 @@ function localStorageKey(scope: string, quality: Quality, partIndex: number, sig
   return `${scope}_${quality}_part_${partIndex}_${sig}`;
 }
 
-// Intentionally left un-migrated: `download-page.spec.ts` selects this exact
-// span/svg shape (`svg polyline[points='20 6 9 17 4 12']` inside a <span>).
 function CheckIcon({ done }: { done: boolean }) {
   return (
     <span

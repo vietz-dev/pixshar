@@ -81,7 +81,9 @@ test("native gallery uploads, archive generations, real downloads and bulk confi
   page,
   browser,
 }, testInfo) => {
-  test.setTimeout(80_000);
+  // Six waits on the shared photo and ZIP worker allow 225 seconds between them. Each limits its
+  // own step, so this limit has to hold them all.
+  test.setTimeout(300_000);
   const adminCookie = await apiSignIn();
 
   const guest = await browser.newContext({

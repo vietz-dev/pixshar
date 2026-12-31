@@ -1,10 +1,20 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { WEB, apiCreateEvent, apiDeleteEvent, apiSignIn, uniqueSlug } from "./helpers.js";
+
+// The notice closes itself after two seconds, so watch for it before the click that causes it.
+async function toggleNameRequirementUntilSaved(page: Page) {
+  await Promise.all([
+    page.getByText("Guest name setting saved").waitFor(),
+    page.getByText("Require guests to enter their name").click(),
+  ]);
+}
 
 test("Owner choice controls whether an account-free guest must enter a name", async ({
   page,
   browser,
 }) => {
+  // About 30 steps across an owner's and a guest's browser take over 30 seconds on a busy machine.
+  test.setTimeout(90_000);
   const cookie = await apiSignIn();
   const event = await apiCreateEvent(cookie, {
     name: "Hannah and Jonas",
@@ -20,9 +30,8 @@ test("Owner choice controls whether an account-free guest must enter a name", as
       name: "Require guests to enter their name",
     });
     await expect(setting).not.toBeChecked();
-    await page.getByText("Require guests to enter their name").click();
+    await toggleNameRequirementUntilSaved(page);
     await expect(setting).toBeChecked();
-    await expect(page.getByText("Guest name setting saved")).toBeVisible();
     await page.reload();
     await expect(setting).toBeChecked();
 
@@ -113,8 +122,7 @@ test("A guest with selected files can recover when the owner starts requiring na
     const openGallery = await guest.newPage();
     await openGallery.goto(`${WEB}/gallery/${event.slug}/view`);
     await expect(openGallery.getByRole("button", { name: "Upload your photos" })).toBeVisible();
-    await page.getByText("Require guests to enter their name").click();
-    await expect(page.getByText("Guest name setting saved")).toBeVisible();
+    await toggleNameRequirementUntilSaved(page);
     const refresh = openGallery.waitForResponse(
       (response) =>
         response.url().endsWith(`/api/gallery/${event.slug}/upload/policy`) &&

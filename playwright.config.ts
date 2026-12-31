@@ -28,7 +28,8 @@ export default defineConfig({
     },
     headless: true,
     screenshot: "only-on-failure",
-    video: "retain-on-failure",
+    // No video: the trace already keeps a filmstrip of a failure. Recording adds over 40% to a
+    // test's CPU time, and finishing the file can outlast the clean-up limit on a busy machine.
     trace: "retain-on-failure",
     // All tests start pre-authenticated as admin.
     // Tests that need a guest context call page.context().clearCookies().
