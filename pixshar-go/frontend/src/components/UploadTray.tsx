@@ -158,10 +158,10 @@ export default function UploadTray({
       ? t("waitingSubtitle", { seconds: waitSeconds })
       : active
         ? t("speedSubtitle", { speed, eta: etaLabel })
-        : awaitingConfirmation
-          ? t("confirmingSubtitle")
-          : stopped
-            ? t("stoppedSubtitle", { done, notUploaded: cancelled + queued + err, skipped })
+        : stopped
+          ? t("stoppedSubtitle", { done, notUploaded: cancelled + queued + err, skipped })
+          : awaitingConfirmation
+            ? t("confirmingSubtitle", { count: staged })
             : pendingSelection
               ? t("selectedSubtitle")
               : err > 0
@@ -316,6 +316,11 @@ export default function UploadTray({
               aria-live={waiting ? "off" : undefined}
             >
               {subtitle}
+              {stopped && awaitingConfirmation && (
+                <Box as="span" display="block">
+                  {t("confirmingSubtitle", { count: staged })}
+                </Box>
+              )}
             </Text>
           )}
         </Box>

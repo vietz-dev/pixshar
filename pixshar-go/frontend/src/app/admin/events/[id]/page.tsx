@@ -442,6 +442,8 @@ export default function EventDetailPage() {
             : q,
         ),
       );
+      // Refreshing the expired session would redirect away from the upload result.
+      if (error instanceof UploadBlockedError && error.reason === "session") return;
     } finally {
       if (abortRef.current) setQueue((prev) => markCancelledUploads(prev, targetIds));
       setUploadPhase("idle");

@@ -384,7 +384,7 @@
       "alreadyInGallerySubtitle": "{count, plural, one {# war bereits in der Galerie.} other {# waren bereits in der Galerie.}}",
       "addedNowSubtitle": "Gerade zur Galerie hinzugefügt.",
       "confirmingTitle": "{count, plural, one {# Foto wartet auf Bestätigung} other {# Fotos warten auf Bestätigung}}",
-      "confirmingSubtitle": "Die Galerie prüft diese Uploads. Du musst die Fotos nicht erneut hochladen.",
+      "confirmingSubtitle": "{count, plural, one {Die Galerie prüft # bereits gesendetes Foto. Lade es noch nicht erneut hoch.} other {Die Galerie prüft # bereits gesendete Fotos. Lade sie noch nicht erneut hoch.}}",
       "cancelButton": "Abbrechen",
       "clearButton": "Leeren",
       "continueButton": "Upload fortsetzen",

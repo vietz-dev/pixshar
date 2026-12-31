@@ -321,6 +321,7 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
             : {}),
         }),
       }).catch(() => undefined);
+      if (response?.status === 401) throw new UploadBlockedError("session");
       // A lost or temporary completion response leaves the original PUT available to the recovery probe.
       if (response && response.status < 500 && response.status !== 408 && response.status !== 429) {
         try {
