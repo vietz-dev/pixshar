@@ -31,7 +31,11 @@ The web deployment runs the embedded migration and seed commands in an init cont
 
 ## Upgrading an existing installation
 
-Back up and verify the database and bucket, then drain old writers. Preserve the existing database, object keys, public origin, administrator credentials, `BETTER_AUTH_SECRET`, and `GALLERY_ENCRYPTION_KEY`. Supply a stable `APP_KEY`. Before starting new workers, run `pixshar:migrate` and `pixshar:adopt-legacy-jobs --legacy-drained` against the drained database. The latter explicitly requires confirmation that old writers have stopped.
+Preserve the existing database, object keys, public origin, administrator credentials, `BETTER_AUTH_SECRET`, and `GALLERY_ENCRYPTION_KEY`. Supply a stable `APP_KEY`.
+
+For an existing Go installation's first usage-metering upgrade, follow the [first metering upgrade procedure](../../docs/usage-monitoring.md#first-metering-upgrade), including its paused Helm stages and cutover recovery point. Do not use a normal rolling upgrade for the initial snapshot.
+
+When switching from the legacy runtime, back up and verify the database and bucket and drain old writers. Before starting Go workers, run `pixshar:migrate` and `pixshar:adopt-legacy-jobs --legacy-drained` against the drained database; the latter explicitly requires confirmation that old writers have stopped. If this switch also installs usage metering for the first time, follow the first metering procedure as well.
 
 The former separate web image and web service are no longer used. Existing chart values for them and `ingress.apiDirectRouting` no longer select a backend. Review your image repository and ingress settings before the upgrade. The application and worker metrics listeners currently bind to loopback, so the former ServiceMonitor endpoints cannot scrape them; the worker's health checks run inside its container instead.
 
