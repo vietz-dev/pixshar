@@ -71,7 +71,7 @@ func Options(env *config.Env, app *pixshar.App) laravel.Options {
 					if len(primary) > 0 && strings.EqualFold(strings.TrimSpace(primary[0]), "de") {
 						locale = "de"
 					}
-					return inertia.Props{"locale": locale, "hostedMode": app.HostedMode, "appOrigin": app.Origin}, nil
+					return inertia.Props{"locale": locale, "hostedMode": app.HostedMode, "appOrigin": app.Origin, "testCheckout": app.HostedMode && app.PaidAlbumsEnabled && app.StripeTestCheckoutEnabled}, nil
 				},
 			})
 		},

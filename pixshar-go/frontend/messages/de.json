@@ -285,7 +285,15 @@
       "guestNameRequired": "Namen von Gästen beim Hochladen verlangen",
       "guestNameHelp": "Gäste müssen beim Hochladen von Fotos in diese Galerie einen Namen angeben.",
       "guestNameSaved": "Einstellung für Gastnamen gespeichert",
-      "guestNameSaveFailed": "Einstellung für Gastnamen konnte nicht gespeichert werden"
+      "guestNameSaveFailed": "Einstellung für Gastnamen konnte nicht gespeichert werden",
+      "offer": {
+        "heading": "Testtarif auswählen",
+        "terms": "Einmalzahlung inklusive Mehrwertsteuer. Die Laufzeit beginnt mit bestätigter Zahlung. Keine automatische Verlängerung. Dies ist ein Test; echte Zahlungen sind deaktiviert.",
+        "choose": "Speicher und Laufzeit",
+        "option": "{size} GB für {days} Tage – {price}",
+        "confirm": "Auswahl bestätigen",
+        "error": "Die Auswahl konnte nicht bestätigt werden. Bitte aktualisiere den Zahlungsstatus und versuche es erneut."
+      }
     }
   },
   "gallery": {

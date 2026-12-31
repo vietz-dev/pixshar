@@ -2,6 +2,8 @@
 
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
+import { usePage } from "@inertiajs/react";
+import PurchaseOffer from "@/components/PurchaseOffer";
 import { toaster } from "@/components/ui/toaster";
 import { albumErrorMessage } from "@/lib/albumErrorMessage";
 import { useTranslations } from "next-intl";
@@ -98,6 +100,7 @@ function formatBytes(bytes: number): string {
 }
 
 export default function EventDetailPage() {
+  const { testCheckout } = usePage<{ testCheckout?: boolean }>().props;
   const t = useTranslations("admin.eventDetail");
   const tFields = useTranslations("admin.albumFields");
   const tEvents = useTranslations("admin.events");
@@ -990,6 +993,16 @@ export default function EventDetailPage() {
             </Alert.Description>
           </Alert.Root>
           {paymentActions}
+          {pending &&
+            testCheckout &&
+            paymentResult?.eventId === id &&
+            !paymentResult.error &&
+            !payment && (
+              <PurchaseOffer
+                eventId={id}
+                onChanged={() => setQuotaRevision((revision) => revision + 1)}
+              />
+            )}
           {checkoutError && (
             <Alert.Root status="error" mb="16px" borderRadius="card">
               <Alert.Indicator />

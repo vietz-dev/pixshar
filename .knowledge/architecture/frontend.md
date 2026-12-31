@@ -17,3 +17,7 @@ Chakra UI v3 and Emotion provide components, layout and styling. The theme defin
 # Live updates and routes
 
 The browser consumes server-sent events for photo and archive state. The principal routes are `/auth/login`, `/admin`, `/admin/events/new`, `/admin/events/{id}`, `/admin/events/{id}/download`, `/gallery/{slug}`, `/gallery/{slug}/view`, and `/gallery/{slug}/download`. Admin routes require a signed-in session. The ZIP chooser is shared, but its owner route and APIs require ownership of an active album, while the guest route uses a gallery cookie.
+
+# Storefront preview
+
+`PIXSHAR_STOREFRONT_ENABLED` enables the public German storefront at `/` and the read-only sample at `/demo`; both are off by default. Prices come from the server catalogue, and `/demo/qr` encodes only the configured origin and demo path. Policy URLs and the support address are configured separately. The purchase selector is available only in the isolated Stripe test mode; this does not enable customer sales.

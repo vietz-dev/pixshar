@@ -285,7 +285,15 @@
       "guestNameRequired": "Require guests to enter their name",
       "guestNameHelp": "Guests must provide a name when uploading photos to this gallery.",
       "guestNameSaved": "Guest name setting saved",
-      "guestNameSaveFailed": "Could not save guest name setting"
+      "guestNameSaveFailed": "Could not save guest name setting",
+      "offer": {
+        "heading": "Choose a test offer",
+        "terms": "One-time price including VAT. The term starts on confirmed payment. No automatic renewal. This is a test; real payments are disabled.",
+        "choose": "Storage and term",
+        "option": "{size} GB for {days} days – {price}",
+        "confirm": "Confirm selection",
+        "error": "The selection could not be confirmed. Refresh the payment status and try again."
+      }
     }
   },
   "gallery": {
