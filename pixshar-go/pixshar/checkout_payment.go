@@ -45,5 +45,11 @@ func createCheckoutPayment(ctx context.Context, tx pgx.Tx, purchase, taxBasis st
 	err = tx.QueryRow(ctx, `INSERT INTO pixshar_checkout_payment(id,purchase_id,currency,gross_cents,tax_basis,buyer_user_id,buyer_email)
 		SELECT $1,id,currency,gross_cents,$3,$4,$5 FROM pixshar_album_purchase WHERE id=$2 AND paid_at IS NULL
 		RETURNING id`, id, purchase, taxBasis, buyer, email).Scan(&created)
-	return created, err
+	if err != nil {
+		return "", err
+	}
+	if err := recordUsage(ctx, tx, "order", created, *event, 1); err != nil {
+		return "", err
+	}
+	return created, nil
 }

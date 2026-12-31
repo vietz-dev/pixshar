@@ -97,8 +97,11 @@ func reserveOriginalWithinBudget(ctx context.Context, tx pgx.Tx, event, photo st
 	if used > limit || size > limit-used {
 		return errAlbumQuotaFull
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO pixshar_original_reservation(photo_id,event_id,bytes) VALUES($1,$2,$3)`, photo, event, size)
-	return err
+	var usageID string
+	if err := tx.QueryRow(ctx, `INSERT INTO pixshar_original_reservation(photo_id,event_id,bytes) VALUES($1,$2,$3) RETURNING usage_id::text`, photo, event, size).Scan(&usageID); err != nil {
+		return err
+	}
+	return recordUsage(ctx, tx, "quota_reserved", usageID, event, size)
 }
 
 func reserveStaging(ctx context.Context, tx pgx.Tx, event, photo, key string, size int64, grantUntil time.Time) error {

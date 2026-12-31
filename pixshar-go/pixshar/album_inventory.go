@@ -198,5 +198,21 @@ func (a *App) reconcileAlbumInventoryLocked(ctx context.Context, tx pgx.Tx, purc
 		inventory_next_at=clock_timestamp()+interval '1 hour',inventory_original_bytes=$2,
 		inventory_object_bytes=$3,inventory_multipart_bytes=$4,inventory_drift_count=$5,inventory_blocked=$5>0 WHERE id=$1`,
 		purchase, originalBytes, inventory.objectBytes, inventory.multipartBytes, drift)
-	return err
+	if err != nil {
+		return err
+	}
+	sample := ID()
+	for _, item := range []struct {
+		kind  string
+		bytes int64
+	}{
+		{"storage_original", originalBytes},
+		{"storage_objects", inventory.objectBytes},
+		{"storage_multipart", inventory.multipartBytes},
+	} {
+		if err := recordUsage(ctx, tx, item.kind, sample, event, item.bytes); err != nil {
+			return err
+		}
+	}
+	return nil
 }

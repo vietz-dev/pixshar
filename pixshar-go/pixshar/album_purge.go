@@ -58,7 +58,10 @@ func (a *App) purgeExpiredAlbum(ctx context.Context) error {
 			}
 			_, err := tx.Exec(ctx, `UPDATE pixshar_album_purchase SET purge_started_at=clock_timestamp(),
 				purge_next_at=clock_timestamp()+interval '16 minutes' WHERE id=$1`, purchase)
-			return err
+			if err != nil {
+				return err
+			}
+			return recordUsage(ctx, tx, "expiry", purchase, event, 1)
 		}
 		if err := a.sweepAlbumStorage(ctx, tx, purchase, event, gracePassed); err != nil {
 			return deferFailure(err)

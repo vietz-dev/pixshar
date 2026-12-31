@@ -1,0 +1,74 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+tests:
+  - name: shared reconciliation survives unavailable database metrics
+    interval: 1m
+    input_series:
+      - series: 'pixshar_album_inventory_blocked{job="pixshar",installation="local",instance="web"}'
+        values: "1+0x6 _x6 0+0x3"
+      - series: 'pixshar_album_inventory_blocked{job="pixshar",installation="local",instance="worker"}'
+        values: "1+0x6 _x6 0+0x3"
+      - series: 'pixshar_checkout_review_required{job="pixshar",installation="local",instance="web"}'
+        values: "0+0x6 _x6 0+0x3"
+      - series: 'pixshar_checkout_review_required{job="pixshar",installation="local",instance="worker"}'
+        values: "0+0x6 _x6 0+0x3"
+      - series: 'pixshar_metrics_database_up{job="pixshar",installation="local",instance="web"}'
+        values: "1+0x6 0+0x6 1+0x3"
+      - series: 'pixshar_metrics_database_up{job="pixshar",installation="local",instance="worker"}'
+        values: "1+0x6 0+0x6 1+0x3"
+      - series: 'up{job="pixshar",installation="local",instance="web"}'
+        values: "1+0x17"
+      - series: 'up{job="pixshar",installation="local",instance="worker"}'
+        values: "1+0x17"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: PixsharReconciliationRequired
+        exp_alerts:
+          - exp_labels:
+              installation: local
+              severity: warning
+            exp_annotations:
+              summary: Pixshar reconciliation requires attention
+              description: An album inventory is blocked or a checkout requires review. Inspect private application records for details.
+      - eval_time: 13m
+        alertname: PixsharReconciliationRequired
+        exp_alerts:
+          - exp_labels:
+              installation: local
+              severity: warning
+            exp_annotations:
+              summary: Pixshar reconciliation requires attention
+              description: An album inventory is blocked or a checkout requires review. Inspect private application records for details.
+      - eval_time: 13m
+        alertname: PixsharMetricsUnavailable
+        exp_alerts:
+          - exp_labels:
+              installation: local
+              severity: warning
+            exp_annotations:
+              summary: Pixshar metrics are unavailable
+              description: A Pixshar process or its database metrics are unavailable. Check the private monitoring route.
+      - eval_time: 16m
+        alertname: PixsharReconciliationRequired
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: PixsharMetricsUnavailable
+        exp_alerts: []
+  - name: an unreachable process reports missing metrics
+    interval: 1m
+    input_series:
+      - series: 'up{job="pixshar",installation="local",instance="web"}'
+        values: "1+0x3"
+      - series: 'up{job="pixshar",installation="local",instance="worker"}'
+        values: "0+0x3"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PixsharMetricsUnavailable
+        exp_alerts:
+          - exp_labels:
+              installation: local
+              severity: warning
+            exp_annotations:
+              summary: Pixshar metrics are unavailable
+              description: A Pixshar process or its database metrics are unavailable. Check the private monitoring route.

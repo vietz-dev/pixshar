@@ -25,6 +25,7 @@ import (
 )
 
 var invalidImage = errors.New("invalid or oversized original")
+var errPhotoSuperseded = errors.New("photo publication was superseded")
 
 const incompleteUploadMessage = "Upload did not complete"
 
@@ -112,6 +113,10 @@ func (a *App) workPhoto(ctx context.Context) error {
 		return err
 	}
 	if err := a.processPhoto(ctx, claim); err != nil {
+		if errors.Is(err, errPhotoSuperseded) {
+			a.count(`pixshar_worker_jobs_total{job="photo",result="superseded"}`)
+			return nil
+		}
 		failCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		a.count(`pixshar_worker_jobs_total{job="photo",result="failure"}`)
@@ -179,6 +184,7 @@ func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
 	if size > maxPhotoBytes {
 		return errors.New("original exceeds upload size limit")
 	}
+	originalBytes := size
 	if claim.Staged && hex.EncodeToString(digest.Sum(nil)) != claim.Hash {
 		return errors.New("original SHA-256 does not match")
 	}
@@ -239,12 +245,15 @@ func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
           WHERE id=$1 AND native_claim=$2 AND native_lease_until>clock_timestamp() RETURNING "eventId"`,
 			claim.ID, claim.Token, originalKey, displayKey, thumbKey, size, output.Placeholder).Scan(&event)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return errPhotoSuperseded
 		}
 		if err != nil {
 			return err
 		}
 		if _, err = tx.Exec(ctx, `UPDATE event SET "processedPhotoCount"="processedPhotoCount"+1 WHERE id=$1`, event); err != nil {
+			return err
+		}
+		if err := recordUsage(ctx, tx, "upload_processed", claim.ID, event, originalBytes); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM pixshar_object_cleanup WHERE NOT prefix AND key=ANY($1)", keys); err != nil {

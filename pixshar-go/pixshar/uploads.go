@@ -774,6 +774,9 @@ func PhotoDownload(r *web.Request, id string) *web.Response {
 	if err != nil {
 		return uploadFailure(err)
 	}
+	if err := recordUsage(r, a.DB, "download_link", ID(), id, 1); err != nil {
+		return failure(err)
+	}
 	return jsonResponse(Object{"url": url})
 }
 

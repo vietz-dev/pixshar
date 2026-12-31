@@ -39,15 +39,15 @@ Paid album creation and manual payment attestation are separately disabled by de
 
 ## Existing installations
 
-Before switching runtimes, back up PostgreSQL and the bucket and verify the backups. Stop all old writers. Keep the existing database, bucket, object keys, public domain, `BETTER_AUTH_SECRET`, `GALLERY_ENCRYPTION_KEY`, and cookie configuration. Supply a stable `APP_KEY` for the Go application. Run `pixshar:migrate`, then `pixshar:adopt-legacy-jobs --legacy-drained`, before starting Go web and worker processes against the same data. The adoption command requires the old writers to be drained; it is not a deployment command.
+When switching from the legacy runtime, back up PostgreSQL and the bucket and verify the backups. Stop all old writers. Keep the existing database, bucket, object keys, public domain, `BETTER_AUTH_SECRET`, `GALLERY_ENCRYPTION_KEY`, and cookie configuration. Supply a stable `APP_KEY` for the Go application. Run `pixshar:migrate`, then `pixshar:adopt-legacy-jobs --legacy-drained`, before starting Go web and worker processes against the same data. The adoption command requires the old writers to be drained; it is not a deployment command. If the switch also installs usage metering for the first time, follow the [first metering upgrade procedure](docs/usage-monitoring.md#first-metering-upgrade) as well.
 
-An existing database must already have all eight legacy migrations. The Go migration initializes an empty database and adds native worker columns, but does not apply missing historical migrations to a partial legacy schema. It accepts the existing Prisma-style `?schema=public` database URL; other schema names are not supported. Review the [Helm chart](helm/pixshar/README.md) before upgrading: the application now uses one image and one web service, while the worker runs the same image with a different command.
+For a switch from the legacy runtime, the existing database must already have all eight legacy migrations. The Go migration initializes an empty database and adds native worker columns, but does not apply missing historical migrations to a partial legacy schema. It accepts the existing Prisma-style `?schema=public` database URL; other schema names are not supported. Review the [Helm chart](helm/pixshar/README.md) before upgrading: the application now uses one image and one web service, while the worker runs the same image with a different command. An existing Go installation also needs the [first metering upgrade procedure](docs/usage-monitoring.md#first-metering-upgrade) before its initial usage snapshot.
 
 ## Checks
 
 The CI workflow checks lint and formatting, builds the frontend and Go binary, runs Go vet and race tests, exercises the API and browser suites against disposable PostgreSQL and S3-compatible services, builds the image, and renders the Helm chart. The original 79 checks now comprise 73 API cases and six Go archive-planner checks, including the 2 GiB boundary with 2,000 real-photo objects. It also checks large-photo processing with a 512 MiB worker limit. See the [CI and Fly guide](docs/ci-fly.md) for the shared gate commands and local fallback.
 
-The Go metrics listener binds to loopback by default. The previous Compose Prometheus/Grafana services and Helm ServiceMonitor are not included in this version.
+The Go metrics listener binds to loopback by default. See [usage and local monitoring](docs/usage-monitoring.md) for durable usage facts, their limitations, and a private Prometheus/Alertmanager example. The previous Compose Prometheus/Grafana services and Helm ServiceMonitor are not included in this version.
 
 ## Releases and Kubernetes
 

@@ -90,5 +90,8 @@ func activateLockedAlbumPayment(ctx context.Context, tx pgx.Tx, purchase, event,
 	if err != nil {
 		return time.Time{}, err
 	}
+	if err := recordUsage(ctx, tx, "activation", purchase, event, 1); err != nil {
+		return time.Time{}, err
+	}
 	return activatedAt, nil
 }

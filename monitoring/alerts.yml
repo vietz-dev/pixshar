@@ -1,0 +1,25 @@
+groups:
+  - name: pixshar-reconciliation
+    rules:
+      - alert: PixsharReconciliationRequired
+        expr: |
+          (max by (installation) (pixshar_album_inventory_blocked) > 0)
+          or (max by (installation) (pixshar_checkout_review_required) > 0)
+          or (max by (installation) (ALERTS{alertname="PixsharReconciliationRequired",alertstate="firing"})
+              unless on (installation) (max by (installation) (pixshar_metrics_database_up) == 1))
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Pixshar reconciliation requires attention
+          description: An album inventory is blocked or a checkout requires review. Inspect private application records for details.
+      - alert: PixsharMetricsUnavailable
+        expr: |
+          (min by (installation) (pixshar_metrics_database_up) == 0)
+          or (min by (installation) (up{job="pixshar"}) == 0)
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Pixshar metrics are unavailable
+          description: A Pixshar process or its database metrics are unavailable. Check the private monitoring route.
