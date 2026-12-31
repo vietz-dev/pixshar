@@ -1,15 +1,19 @@
 package pixshar
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestApprovedPrivateMetricsExposeReconciliationWithoutAlbumLabels(t *testing.T) {
@@ -131,8 +135,29 @@ func TestApprovedUsageScrapeReusesBoundedDatabaseSnapshot(t *testing.T) {
 	if err := a.DB.QueryRow(ctx, `SELECT count(*) FROM pixshar_usage_fact WHERE kind='download_link' AND album_id=$1`, event).Scan(&links); err != nil || links != 2 {
 		t.Fatalf("recorded links = %d, error %v; want 2", links, err)
 	}
-	if first != second {
-		t.Fatal("an immediate second scrape queried the changed database instead of reusing its bounded snapshot")
+	readLinks := func(text string) int64 {
+		t.Helper()
+		for _, line := range strings.Split(text, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 2 && fields[0] == "pixshar_usage_download_links_retained" {
+				value, err := strconv.ParseInt(fields[1], 10, 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return value
+			}
+		}
+		t.Fatal("retained download-link gauge is missing")
+		return 0
+	}
+	firstLinks, secondLinks := readLinks(first), readLinks(second)
+	if firstLinks < 1 || secondLinks != firstLinks {
+		t.Fatalf("cached retained links = %d then %d; want a present, unchanged gauge", firstLinks, secondLinks)
+	}
+	a.ops.databaseAt = time.Now().Add(-databaseMetricsRefresh)
+	refreshed := readLinks(a.databaseMetrics(ctx))
+	if refreshed != firstLinks+1 {
+		t.Fatalf("refreshed retained links = %d, want %d", refreshed, firstLinks+1)
 	}
 }
 
@@ -163,5 +188,68 @@ func TestApprovedStorageMetricsDistinguishMissingFromMeasuredZero(t *testing.T) 
 	}
 	if got, want := read(after, "pixshar_album_storage_object_bytes"), read(before, "pixshar_album_storage_object_bytes"); got != want {
 		t.Errorf("measured zero changed subtotal from %d to %d", want, got)
+	}
+}
+
+func TestApprovedCanceledScrapeDoesNotPoisonDatabaseSnapshot(t *testing.T) {
+	a, ctx, _ := activePurchaseFixture(t)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if got := a.databaseMetrics(canceled); !strings.Contains(got, "pixshar_metrics_database_up 0\n") {
+		t.Fatalf("canceled scrape availability: %s", got)
+	}
+	if got := a.databaseMetrics(ctx); !strings.Contains(got, "pixshar_metrics_database_up 1\n") {
+		t.Fatalf("healthy scrape after cancellation: %s", got)
+	}
+	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.Close()
+	unavailable := (&App{DB: pool}).databaseMetrics(ctx)
+	if !strings.Contains(unavailable, "pixshar_metrics_database_up 0\n") {
+		t.Fatalf("closed database availability: %s", unavailable)
+	}
+}
+
+func TestApprovedRetainedUsageIsExposedAsPrunableGauges(t *testing.T) {
+	a, ctx, event := activePurchaseFixture(t)
+	source := ID()
+	if err := recordUsage(ctx, a.DB, "download_link", source, event, 1); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := a.DB.Exec(ctx, `DELETE FROM pixshar_usage_fact WHERE album_id=$1`, event); err != nil {
+			t.Error(err)
+		}
+	})
+	read := func(text string) int64 {
+		t.Helper()
+		for _, name := range []string{"orders", "activations", "uploads", "upload_bytes", "download_links", "expiries"} {
+			metric := "pixshar_usage_" + name + "_retained"
+			if !strings.Contains(text, "# TYPE "+metric+" gauge\n") {
+				t.Errorf("missing gauge type for %s", metric)
+			}
+		}
+		for _, line := range strings.Split(text, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 2 && fields[0] == "pixshar_usage_download_links_retained" {
+				value, err := strconv.ParseInt(fields[1], 10, 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return value
+			}
+		}
+		t.Fatal("retained download-link gauge is missing")
+		return 0
+	}
+	before := read(a.databaseMetrics(ctx))
+	if _, err := a.DB.Exec(ctx, `DELETE FROM pixshar_usage_fact WHERE kind='download_link' AND source_id=$1`, source); err != nil {
+		t.Fatal(err)
+	}
+	after := read((&App{DB: a.DB}).databaseMetrics(ctx))
+	if after != before-1 {
+		t.Fatalf("retained links after pruning = %d, want %d", after, before-1)
 	}
 }

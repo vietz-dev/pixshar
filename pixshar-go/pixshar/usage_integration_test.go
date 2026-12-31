@@ -189,6 +189,14 @@ func TestApprovedUsageRecordsObservedStorageSamples(t *testing.T) {
 	if _, err := app.S3.PutObject(ctx, &s3.PutObjectInput{Bucket: &app.Bucket, Key: aws.String(key), Body: bytes.NewReader(photo), ContentLength: aws.Int64(int64(len(photo)))}); err != nil {
 		t.Fatal(err)
 	}
+	extraKey := event + "/archive/preview.heic"
+	if _, err := app.S3.PutObject(ctx, &s3.PutObjectInput{Bucket: &app.Bucket, Key: &extraKey, Body: bytes.NewReader(photo), ContentLength: aws.Int64(int64(len(photo)))}); err != nil {
+		t.Fatal(err)
+	}
+	multipart, err := os.ReadFile("testdata/bell-48mp.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
 	multipartKey := event + "/archive/incomplete.zip"
 	upload, err := app.S3.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: &app.Bucket, Key: &multipartKey})
 	if err != nil {
@@ -199,7 +207,7 @@ func TestApprovedUsageRecordsObservedStorageSamples(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if _, err := app.S3.UploadPart(ctx, &s3.UploadPartInput{Bucket: &app.Bucket, Key: &multipartKey, UploadId: upload.UploadId, PartNumber: aws.Int32(1), Body: bytes.NewReader(photo), ContentLength: aws.Int64(int64(len(photo)))}); err != nil {
+	if _, err := app.S3.UploadPart(ctx, &s3.UploadPartInput{Bucket: &app.Bucket, Key: &multipartKey, UploadId: upload.UploadId, PartNumber: aws.Int32(1), Body: bytes.NewReader(multipart), ContentLength: aws.Int64(int64(len(multipart)))}); err != nil {
 		t.Fatal(err)
 	}
 	var purchase string
@@ -211,7 +219,7 @@ func TestApprovedUsageRecordsObservedStorageSamples(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for kind, want := range map[string]int64{"storage_original": int64(len(photo)), "storage_objects": int64(len(photo)), "storage_multipart": int64(len(photo))} {
+	for kind, want := range map[string]int64{"storage_original": int64(len(photo)), "storage_objects": 2 * int64(len(photo)), "storage_multipart": int64(len(multipart))} {
 		var got int64
 		if err := app.DB.QueryRow(ctx, `SELECT units FROM pixshar_usage_fact WHERE album_id=$1 AND kind=$2`, event, kind).Scan(&got); err != nil {
 			t.Fatal(err)

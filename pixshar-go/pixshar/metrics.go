@@ -150,11 +150,14 @@ func (a *App) databaseMetrics(ctx context.Context) string {
 	if err != nil {
 		databaseUp = 0
 	} else {
-		fmt.Fprintf(&out, "pixshar_usage_orders_total %d\npixshar_usage_activations_total %d\npixshar_usage_uploads_total %d\npixshar_usage_upload_bytes_total %d\npixshar_usage_download_links_total %d\npixshar_usage_expiries_total %d\n", orders, activations, uploads, uploadBytes, links, expiries)
+		fmt.Fprint(&out, "# TYPE pixshar_usage_orders_retained gauge\n# TYPE pixshar_usage_activations_retained gauge\n# TYPE pixshar_usage_uploads_retained gauge\n# TYPE pixshar_usage_upload_bytes_retained gauge\n# TYPE pixshar_usage_download_links_retained gauge\n# TYPE pixshar_usage_expiries_retained gauge\n")
+		fmt.Fprintf(&out, "pixshar_usage_orders_retained %d\npixshar_usage_activations_retained %d\npixshar_usage_uploads_retained %d\npixshar_usage_upload_bytes_retained %d\npixshar_usage_download_links_retained %d\npixshar_usage_expiries_retained %d\n", orders, activations, uploads, uploadBytes, links, expiries)
 	}
 	fmt.Fprintf(&out, "pixshar_metrics_database_up %d\n", databaseUp)
-	a.ops.databaseAt, a.ops.databaseText = time.Now(), out.String()
-	return a.ops.databaseText
+	if ctx.Err() == nil {
+		a.ops.databaseAt, a.ops.databaseText = time.Now(), out.String()
+	}
+	return out.String()
 }
 
 func (a *App) writeMetrics(w io.Writer) {
