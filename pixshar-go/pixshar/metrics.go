@@ -95,9 +95,7 @@ func (a *App) metricsHandler() http.Handler {
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		a.writeMetrics(w)
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		fmt.Fprint(w, a.databaseMetrics(ctx))
+		fmt.Fprint(w, a.databaseMetrics(r.Context()))
 	})
 	return mux
 }
@@ -114,6 +112,8 @@ func (a *App) databaseMetrics(ctx context.Context) string {
 	if a.DB == nil {
 		return "pixshar_metrics_database_up 0\n"
 	}
+	queryCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	databaseUp := 1
 	for _, entry := range []struct{ name, query string }{
 		{"pixshar_native_pending_photos", `SELECT count(*) FROM photo WHERE status IN ('PENDING','PROCESSING')`},
@@ -131,14 +131,14 @@ func (a *App) databaseMetrics(ctx context.Context) string {
 		{"pixshar_album_storage_samples_missing", `SELECT count(*) FROM pixshar_album_purchase WHERE paid_at IS NOT NULL AND purge_completed_at IS NULL AND inventory_checked_at IS NULL`},
 	} {
 		var value int64
-		if err := a.DB.QueryRow(ctx, entry.query).Scan(&value); err != nil {
+		if err := a.DB.QueryRow(queryCtx, entry.query).Scan(&value); err != nil {
 			databaseUp = 0
 		} else {
 			fmt.Fprintf(&out, "%s %d\n", entry.name, value)
 		}
 	}
 	var orders, activations, uploads, uploadBytes, links, expiries int64
-	err := a.DB.QueryRow(ctx, `SELECT
+	err := a.DB.QueryRow(queryCtx, `SELECT
 		COALESCE(sum(units) FILTER (WHERE kind='order'),0)::bigint,
 		COALESCE(sum(units) FILTER (WHERE kind='activation'),0)::bigint,
 		count(*) FILTER (WHERE kind='upload_processed'),

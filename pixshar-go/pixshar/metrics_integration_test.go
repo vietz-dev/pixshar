@@ -253,3 +253,48 @@ func TestApprovedRetainedUsageIsExposedAsPrunableGauges(t *testing.T) {
 		t.Fatalf("retained links after pruning = %d, want %d", after, before-1)
 	}
 }
+
+func TestApprovedDatabaseTimeoutIsCachedUntilRefresh(t *testing.T) {
+	a, ctx, _ := activePurchaseFixture(t)
+	tx, err := a.DB.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err := tx.Exec(ctx, `LOCK TABLE photo IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(a.metricsHandler())
+	defer server.Close()
+	client := localTestClient(t, server)
+	read := func() string {
+		t.Helper()
+		response, err := client.Get("http://pixshar-telemetry.localhost/metrics")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		if err != nil || response.StatusCode != http.StatusOK {
+			t.Fatalf("metrics status %d, read error %v", response.StatusCode, err)
+		}
+		return string(body)
+	}
+	first := read()
+	if !strings.Contains(first, "pixshar_metrics_database_up 0\n") {
+		t.Fatalf("locked database availability: %s", first)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	second := read()
+	if !strings.Contains(second, "pixshar_metrics_database_up 0\n") {
+		t.Fatalf("cached timeout availability: %s", second)
+	}
+	a.ops.databaseMu.Lock()
+	a.ops.databaseAt = time.Now().Add(-databaseMetricsRefresh)
+	a.ops.databaseMu.Unlock()
+	if refreshed := read(); !strings.Contains(refreshed, "pixshar_metrics_database_up 1\n") {
+		t.Fatalf("availability after refresh: %s", refreshed)
+	}
+}
