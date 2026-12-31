@@ -151,11 +151,6 @@ interface InitResult {
   singleUse?: boolean;
 }
 
-/**
- * Run the full presigned upload for a batch of files. Resolves once every item
- * has reached a terminal state (done / skipped / error) and processing for the
- * uploaded ones has been kicked off.
- */
 export async function presignedUpload(opts: PresignedUploadOptions): Promise<void> {
   const { items, initUrl, completeUrl, photographerName, onStatus, onWait, shouldAbort } = opts;
   const batchSize = opts.batchSize ?? 4;
@@ -315,24 +310,27 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
     // A late renewal rejection must not leave successful PUTs unconfirmed.
     if (staged.length > 0) {
       const [first] = staged;
-      try {
-        const response = await fetch(completeUrl, {
-          method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            photoIds: staged.map(({ id }) => id),
-            ...(staged.length === 1 && first.uploadToken
-              ? { uploadTokens: { [first.id]: first.uploadToken } }
-              : {}),
-          }),
-        });
-        await requireUploadAccepted(response, "Upload completion failed");
-      } catch (error) {
-        for (const { it } of staged) onStatus(it.uid, "error", 0);
-        throw error;
+      const response = await fetch(completeUrl, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          photoIds: staged.map(({ id }) => id),
+          ...(staged.length === 1 && first.uploadToken
+            ? { uploadTokens: { [first.id]: first.uploadToken } }
+            : {}),
+        }),
+      }).catch(() => undefined);
+      // A lost or temporary completion response leaves the original PUT available to the recovery probe.
+      if (response && response.status < 500 && response.status !== 408 && response.status !== 429) {
+        try {
+          await requireUploadAccepted(response, "Upload completion refused");
+        } catch (error) {
+          for (const { it } of staged) onStatus(it.uid, "error", 0);
+          throw error;
+        }
+        for (const { it } of staged) onStatus(it.uid, "done", 100);
       }
-      for (const { it } of staged) onStatus(it.uid, "done", 100);
     }
     if (transferFailure) throw transferFailure.error;
   }

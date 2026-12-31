@@ -127,6 +127,7 @@ export default function UploadTray({
   const waiting = !stopping && waitSeconds > 0;
   const stopped = !active && cancelled > 0;
   const pendingSelection = !active && queued > 0;
+  const awaitingConfirmation = !active && staged > 0;
   const showProgress = active || stopped || pendingSelection;
   const pctRounded = Math.round(pct * 100);
   const remaining = total - done - staged - err - skipped;
@@ -143,11 +144,13 @@ export default function UploadTray({
         ? t("uploadingTitle", { done: fmt(done + staged), total: fmt(total) })
         : stopped
           ? t("stoppedTitle")
-          : pendingSelection
-            ? t("selectedTitle", { count: queued })
-            : err > 0
-              ? t("uploadedWithFailedTitle", { done: fmt(done), failed: err })
-              : t("allUploadedTitle", { total: fmt(total) });
+          : awaitingConfirmation
+            ? t("confirmingTitle", { count: staged })
+            : pendingSelection
+              ? t("selectedTitle", { count: queued })
+              : err > 0
+                ? t("uploadedWithFailedTitle", { done: fmt(done), failed: err })
+                : t("allUploadedTitle", { total: fmt(total) });
 
   const subtitle = stopping
     ? null
@@ -155,17 +158,25 @@ export default function UploadTray({
       ? t("waitingSubtitle", { seconds: waitSeconds })
       : active
         ? t("speedSubtitle", { speed, eta: etaLabel })
-        : stopped
-          ? t("stoppedSubtitle", { done, notUploaded: cancelled + queued + err, skipped })
-          : pendingSelection
-            ? t("selectedSubtitle")
-            : err > 0
-              ? t("retryNeededSubtitle")
-              : skipped > 0
-                ? t("alreadyInGallerySubtitle", { count: skipped })
-                : t("addedNowSubtitle");
+        : awaitingConfirmation
+          ? t("confirmingSubtitle")
+          : stopped
+            ? t("stoppedSubtitle", { done, notUploaded: cancelled + queued + err, skipped })
+            : pendingSelection
+              ? t("selectedSubtitle")
+              : err > 0
+                ? t("retryNeededSubtitle")
+                : skipped > 0
+                  ? t("alreadyInGallerySubtitle", { count: skipped })
+                  : t("addedNowSubtitle");
 
-  const ringPalette = showProgress ? "accent" : err > 0 ? "red" : "green";
+  const ringPalette = showProgress
+    ? "accent"
+    : err > 0
+      ? "red"
+      : awaitingConfirmation
+        ? "accent"
+        : "green";
 
   const CAP = 60;
   const sorted = useMemo(
@@ -263,7 +274,16 @@ export default function UploadTray({
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 >
-                  <path d={err > 0 ? "M12 5v8M12 19h.01" : "M20 6 9 17l-5-5"} />
+                  {err > 0 ? (
+                    <path d="M12 5v8M12 19h.01" />
+                  ) : awaitingConfirmation ? (
+                    <>
+                      <circle cx="12" cy="12" r="9" />
+                      <path d="M12 7v5l3 2" />
+                    </>
+                  ) : (
+                    <path d="M20 6 9 17l-5-5" />
+                  )}
                 </svg>
               </Box>
             )}

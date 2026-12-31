@@ -44,7 +44,7 @@ test.describe("Approved payment holds preserve album exports", () => {
     ]);
   }
 
-  test.beforeAll(async () => {
+  test.beforeEach(async () => {
     cookie = await apiSignIn();
     const album = await apiCreateEvent(cookie, {
       name: "Garden wedding payment hold",
@@ -65,7 +65,7 @@ test.describe("Approved payment holds preserve album exports", () => {
       inventory_next_at=now()+interval '1 day' WHERE id='${purchaseId}'`);
   });
 
-  test.afterAll(async () => {
+  test.afterEach(async () => {
     if (!eventId) return;
     const response = await fetch(`${API}/api/events/${eventId}`, {
       method: "DELETE",
@@ -196,7 +196,6 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
   });
 
   test("reports a guest completion refused by a newly applied payment hold", async ({ page }) => {
-    sql(`UPDATE pixshar_album_purchase SET payment_hold_reason=NULL WHERE id='${purchaseId}'`);
     await page.context().clearCookies();
     await page.goto(`${WEB}/gallery/${slug}`);
     await page.getByRole("textbox", { name: "Enter password" }).fill("wedding-guest");
@@ -209,7 +208,10 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
         sql(
           `UPDATE pixshar_album_purchase SET payment_hold_reason='disputed' WHERE id='${purchaseId}'`,
         );
-        await route.continue();
+        const response = await route.fetch();
+        expect(response.status()).toBe(403);
+        expect(await response.json()).toMatchObject({ code: "ALBUM_PAYMENT_HOLD" });
+        await route.fulfill({ response });
       },
       { times: 1 },
     );

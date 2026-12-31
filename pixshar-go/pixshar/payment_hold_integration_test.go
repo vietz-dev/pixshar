@@ -1,12 +1,19 @@
 package pixshar
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -179,4 +186,100 @@ waitForProbe:
 	if err := app.DB.QueryRow(ctx, `SELECT status FROM photo WHERE id=$1`, photo).Scan(&status); err != nil || status != "PENDING" {
 		t.Fatalf("owner recovery of an expired PUT during the hold = %s, %v; want PENDING", status, err)
 	}
+}
+
+func TestReviewedOwnerProbeRetiresInvalidExpiredStagingDuringInventoryBlock(t *testing.T) {
+	app, ctx, event := activePurchaseFixture(t)
+	stage := func(name string, truncate bool) (string, string) {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join("..", "..", "tests", "fixtures", "media", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(data)
+		file := uploadFile{Name: name, Ext: "jpg", ContentType: "image/jpeg", Size: int64(len(data)), Hash: hex.EncodeToString(digest[:])}
+		var photo string
+		if err := pgx.BeginFunc(ctx, app.DB, func(tx pgx.Tx) error {
+			budget, err := lockAlbumUpload(ctx, tx, event)
+			if err != nil {
+				return err
+			}
+			result, err := app.initUpload(ctx, tx, event, "ADMIN", "", "", file, budget)
+			if err == nil {
+				photo = result["id"].(string)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var key string
+		if err := app.DB.QueryRow(ctx, `SELECT native_upload_key FROM photo WHERE id=$1`, photo).Scan(&key); err != nil {
+			t.Fatal(err)
+		}
+		if truncate {
+			data = data[:len(data)-1]
+		}
+		if _, err := app.S3.PutObject(ctx, &s3.PutObjectInput{
+			Bucket: &app.Bucket, Key: &key, Body: bytes.NewReader(data),
+			ContentLength: aws.Int64(int64(len(data))), ContentType: aws.String("image/jpeg"),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := app.S3.DeleteObject(context.Background(), &s3.DeleteObjectInput{Bucket: &app.Bucket, Key: &key}); err != nil {
+				t.Error(err)
+			}
+		})
+		return photo, key
+	}
+	valid, _ := stage("parity.jpg", false)
+	invalid, invalidKey := stage("exif-2.jpg", true)
+	reconcile := func(wantBlocked bool) {
+		t.Helper()
+		if _, err := app.DB.Exec(ctx, `UPDATE pixshar_album_purchase SET inventory_next_at=now() WHERE event_id=$1`, event); err != nil {
+			t.Fatal(err)
+		}
+		if err := app.reconcileAlbumInventory(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var blocked bool
+		if err := app.DB.QueryRow(ctx, `SELECT inventory_blocked FROM pixshar_album_purchase WHERE event_id=$1`, event).Scan(&blocked); err != nil || blocked != wantBlocked {
+			t.Fatalf("inventory blocked = %v, %v; want %v", blocked, err, wantBlocked)
+		}
+	}
+	reconcile(true)
+	if _, err := app.DB.Exec(ctx, `UPDATE photo SET native_probe_at=now()-interval '1 minute' WHERE id=$1`, valid); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.probeUploads(ctx); err != nil && !errors.Is(err, errInventoryBlocked) {
+		t.Fatal(err)
+	}
+	var ready bool
+	if err := app.DB.QueryRow(ctx, `SELECT native_ready_at IS NOT NULL FROM photo WHERE id=$1`, valid).Scan(&ready); err != nil || ready {
+		t.Fatalf("valid photo became ready during inventory block: %v, %v", ready, err)
+	}
+	if _, err := app.DB.Exec(ctx, `UPDATE photo SET native_put_expires_at=now()-interval '2 minutes',native_probe_at=now()-interval '1 minute' WHERE id=$1`, invalid); err != nil {
+		t.Fatal(err)
+	}
+	probeErr := app.probeUploads(ctx)
+	var status string
+	if err := app.DB.QueryRow(ctx, `SELECT status FROM photo WHERE id=$1`, invalid).Scan(&status); err != nil || status != "FAILED" {
+		t.Fatalf("expired staging with invalid bytes during inventory block = %s, %v; want FAILED", status, err)
+	}
+	if probeErr != nil {
+		t.Fatal(probeErr)
+	}
+	if _, err := app.DB.Exec(ctx, `UPDATE pixshar_staging_reservation SET grant_until=now()-interval '1 minute' WHERE object_key=$1`, invalidKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.DB.Exec(ctx, `UPDATE pixshar_object_cleanup SET scheduled_at=now() WHERE key=$1 AND NOT prefix`, invalidKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.cleanObjects(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.S3.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &app.Bucket, Key: &invalidKey}); !isMissingObject(err) {
+		t.Fatalf("invalid staged object still present: %v", err)
+	}
+	reconcile(false)
 }

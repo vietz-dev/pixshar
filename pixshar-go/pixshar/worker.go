@@ -452,16 +452,22 @@ func (a *App) probeUploads(ctx context.Context) error {
 	checkErr := err
 	var retryCause error
 	err = pgx.BeginFunc(finish, a.DB, func(tx pgx.Tx) error {
-		if err := lockAlbumForUpload(finish, tx, event); err != nil {
-			if errors.Is(err, errAlbumInactive) || errors.Is(err, errPaymentHold) || errors.Is(err, pgx.ErrNoRows) {
+		lockErr := lockAlbumForUpload(finish, tx, event)
+		inventoryBlocked := errors.Is(lockErr, errInventoryBlocked)
+		if lockErr != nil && !inventoryBlocked {
+			if errors.Is(lockErr, errAlbumInactive) || errors.Is(lockErr, errPaymentHold) || errors.Is(lockErr, pgx.ErrNoRows) {
 				return nil
 			}
-			return err
+			return lockErr
 		}
 		if checkErr == nil {
+			if inventoryBlocked {
+				return nil
+			}
 			_, err := tx.Exec(finish, `UPDATE photo SET native_ready_at=now() `+claimFilter, args...)
 			return err
 		}
+		// A bad expired PUT can itself cause inventory drift. Retire it without admitting valid media.
 		var rejected uploadProblem
 		if errors.As(checkErr, &rejected) {
 			tag, err := tx.Exec(finish, `UPDATE photo SET status='FAILED',"lastError"=$10,"updatedAt"=now() `+
@@ -471,6 +477,9 @@ func (a *App) probeUploads(ctx context.Context) error {
 				return err
 			}
 			checkErr = nil
+		}
+		if inventoryBlocked {
+			return nil
 		}
 		retryCause = checkErr
 		_, err := tx.Exec(finish, `UPDATE photo SET native_probe_at=clock_timestamp()+interval '30 seconds' `+claimFilter, args...)

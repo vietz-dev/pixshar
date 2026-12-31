@@ -60,4 +60,58 @@ for (const role of ["owner", "guest"] as const) {
       await apiDeleteEvent(cookie, event.id);
     }
   });
+
+  test(`${role} leaves a successful PUT awaiting confirmation after a completion outage`, async ({
+    page,
+  }) => {
+    const cookie = await apiSignIn();
+    const password = "gallery-pass-123";
+    const event = await apiCreateEvent(cookie, {
+      name: "Garden wedding",
+      slug: uniqueSlug("upload-confirmation"),
+      password,
+    });
+    const complete =
+      role === "owner"
+        ? `/api/upload/events/${event.id}/photos/complete`
+        : `/api/gallery/${event.slug}/upload/complete`;
+    try {
+      await page.route(
+        `**${complete}`,
+        (route) =>
+          role === "owner"
+            ? route.abort("connectionreset")
+            : route.fulfill({ status: 503, json: { error: "Service unavailable" } }),
+        { times: 1 },
+      );
+      if (role === "owner") {
+        await page.goto(`${WEB}/admin/events/${event.id}`);
+      } else {
+        await page.context().clearCookies();
+        await page.goto(`${WEB}/gallery/${event.slug}`);
+        await page.locator('input[type="password"]').fill(password);
+        await page.getByRole("button", { name: "Unlock gallery" }).click();
+        await page.getByRole("button", { name: "Upload your photos" }).click();
+      }
+      const put = page.waitForResponse(
+        (response) =>
+          response.request().method() === "PUT" &&
+          new URL(response.url()).searchParams.has("X-Amz-Signature"),
+      );
+      const interruption =
+        role === "owner"
+          ? page.waitForEvent("requestfailed", (request) => request.url().endsWith(complete))
+          : page.waitForResponse(
+              (response) => response.url().endsWith(complete) && response.status() === 503,
+            );
+      await page.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.jpg");
+      if (role === "guest") await page.getByRole("button", { name: "Upload 1 photo" }).click();
+      expect((await put).ok()).toBe(true);
+      await interruption;
+      await expect(page.getByText("1 photo awaiting confirmation", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+    } finally {
+      await apiDeleteEvent(cookie, event.id);
+    }
+  });
 }

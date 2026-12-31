@@ -383,6 +383,8 @@
       "retryNeededSubtitle": "A few photos need another try.",
       "alreadyInGallerySubtitle": "{count, plural, one {# was already in gallery.} other {# were already in gallery.}}",
       "addedNowSubtitle": "Added to gallery just now.",
+      "confirmingTitle": "{count, plural, one {# photo awaiting confirmation} other {# photos awaiting confirmation}}",
+      "confirmingSubtitle": "The gallery will check these uploads. No need to upload them again.",
       "cancelButton": "Cancel",
       "clearButton": "Clear",
       "continueButton": "Continue upload",
