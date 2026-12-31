@@ -295,6 +295,7 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
       return null;
     }
 
+    let transferFailure: { error: unknown } | undefined;
     try {
       for (let idx = 0; idx < fresh.length && !shouldAbort?.(); idx += batchSize) {
         const batch = fresh.slice(idx, idx + batchSize);
@@ -308,29 +309,31 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
         if (shouldAbort?.()) break;
         await Promise.all(renewed.map((b) => send(b, false)));
       }
-    } finally {
-      // A late renewal rejection must not leave successful PUTs unconfirmed.
-      if (staged.length > 0) {
-        const [first] = staged;
-        try {
-          const response = await fetch(completeUrl, {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              photoIds: staged.map(({ id }) => id),
-              ...(staged.length === 1 && first.uploadToken
-                ? { uploadTokens: { [first.id]: first.uploadToken } }
-                : {}),
-            }),
-          });
-          await requireUploadAccepted(response, "Upload completion failed");
-        } catch (error) {
-          for (const { it } of staged) onStatus(it.uid, "error", 0);
-          throw error;
-        }
-        for (const { it } of staged) onStatus(it.uid, "done", 100);
-      }
+    } catch (error) {
+      transferFailure = { error };
     }
+    // A late renewal rejection must not leave successful PUTs unconfirmed.
+    if (staged.length > 0) {
+      const [first] = staged;
+      try {
+        const response = await fetch(completeUrl, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            photoIds: staged.map(({ id }) => id),
+            ...(staged.length === 1 && first.uploadToken
+              ? { uploadTokens: { [first.id]: first.uploadToken } }
+              : {}),
+          }),
+        });
+        await requireUploadAccepted(response, "Upload completion failed");
+      } catch (error) {
+        for (const { it } of staged) onStatus(it.uid, "error", 0);
+        throw error;
+      }
+      for (const { it } of staged) onStatus(it.uid, "done", 100);
+    }
+    if (transferFailure) throw transferFailure.error;
   }
 }

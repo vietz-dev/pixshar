@@ -123,3 +123,60 @@ func TestReviewedUploadReadsHoldAfterAlbumLock(t *testing.T) {
 		t.Fatalf("upload waiting behind the dispute = %v, want payment hold", err)
 	}
 }
+
+func TestReviewedOwnerProbeDoesNotSettleDuringPaymentHold(t *testing.T) {
+	app, ctx, event := activePurchaseFixture(t)
+	photo := pendingReservationPhoto(t, app, ctx, event)
+	if _, err := app.DB.Exec(ctx, `UPDATE photo SET native_probe_at=now()-interval '1 minute',
+		native_put_expires_at=now()-interval '2 minutes' WHERE id=$1`, photo); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	payment, err := app.DB.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer payment.Rollback(context.Background())
+	if _, err := payment.Exec(ctx, `SELECT id FROM event WHERE id=$1 FOR UPDATE`, event); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := payment.Exec(ctx, `UPDATE pixshar_album_purchase SET payment_hold_reason='refunded' WHERE event_id=$1`, event); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- app.probeUploads(ctx) }()
+	finished := false
+waitForProbe:
+	for {
+		select {
+		case err := <-result:
+			if err != nil {
+				t.Fatal(err)
+			}
+			finished = true
+			break waitForProbe
+		default:
+		}
+		var waiting bool
+		if err := app.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+			WHERE datname=current_database() AND $1::integer=ANY(pg_blocking_pids(pid)))`, payment.Conn().PgConn().PID()).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+	}
+	if err := payment.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !finished {
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var status string
+	if err := app.DB.QueryRow(ctx, `SELECT status FROM photo WHERE id=$1`, photo).Scan(&status); err != nil || status != "PENDING" {
+		t.Fatalf("owner recovery of an expired PUT during the hold = %s, %v; want PENDING", status, err)
+	}
+}
