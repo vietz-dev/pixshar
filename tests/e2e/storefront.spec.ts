@@ -4,7 +4,6 @@ import { WEB } from "./helpers.js";
 test.describe("Approved public storefront preview", () => {
   test.use({
     locale: "de-DE",
-    reducedMotion: "reduce",
     storageState: { cookies: [], origins: [] },
   });
   test.skip(
@@ -16,6 +15,7 @@ test.describe("Approved public storefront preview", () => {
     page,
     request,
   }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
     const response = await request.get(`${WEB}/api/album-offers`);
     expect(response.ok()).toBeTruthy();
     const offers = (await response.json()) as {
@@ -28,6 +28,9 @@ test.describe("Approved public storefront preview", () => {
     for (const width of [1440, 768, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(WEB);
+      expect(
+        await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches),
+      ).toBe(true);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(
         "Die schönsten Momente gehören zusammen.",
       );
