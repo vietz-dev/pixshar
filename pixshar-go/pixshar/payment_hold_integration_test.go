@@ -1,9 +1,11 @@
 package pixshar
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -77,5 +79,47 @@ func TestApprovedPaymentHoldsBlockUploadsWithoutRemovingMedia(t *testing.T) {
 				t.Fatalf("photo after hold removal = %#v, error = %v", claim, err)
 			}
 		})
+	}
+}
+
+func TestReviewedUploadReadsHoldAfterAlbumLock(t *testing.T) {
+	app, ctx, event := activePurchaseFixture(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	payment, err := app.DB.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer payment.Rollback(context.Background())
+	if _, err := payment.Exec(ctx, `SELECT id FROM event WHERE id=$1 FOR UPDATE`, event); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := payment.Exec(ctx, `UPDATE pixshar_album_purchase SET payment_hold_reason='disputed' WHERE event_id=$1`, event); err != nil {
+		t.Fatal(err)
+	}
+	upload, err := app.DB.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploadPID, paymentPID := upload.Conn().PgConn().PID(), payment.Conn().PgConn().PID()
+	result := make(chan error, 1)
+	go func() {
+		err := lockAlbumForUpload(ctx, upload, event)
+		result <- errors.Join(err, upload.Rollback(context.Background()))
+	}()
+	for {
+		var waiting bool
+		if err := app.DB.QueryRow(ctx, `SELECT $1::integer=ANY(pg_blocking_pids($2::integer))`, paymentPID, uploadPID).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+	}
+	if err := payment.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; !errors.Is(err, errPaymentHold) {
+		t.Fatalf("upload waiting behind the dispute = %v, want payment hold", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -197,6 +198,26 @@ func TestApprovedCheckoutRoutesAreOwnerScopedAndActivationIsHeld(t *testing.T) {
 		t.Fatalf("previous payment status=%q error=%v", failedStatus, err)
 	}
 	if _, err := a.DB.Exec(ctx, `UPDATE pixshar_album_purchase SET payment_hold_reason=NULL WHERE id=$1`, purchase); err != nil {
+		t.Fatal(err)
+	}
+	// A refunded earlier capture can leave an unactivated album without an adverse hold.
+	if _, err := a.DB.Exec(ctx, `UPDATE pixshar_checkout_payment SET status='refunded',provider_payment_id='pi_test_earlier_capture' WHERE id=$1`, failedPayment); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.DB.Exec(ctx, `INSERT INTO pixshar_stripe_capture(reference,payment_id,gross_cents,currency,refunded_cents)
+		VALUES('pi_test_earlier_capture',$1,2400,'EUR',2400)`, failedPayment); err != nil {
+		t.Fatal(err)
+	}
+	if status, state := getPayment(owner); status != http.StatusOK || state["checkoutAvailable"] != false {
+		t.Errorf("payment state after earlier capture = %v, http = %d; want checkout unavailable", state, status)
+	}
+	if status, _ := post(path, owner, nil, ""); status != http.StatusConflict {
+		t.Errorf("checkout after earlier capture = %d, want 409", status)
+	}
+	if cached, err := a.createCheckoutSession(ctx, a.stripeCheckout, payment, "", ""); !errors.Is(err, errCheckoutUnavailable) || cached.URL != "" {
+		t.Errorf("session issuance after earlier capture = %#v, %v; want no URL", cached, err)
+	}
+	if _, err := a.DB.Exec(ctx, `DELETE FROM pixshar_stripe_capture WHERE payment_id=$1`, failedPayment); err != nil {
 		t.Fatal(err)
 	}
 	payload := []byte(fmt.Sprintf(`{"id":"evt_test_route","object":"event","api_version":%q,"type":"checkout.session.completed","livemode":false,"data":{"object":{"id":%q,"object":"checkout.session","livemode":false,"mode":"payment","status":"complete","payment_status":"paid","payment_intent":"pi_test_route","currency":"eur","amount_total":2400,"client_reference_id":%q,"metadata":{"payment_id":%q}}}}`, stripe.APIVersion, session, payment, payment))

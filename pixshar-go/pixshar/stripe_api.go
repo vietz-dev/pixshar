@@ -11,6 +11,20 @@ import (
 
 var errCheckoutUnavailable = errors.New("checkout session needs reconciliation")
 
+const latestCheckoutAttemptSQL = ` LEFT JOIN LATERAL (
+	SELECT status,review_required FROM pixshar_checkout_payment
+	WHERE purchase_id=p.id ORDER BY created_at DESC,id DESC LIMIT 1
+) latest ON true`
+
+// A capture can survive a later refund or dispute status and an unactivated album.
+const checkoutAvailableSQL = `p.paid_at IS NULL AND NOT COALESCE(latest.review_required,false)
+	AND COALESCE(p.payment_hold_reason,'') NOT IN ('refunded','disputed')
+	AND (latest.status IS NULL OR latest.status IN ('pending','failed','cancelled'))
+	AND NOT EXISTS (SELECT 1 FROM pixshar_checkout_payment attempt WHERE attempt.purchase_id=p.id
+		AND (attempt.status='paid' OR EXISTS (SELECT 1 FROM pixshar_stripe_capture capture WHERE capture.payment_id=attempt.id)
+			OR (attempt.status='pending' AND (attempt.review_required OR (attempt.provider_session_id IS NOT NULL
+				AND attempt.created_at<=clock_timestamp()-interval '23 hours')))))`
+
 func AlbumPaymentState(r *web.Request, event string) *web.Response {
 	a := From(r)
 	if !a.HostedMode || !a.PaidAlbumsEnabled {
@@ -19,19 +33,12 @@ func AlbumPaymentState(r *web.Request, event string) *web.Response {
 	value, err := object(r, `SELECT jsonb_build_object(
 		'status',COALESCE(latest.status,CASE WHEN p.paid_at IS NULL THEN 'not_started' ELSE 'paid' END),
 		'reviewRequired',COALESCE(latest.review_required,false),
-		'checkoutAvailable',$2 AND p.paid_at IS NULL AND NOT COALESCE(latest.review_required,false)
-			AND COALESCE(p.payment_hold_reason,'') NOT IN ('refunded','disputed')
-			AND (latest.status IS NULL OR latest.status IN ('pending','failed','cancelled'))
-			AND NOT EXISTS (SELECT 1 FROM pixshar_checkout_payment active WHERE active.purchase_id=p.id
-				AND (active.status='paid' OR (active.status='pending' AND active.provider_session_id IS NOT NULL
-					AND active.created_at<=clock_timestamp()-interval '23 hours'))),
+		'checkoutAvailable',$2 AND (`+checkoutAvailableSQL+`),
 		'receiptAvailable',p.paid_at IS NOT NULL AND EXISTS (SELECT 1 FROM pixshar_album_activation activation
 			JOIN pixshar_checkout_payment paid ON paid.purchase_id=activation.purchase_id AND paid.provider_payment_id=activation.reference
 			WHERE activation.purchase_id=p.id AND activation.method='stripe'),
 		'supportEmail',$3::text)
-		FROM pixshar_album_purchase p LEFT JOIN LATERAL (
-			SELECT status,review_required FROM pixshar_checkout_payment WHERE purchase_id=p.id ORDER BY created_at DESC,id DESC LIMIT 1
-		) latest ON true WHERE p.event_id=$1`, event, a.StripeTestCheckoutEnabled, a.SupportEmail)
+		FROM pixshar_album_purchase p`+latestCheckoutAttemptSQL+` WHERE p.event_id=$1`, event, a.StripeTestCheckoutEnabled, a.SupportEmail)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return problem(404, "Album purchase not found")
 	}
@@ -55,31 +62,20 @@ func StartStripeCheckout(r *web.Request, event string) *web.Response {
 		if err := tx.QueryRow(r, `SELECT id FROM event WHERE id=$1 AND native_entitlement_required FOR UPDATE`, event).Scan(&locked); err != nil {
 			return err
 		}
-		var paid, adverseHold bool
-		if err := tx.QueryRow(r, `SELECT id,paid_at IS NOT NULL,COALESCE(payment_hold_reason,'') IN ('refunded','disputed')
-			FROM pixshar_album_purchase WHERE event_id=$1 FOR UPDATE`, event).Scan(&purchase, &paid, &adverseHold); err != nil {
+		var available bool
+		if err := tx.QueryRow(r, `SELECT p.id,(`+checkoutAvailableSQL+`)
+			FROM pixshar_album_purchase p`+latestCheckoutAttemptSQL+` WHERE p.event_id=$1 FOR UPDATE OF p`, event).
+			Scan(&purchase, &available); err != nil {
 			return err
 		}
-		if paid || adverseHold {
+		if !available {
 			return errCheckoutUnavailable
 		}
-		var review, adverseStatus bool
-		if err := tx.QueryRow(r, `SELECT COALESCE((SELECT review_required FROM pixshar_checkout_payment
-			WHERE purchase_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1),false),
-			COALESCE((SELECT status NOT IN ('pending','failed','cancelled') FROM pixshar_checkout_payment
-			WHERE purchase_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1),false)`, purchase).Scan(&review, &adverseStatus); err != nil {
-			return err
-		}
-		if review || adverseStatus {
-			return errCheckoutUnavailable
-		}
-		var status string
 		var fresh, sessionless bool
-		err := tx.QueryRow(r, `SELECT id,status,created_at>clock_timestamp()-interval '23 hours',provider_session_id IS NULL
-			FROM pixshar_checkout_payment WHERE purchase_id=$1 AND status IN ('pending','paid')
-			ORDER BY created_at DESC,id DESC LIMIT 1`, purchase).Scan(&payment, &status, &fresh, &sessionless)
+		err := tx.QueryRow(r, `SELECT id,created_at>clock_timestamp()-interval '23 hours',provider_session_id IS NULL
+			FROM pixshar_checkout_payment WHERE purchase_id=$1 AND status='pending'`, purchase).Scan(&payment, &fresh, &sessionless)
 		if err == nil {
-			if status != "pending" || (!fresh && !sessionless) {
+			if !fresh && !sessionless {
 				return errCheckoutUnavailable
 			}
 			if fresh {

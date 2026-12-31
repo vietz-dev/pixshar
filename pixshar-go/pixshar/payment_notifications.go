@@ -37,9 +37,12 @@ func (a *App) sendPaymentNotification(ctx context.Context) error {
 	var expiry *time.Time
 	var cents int
 	var bytes int64
-	err = a.DB.QueryRow(ctx, `SELECT p.buyer_email,a.event_id,a.expires_at,p.gross_cents,a.original_bytes,p.tax_basis,COALESCE(p.provider_payment_id,'')
+	err = a.DB.QueryRow(ctx, `SELECT p.buyer_email,a.event_id,CASE WHEN activation.reference IS NOT NULL THEN a.expires_at END,
+		p.gross_cents,a.original_bytes,p.tax_basis,COALESCE(p.provider_payment_id,'')
 		FROM pixshar_payment_notification n JOIN pixshar_checkout_payment p ON p.id=n.payment_id
 		JOIN pixshar_album_purchase a ON a.id=p.purchase_id
+		LEFT JOIN pixshar_album_activation activation ON activation.purchase_id=a.id AND activation.method='stripe'
+			AND activation.reference=p.provider_payment_id AND activation.activated_at=a.paid_at
 		JOIN "user" u ON u.id=p.buyer_user_id AND lower(u.email)=lower(p.buyer_email) AND u."emailVerified"
 		WHERE n.payment_id=$1 AND n.kind=$2 AND n.claim=$3 AND n.lease_until>clock_timestamp() AND n.sent_at IS NULL AND p.status=$2
 		AND (n.kind<>'paid' OR COALESCE(a.payment_hold_reason,'') NOT IN ('refunded','disputed'))
@@ -84,7 +87,7 @@ func (a *App) sendPaymentNotification(ctx context.Context) error {
 		if album != nil {
 			link = a.Origin + "/admin/events/" + url.PathEscape(*album)
 		} else {
-			text += "Das Album ist nicht mehr verfügbar. Bitte wende dich an den Support.\n"
+			text += "Das Album ist nicht mehr verfügbar.\n"
 		}
 		if err == nil {
 			err = a.Mail.Send(ctx, MailMessage{To: email, Subject: "Deine Pixshar-Zahlung", Kind: "payment-" + kind, ActionURL: link, Text: text + "\n" + link + "\n"})

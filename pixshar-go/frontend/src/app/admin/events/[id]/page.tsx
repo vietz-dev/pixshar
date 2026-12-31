@@ -116,6 +116,7 @@ export default function EventDetailPage() {
   } | null>(null);
   const payment = paymentResult?.eventId === id ? paymentResult.value : null;
   const paymentError = paymentResult?.eventId === id && paymentResult.error;
+  const [refreshingPayment, setRefreshingPayment] = useState(false);
   const [startingCheckout, setStartingCheckout] = useState(false);
   const [checkoutError, setCheckoutError] = useState(false);
   const [loadingReceipt, setLoadingReceipt] = useState(false);
@@ -176,13 +177,13 @@ export default function EventDetailPage() {
 
   const fetchEvent = useCallback(() => {
     const policyVersion = savedNamePolicyRef.current?.version ?? 0;
-    fetch(`/api/events/${id}`, { credentials: "include" })
-      .then((res) => {
+    return fetch(`/api/events/${id}`, { credentials: "include" })
+      .then(async (res) => {
         if (res.status === 401) {
           router.push("/auth/login");
           return null;
         }
-        return res.ok ? res.json() : null;
+        return res.ok ? ((await res.json()) as EventDetail) : null;
       })
       .then((data) => {
         if (data) {
@@ -197,7 +198,10 @@ export default function EventDetailPage() {
         setLoading(false);
         return data;
       })
-      .catch(() => setLoading(false));
+      .catch(() => {
+        setLoading(false);
+        return null;
+      });
   }, [id, router]);
 
   useEffect(() => {
@@ -244,9 +248,21 @@ export default function EventDetailPage() {
         if (!controller.signal.aborted) {
           setPaymentResult({ eventId: id, value: null, error: true });
         }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setRefreshingPayment(false);
       });
     return () => controller.abort();
   }, [event?.id, event?.accessState, id, quotaRevision]);
+
+  const refreshPayment = async () => {
+    setRefreshingPayment(true);
+    setCheckoutError(false);
+    if (!(await fetchEvent())) {
+      setPaymentResult({ eventId: id, value: null, error: true });
+      setRefreshingPayment(false);
+    }
+  };
 
   const findReceipt = async () => {
     setLoadingReceipt(true);
@@ -817,10 +833,20 @@ export default function EventDetailPage() {
   });
 
   const receipt = receiptResult?.eventId === id ? receiptResult : null;
-  const paymentActions = payment && (
+  const paymentActions = (pending || payment?.receiptAvailable || payment?.supportEmail) && (
     <Box mb="16px">
       <Flex gap="10px" align="center" wrap="wrap">
-        {payment.receiptAvailable && (
+        {pending && (
+          <Button
+            variant="outline"
+            borderRadius="control"
+            loading={refreshingPayment}
+            onClick={refreshPayment}
+          >
+            {t("payment.refresh")}
+          </Button>
+        )}
+        {payment?.receiptAvailable && (
           <Button
             variant="outline"
             borderRadius="control"
@@ -830,7 +856,7 @@ export default function EventDetailPage() {
             {t("payment.findReceipt")}
           </Button>
         )}
-        {payment.supportEmail && (
+        {payment?.supportEmail && (
           <Button asChild variant="outline" borderRadius="control">
             <a
               href={`mailto:${encodeURIComponent(payment.supportEmail).replace("%40", "@")}?subject=Pixshar%20album`}
@@ -1673,7 +1699,9 @@ export default function EventDetailPage() {
           {uploadBlock && !uploadUnavailable && (
             <Alert.Root status="warning" mb="12px" borderRadius="card">
               <Alert.Indicator />
-              <Alert.Description>{tUploadBlock(uploadBlock)}</Alert.Description>
+              <Alert.Description>
+                {uploadBlock === "payment" ? t("quota.paymentHold") : tUploadBlock(uploadBlock)}
+              </Alert.Description>
             </Alert.Root>
           )}
 

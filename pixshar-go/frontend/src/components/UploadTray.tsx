@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { useTranslations } from "next-intl";
+import type { ItemStatus } from "../lib/uploadClient";
 import {
   AbsoluteCenter,
   Box,
@@ -15,7 +16,7 @@ import {
 export interface UploadItem {
   id: string;
   name: string;
-  status: "queued" | "uploading" | "done" | "error" | "skipped" | "cancelled";
+  status: ItemStatus | "cancelled";
   progress: number;
   tint: string;
 }
@@ -55,6 +56,7 @@ const STATUS_COLOR: Record<UploadItem["status"], string> = {
   done: "success",
   error: "danger",
   uploading: "accent",
+  staged: "accent",
   skipped: "cyan.600",
   queued: "fgSubtle",
   cancelled: "fgMuted",
@@ -63,6 +65,7 @@ const STATUS_COLOR: Record<UploadItem["status"], string> = {
 const STATUS_ORDER: Record<UploadItem["status"], number> = {
   error: 0,
   uploading: 1,
+  staged: 1,
   queued: 2,
   cancelled: 3,
   done: 4,
@@ -85,8 +88,9 @@ export default function UploadTray({
   const t = useTranslations("upload.tray");
   const isSmall = size === "small";
 
-  const { done, err, queued, skipped, cancelled, pct } = useMemo(() => {
+  const { done, staged, err, queued, skipped, cancelled, pct } = useMemo(() => {
     let done = 0,
+      staged = 0,
       err = 0,
       queued = 0,
       skipped = 0,
@@ -95,6 +99,9 @@ export default function UploadTray({
     for (const it of queue) {
       if (it.status === "done") {
         done++;
+        processed += 100;
+      } else if (it.status === "staged") {
+        staged++;
         processed += 100;
       } else if (it.status === "skipped") {
         skipped++;
@@ -111,7 +118,7 @@ export default function UploadTray({
       }
     }
     const pct = queue.length ? processed / (queue.length * 100) : 0;
-    return { done, err, queued, skipped, cancelled, pct };
+    return { done, staged, err, queued, skipped, cancelled, pct };
   }, [queue]);
 
   const total = queue.length;
@@ -122,7 +129,7 @@ export default function UploadTray({
   const pendingSelection = !active && queued > 0;
   const showProgress = active || stopped || pendingSelection;
   const pctRounded = Math.round(pct * 100);
-  const remaining = total - done - err - skipped;
+  const remaining = total - done - staged - err - skipped;
   const etaSec = Math.max(1, Math.ceil(remaining / 4.2));
   const etaLabel = etaSec >= 60 ? Math.ceil(etaSec / 60) + " min" : etaSec + "s";
   const speed = (12.6 + (done % 6) * 0.35).toFixed(1);
@@ -133,7 +140,7 @@ export default function UploadTray({
     : waiting
       ? t("waitingTitle")
       : active
-        ? t("uploadingTitle", { done: fmt(done), total: fmt(total) })
+        ? t("uploadingTitle", { done: fmt(done + staged), total: fmt(total) })
         : stopped
           ? t("stoppedTitle")
           : pendingSelection
@@ -200,6 +207,8 @@ export default function UploadTray({
         return t("statusFailed");
       case "uploading":
         return `${Math.round(progress)}%`;
+      case "staged":
+        return t("statusConfirming");
       case "skipped":
         return t("statusAlreadyUploaded");
       case "cancelled":

@@ -13,10 +13,17 @@ import (
 
 func TestApprovedPaymentNotificationRetriesDelivery(t *testing.T) {
 	app, ctx, event, purchase, owner, _ := pendingPurchaseFixture(t)
-	var payment string
+	var payment, extraPayment string
 	err := pgx.BeginFunc(ctx, app.DB, func(tx pgx.Tx) error {
 		var err error
 		payment, err = createCheckoutPayment(ctx, tx, purchase, "Germany; VAT-inclusive; rate pending seller confirmation")
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE pixshar_checkout_payment SET status='cancelled' WHERE id=$1`, payment); err != nil {
+			return err
+		}
+		extraPayment, err = createCheckoutPayment(ctx, tx, purchase, "Germany; VAT-inclusive; rate pending seller confirmation")
 		if err != nil {
 			return err
 		}
@@ -24,6 +31,10 @@ func TestApprovedPaymentNotificationRetriesDelivery(t *testing.T) {
 			return err
 		}
 		if _, err = tx.Exec(ctx, `UPDATE pixshar_album_purchase SET paid_at=timestamptz '2040-06-01 12:34:56+00',expires_at=timestamptz '2040-08-30 12:34:56+00' WHERE id=$1`, purchase); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO pixshar_album_activation(purchase_id,method,reference,activated_at)
+			SELECT id,'stripe','pi_test_wedding',paid_at FROM pixshar_album_purchase WHERE id=$1`, purchase); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO pixshar_payment_notification(payment_id,kind) VALUES($1,'paid')`, payment)
@@ -54,18 +65,7 @@ func TestApprovedPaymentNotificationRetriesDelivery(t *testing.T) {
 	if err := app.sendPaymentNotification(ctx); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := os.ReadDir(output)
-	if err != nil || len(entries) != 1 {
-		t.Fatalf("delivered messages = %d, error = %v", len(entries), err)
-	}
-	data, err := os.ReadFile(filepath.Join(output, entries[0].Name()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var message MailMessage
-	if err := json.Unmarshal(data, &message); err != nil {
-		t.Fatal(err)
-	}
+	message := readPaymentNotification(t, output)
 	var email string
 	if err := app.DB.QueryRow(ctx, `SELECT email FROM "user" WHERE id=$1`, owner).Scan(&email); err != nil {
 		t.Fatal(err)
@@ -80,6 +80,25 @@ func TestApprovedPaymentNotificationRetriesDelivery(t *testing.T) {
 	}
 	if err := app.DB.QueryRow(ctx, `SELECT attempts,sent_at IS NOT NULL FROM pixshar_payment_notification WHERE payment_id=$1`, payment).Scan(&attempts, &sent); err != nil || attempts != 2 || !sent {
 		t.Fatalf("after retry: attempts=%d sent=%v error=%v", attempts, sent, err)
+	}
+
+	if err := pgx.BeginFunc(ctx, app.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE pixshar_checkout_payment SET status='paid',provider_payment_id='pi_test_other_capture' WHERE id=$1`, extraPayment); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO pixshar_payment_notification(payment_id,kind) VALUES($1,'paid')`, extraPayment)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	otherOutput := filepath.Join(dir, "other-outbox")
+	app.Mail = outboxMailer{dir: otherOutput}
+	if err := app.sendPaymentNotification(ctx); err != nil {
+		t.Fatal(err)
+	}
+	other := readPaymentNotification(t, otherOutput)
+	if other.Kind != "payment-paid" || !strings.Contains(other.Text, "pi_test_other_capture") || strings.Contains(other.Text, "Laufzeit endet:") {
+		t.Fatalf("additional capture must be confirmed without inheriting the term: %#v", other)
 	}
 }
 
@@ -146,6 +165,18 @@ func TestReviewedPaymentNotificationSurvivesAlbumDeletion(t *testing.T) {
 	if err := app.sendPaymentNotification(ctx); err != nil {
 		t.Fatal(err)
 	}
+	message := readPaymentNotification(t, dir)
+	var email string
+	if err := app.DB.QueryRow(ctx, `SELECT email FROM "user" WHERE id=$1`, owner).Scan(&email); err != nil {
+		t.Fatal(err)
+	}
+	if message.To != email || message.ActionURL != app.Origin+"/admin" || !strings.Contains(message.Text, "pi_test_deleted_album") || !strings.Contains(message.Text, "Das Album ist nicht mehr verfügbar") || strings.Contains(message.Text, "Support") {
+		t.Fatalf("deleted album payment notification = %#v", message)
+	}
+}
+
+func readPaymentNotification(t *testing.T, dir string) MailMessage {
+	t.Helper()
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("delivered messages = %d, error = %v", len(entries), err)
@@ -158,11 +189,5 @@ func TestReviewedPaymentNotificationSurvivesAlbumDeletion(t *testing.T) {
 	if err := json.Unmarshal(data, &message); err != nil {
 		t.Fatal(err)
 	}
-	var email string
-	if err := app.DB.QueryRow(ctx, `SELECT email FROM "user" WHERE id=$1`, owner).Scan(&email); err != nil {
-		t.Fatal(err)
-	}
-	if message.To != email || message.ActionURL != app.Origin+"/admin" || !strings.Contains(message.Text, "pi_test_deleted_album") || !strings.Contains(message.Text, "Das Album ist nicht mehr verfügbar") {
-		t.Fatalf("deleted album payment notification = %#v", message)
-	}
+	return message
 }

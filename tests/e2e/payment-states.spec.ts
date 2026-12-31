@@ -130,4 +130,32 @@ test.describe("Approved owner payment states", () => {
       }
     }
   });
+
+  test("refreshes the server-confirmed state only when the returning owner asks", async ({
+    page,
+  }) => {
+    sql(
+      `UPDATE pixshar_checkout_payment SET status='pending',review_required=false WHERE id='payment${eventId}'`,
+    );
+    await page.clock.install();
+    await page.goto(`${WEB}/admin/events/${eventId}?checkout=success`);
+    const pending = page.getByText("Payment pending", { exact: true });
+    await expect(pending).toBeVisible();
+    let requests = 0;
+    const paymentPath = `/api/events/${eventId}/payment`;
+    page.on("request", (request) => {
+      if (request.url().endsWith(paymentPath)) requests++;
+    });
+    sql(`UPDATE pixshar_checkout_payment SET status='cancelled' WHERE id='payment${eventId}'`);
+    await page.clock.fastForward(60_000);
+    await expect(pending).toBeVisible();
+    expect(requests).toBe(0);
+
+    const refreshed = page.waitForResponse((response) => response.url().endsWith(paymentPath));
+    await page.getByRole("button", { name: "Refresh payment status" }).click();
+    expect((await refreshed).status()).toBe(200);
+    await expect(page.getByText("Payment cancelled", { exact: true })).toBeVisible();
+    expect(requests).toBe(1);
+    await expect(page.getByRole("button", { name: "Preview" })).toHaveCount(0);
+  });
 });

@@ -104,7 +104,9 @@ test.describe("Approved owner receipt and support actions", () => {
       await page.getByRole("button", { name: "Find receipt" }).click();
       expect((await receipt).status()).toBe(503);
       await expect(
-        page.getByRole("alert").filter({ hasText: "The Stripe receipt is not available yet." }),
+        page.getByText("The Stripe receipt is not available yet. Try again later.", {
+          exact: true,
+        }),
       ).toBeVisible();
       await expect(page.getByRole("link", { name: "Open Stripe receipt" })).toHaveCount(0);
     };

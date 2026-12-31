@@ -97,18 +97,34 @@ test.describe("Approved payment holds preserve album exports", () => {
       )
       .toMatchObject({ pending: 0, processed: 1, failed: 0 });
 
-    sql(
-      `UPDATE pixshar_album_purchase SET payment_hold_reason='refunded' WHERE id='${purchaseId}'`,
+    // Checkout review: stage one more photo before the hold so the server refuses completion, not the PUT.
+    const completionPath = `/api/upload/events/${eventId}/photos/complete`;
+    await page.route(
+      `**${completionPath}`,
+      async (route) => {
+        sql(
+          `UPDATE pixshar_album_purchase SET payment_hold_reason='refunded' WHERE id='${purchaseId}'`,
+        );
+        await route.continue();
+      },
+      { times: 1 },
     );
+    const refused = page.waitForResponse((response) => response.url().endsWith(completionPath));
+    await page.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.png");
+    expect((await refused).status()).toBe(403);
+    await expect(page.getByText("1 uploaded · 1 failed", { exact: true })).toBeVisible();
+
     const checkOwner = async (viewport: { width: number; height: number }) => {
       await page.setViewportSize(viewport);
       await page.goto(`${WEB}/admin/events/${eventId}`);
       await expect(
         page.getByText(
-          "Uploads are paused because of a payment issue. Existing photos and downloads remain available until hosting ends. Contact support for help.",
+          "Uploads are paused because of a payment issue. Existing photos and downloads remain available until hosting ends.",
         ),
       ).toBeVisible();
       await expect(page.getByText("browse", { exact: true })).toBeHidden();
+      await expect(page.getByRole("link", { name: "Contact support" })).toHaveCount(0);
+      await expect(page.getByText(/contact support/i)).toHaveCount(0);
       await expect(
         page.getByRole("heading", { name: "Download archive", exact: true }),
       ).toBeVisible();
@@ -177,5 +193,33 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
       archivePath,
     ]);
     expect(exported.equals(readFileSync("tests/fixtures/media/parity.jpg"))).toBe(true);
+  });
+
+  test("reports a guest completion refused by a newly applied payment hold", async ({ page }) => {
+    sql(`UPDATE pixshar_album_purchase SET payment_hold_reason=NULL WHERE id='${purchaseId}'`);
+    await page.context().clearCookies();
+    await page.goto(`${WEB}/gallery/${slug}`);
+    await page.getByRole("textbox", { name: "Enter password" }).fill("wedding-guest");
+    await page.getByRole("button", { name: "Unlock gallery" }).click();
+    await page.getByRole("button", { name: "Upload your photos" }).click();
+    const completionPath = `/api/gallery/${slug}/upload/complete`;
+    await page.route(
+      `**${completionPath}`,
+      async (route) => {
+        sql(
+          `UPDATE pixshar_album_purchase SET payment_hold_reason='disputed' WHERE id='${purchaseId}'`,
+        );
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const refused = page.waitForResponse((response) => response.url().endsWith(completionPath));
+    await page.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.png");
+    await page.getByRole("button", { name: "Upload 1 photo" }).click();
+    expect((await refused).status()).toBe(403);
+    await expect(page.getByText("0 uploaded · 1 failed", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("Uploads are paused for this album. Please contact the album owner."),
+    ).toBeVisible();
   });
 });

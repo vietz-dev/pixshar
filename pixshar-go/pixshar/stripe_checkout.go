@@ -71,25 +71,27 @@ func (a *App) createCheckoutSession(ctx context.Context, client stripeCheckoutCl
 		var cents, days int
 		var bytes int64
 		var sessionID, sessionURL *string
-		var fresh, review, adverseHold bool
-		if err := tx.QueryRow(ctx, `SELECT p.gross_cents,a.original_bytes,a.term_days,p.provider_session_id,p.checkout_url,
-			p.created_at>clock_timestamp()-interval '23 hours',p.review_required,
-			COALESCE(a.payment_hold_reason,'') IN ('refunded','disputed')
-			FROM pixshar_checkout_payment p JOIN pixshar_album_purchase a ON a.id=p.purchase_id
-			WHERE p.id=$1 AND p.status='pending' AND a.event_id=$2 AND a.paid_at IS NULL
-			AND p.buyer_user_id IS NOT NULL AND p.buyer_email IS NOT NULL FOR UPDATE OF a,p`, payment, *event).
-			Scan(&cents, &bytes, &days, &sessionID, &sessionURL, &fresh, &review, &adverseHold); err != nil {
+		var fresh, available bool
+		err := tx.QueryRow(ctx, `SELECT attempt.gross_cents,p.original_bytes,p.term_days,attempt.provider_session_id,attempt.checkout_url,
+			attempt.created_at>clock_timestamp()-interval '23 hours',(`+checkoutAvailableSQL+`)
+			FROM pixshar_checkout_payment attempt JOIN pixshar_album_purchase p ON p.id=attempt.purchase_id`+latestCheckoutAttemptSQL+`
+			WHERE attempt.id=$1 AND attempt.status='pending' AND p.event_id=$2
+			AND attempt.buyer_user_id IS NOT NULL AND attempt.buyer_email IS NOT NULL FOR UPDATE OF p,attempt`, payment, *event).
+			Scan(&cents, &bytes, &days, &sessionID, &sessionURL, &fresh, &available)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errCheckoutUnavailable
+		}
+		if err != nil {
 			return err
 		}
-		if !fresh || review || adverseHold {
+		if !fresh || !available {
 			return errCheckoutUnavailable
 		}
 		if sessionID != nil && sessionURL != nil {
 			session = stripeCheckoutSession{ID: *sessionID, URL: *sessionURL}
 			return nil
 		}
-		// The album lock prevents deletion while Stripe creates a session; the HTTP request is time-bounded.
-		var err error
+		// The album lock fences payment and deletion while the time-bounded provider call creates a session.
 		session, err = client.createSession(ctx, payment, cents, bytes, days, successURL, cancelURL)
 		if err != nil {
 			return err
