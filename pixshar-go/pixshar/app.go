@@ -37,7 +37,7 @@ type App struct {
 	Bucket, Secret, EncryptionKey, Origin, CookiePrefix string
 	Secure, FlyClientIP, HostedMode, PaidAlbumsEnabled  bool
 	ManualAlbumActivationEnabled                        bool
-	StripeTestCheckoutEnabled                           bool
+	StripeTestCheckoutEnabled, StorefrontEnabled        bool
 	stripeActivationReady                               bool
 	stripeWebhookSecret, stripeTaxBasis                 string
 	stripeCheckout                                      stripeCheckoutClient
@@ -52,7 +52,7 @@ type App struct {
 	sweptAt                                             time.Time
 	initErr, settingsErr                                error
 	Tool, AdminEmail, AdminPassword                     string
-	SupportEmail                                        string
+	SupportEmail, PrivacyURL, TermsURL                  string
 	PartBytes                                           int64
 	DebounceMax                                         time.Duration
 	Debounce                                            time.Duration
@@ -86,6 +86,9 @@ func New(env *config.Env) *App {
 		DebounceMax: time.Duration(env.Int("DOWNLOAD_MAX_WAIT_SECONDS", 120)) * time.Second,
 	}
 	app.StripeTestCheckoutEnabled = env.Bool("PIXSHAR_STRIPE_TEST_CHECKOUT_ENABLED", false)
+	app.StorefrontEnabled = env.Bool("PIXSHAR_STOREFRONT_ENABLED", false)
+	app.PrivacyURL = env.String("PIXSHAR_PRIVACY_URL", "")
+	app.TermsURL = env.String("PIXSHAR_TERMS_URL", "")
 	app.stripeActivationReady = env.Bool("PIXSHAR_STRIPE_TEST_ACTIVATION_ENABLED", false)
 	app.stripeWebhookSecret = env.String("PIXSHAR_STRIPE_WEBHOOK_SECRET", "")
 	app.stripeTaxBasis = env.String("PIXSHAR_STRIPE_TAX_BASIS", "")
@@ -117,6 +120,17 @@ func New(env *config.Env) *App {
 }
 
 func validateRuntime(env *config.Env) error {
+	for _, name := range []string{"PIXSHAR_PRIVACY_URL", "PIXSHAR_TERMS_URL"} {
+		value := env.String(name, "")
+		if value == "" {
+			continue
+		}
+		parsed, err := url.Parse(value)
+		if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil {
+			return errors.New("invalid " + name)
+		}
+	}
+
 	support := strings.TrimSpace(env.String("PIXSHAR_SUPPORT_EMAIL", ""))
 	if support != "" {
 		address, err := mail.ParseAddress(support)
