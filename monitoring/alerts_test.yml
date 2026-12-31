@@ -6,21 +6,21 @@ tests:
     interval: 1m
     input_series:
       - series: 'pixshar_album_inventory_blocked{job="pixshar",installation="local",instance="web"}'
-        values: '1+0x6 _x6 0+0x3'
+        values: "1+0x6 _x6 0+0x3"
       - series: 'pixshar_album_inventory_blocked{job="pixshar",installation="local",instance="worker"}'
-        values: '1+0x6 _x6 0+0x3'
+        values: "1+0x6 _x6 0+0x3"
       - series: 'pixshar_checkout_review_required{job="pixshar",installation="local",instance="web"}'
-        values: '0+0x6 _x6 0+0x3'
+        values: "0+0x6 _x6 0+0x3"
       - series: 'pixshar_checkout_review_required{job="pixshar",installation="local",instance="worker"}'
-        values: '0+0x6 _x6 0+0x3'
+        values: "0+0x6 _x6 0+0x3"
       - series: 'pixshar_metrics_database_up{job="pixshar",installation="local",instance="web"}'
-        values: '1+0x6 0+0x6 1+0x3'
+        values: "1+0x6 0+0x6 1+0x3"
       - series: 'pixshar_metrics_database_up{job="pixshar",installation="local",instance="worker"}'
-        values: '1+0x6 0+0x6 1+0x3'
+        values: "1+0x6 0+0x6 1+0x3"
       - series: 'up{job="pixshar",installation="local",instance="web"}'
-        values: '1+0x17'
+        values: "1+0x17"
       - series: 'up{job="pixshar",installation="local",instance="worker"}'
-        values: '1+0x17'
+        values: "1+0x17"
     alert_rule_test:
       - eval_time: 6m
         alertname: PixsharReconciliationRequired
@@ -59,9 +59,9 @@ tests:
     interval: 1m
     input_series:
       - series: 'up{job="pixshar",installation="local",instance="web"}'
-        values: '1+0x3'
+        values: "1+0x3"
       - series: 'up{job="pixshar",installation="local",instance="worker"}'
-        values: '0+0x3'
+        values: "0+0x3"
     alert_rule_test:
       - eval_time: 2m
         alertname: PixsharMetricsUnavailable
