@@ -34,8 +34,20 @@ func TestApprovedWebhookMetricsCountRejectedRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := "http://pixshar-telemetry.localhost:" + port
+	client := localTestClient(t, server)
 	payload := []byte(`{"type":"checkout.session.completed"}`)
-	response, err := http.Post(base+"/api/stripe/webhook", "application/json", bytes.NewReader(payload))
+	a.stripeActivationReady = false
+	response, err := client.Post(base+"/api/stripe/webhook", "application/json", bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, response.Body)
+	response.Body.Close()
+	if response.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("held webhook status = %d, want 503", response.StatusCode)
+	}
+	a.stripeActivationReady = true
+	response, err = client.Post(base+"/api/stripe/webhook", "application/json", bytes.NewReader(payload))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,8 +65,10 @@ func TestApprovedWebhookMetricsCountRejectedRequests(t *testing.T) {
 			counts[fields[0]] = fields[1]
 		}
 	}
-	key := `pixshar_webhook_requests_total{result="rejected"}`
-	if got := counts[key]; got != "1" {
-		t.Errorf("%s = %q, want 1; metrics: %s", key, got, metrics.String())
+	for _, kind := range []string{"rejected", "unavailable"} {
+		key := `pixshar_webhook_requests_total{result="` + kind + `"}`
+		if got := counts[key]; got != "1" {
+			t.Errorf("%s = %q, want 1; metrics: %s", key, got, metrics.String())
+		}
 	}
 }

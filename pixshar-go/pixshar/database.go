@@ -139,7 +139,8 @@ func (a *App) Migrate(ctx context.Context) error {
                 event_id text NOT NULL REFERENCES event(id) ON DELETE CASCADE,
                 bytes bigint NOT NULL CHECK (bytes > 0)
             );
-            ALTER TABLE pixshar_original_reservation ADD COLUMN IF NOT EXISTS reconcile_after timestamptz NOT NULL DEFAULT now();
+            ALTER TABLE pixshar_original_reservation ADD COLUMN IF NOT EXISTS reconcile_after timestamptz NOT NULL DEFAULT now(),
+                ADD COLUMN IF NOT EXISTS usage_id bigint GENERATED ALWAYS AS IDENTITY;
             CREATE INDEX IF NOT EXISTS pixshar_original_reservation_event ON pixshar_original_reservation(event_id);
             CREATE TABLE IF NOT EXISTS pixshar_usage_fact (
                 kind text NOT NULL CHECK (kind IN ('order','activation','quota_reserved','upload_processed','download_link','expiry','storage_original','storage_objects','storage_multipart')),
@@ -148,21 +149,7 @@ func (a *App) Migrate(ctx context.Context) error {
                 PRIMARY KEY(kind,source_id)
             );
             CREATE INDEX IF NOT EXISTS pixshar_usage_fact_album_time ON pixshar_usage_fact(album_id,observed_at);
-            INSERT INTO pixshar_usage_fact(kind,source_id,album_id,units,observed_at)
-                SELECT 'order',c.id,p.event_id,1,c.ordered_at FROM pixshar_checkout_payment c
-                JOIN pixshar_album_purchase p ON p.id=c.purchase_id WHERE p.event_id IS NOT NULL
-                ON CONFLICT(kind,source_id) DO NOTHING;
-            INSERT INTO pixshar_usage_fact(kind,source_id,album_id,units,observed_at)
-                SELECT 'activation',a.purchase_id,p.event_id,1,a.activated_at FROM pixshar_album_activation a
-                JOIN pixshar_album_purchase p ON p.id=a.purchase_id WHERE p.event_id IS NOT NULL
-                ON CONFLICT(kind,source_id) DO NOTHING;
-            INSERT INTO pixshar_usage_fact(kind,source_id,album_id,units,observed_at)
-                SELECT 'quota_reserved',r.photo_id||':'||r.bytes::text,r.event_id,r.bytes,clock_timestamp()
-                FROM pixshar_original_reservation r ON CONFLICT(kind,source_id) DO NOTHING;
-            INSERT INTO pixshar_usage_fact(kind,source_id,album_id,units,observed_at)
-                SELECT 'expiry',id,event_id,1,purge_started_at FROM pixshar_album_purchase
-                WHERE event_id IS NOT NULL AND paid_at IS NOT NULL AND purge_started_at IS NOT NULL
-                  AND expires_at<=purge_started_at ON CONFLICT(kind,source_id) DO NOTHING;
+            CREATE TABLE IF NOT EXISTS pixshar_usage_migration (name text PRIMARY KEY);
             -- Deletion of an album cannot revoke a signed PUT; retain these rows until the sweep.
             CREATE TABLE IF NOT EXISTS pixshar_staging_reservation (
                 object_key text PRIMARY KEY, event_id text NOT NULL, photo_id text NOT NULL,
@@ -182,16 +169,75 @@ func (a *App) Migrate(ctx context.Context) error {
                 ADD COLUMN IF NOT EXISTS native_expected_size integer,
                 ADD COLUMN IF NOT EXISTS native_put_expires_at timestamp,
                 ADD COLUMN IF NOT EXISTS native_upload_key text,
-                ADD COLUMN IF NOT EXISTS native_probe_at timestamp;
-            INSERT INTO pixshar_usage_fact(kind,source_id,album_id,units,observed_at)
-                SELECT 'upload_processed',id,"eventId",native_expected_size,"updatedAt" FROM photo
-                WHERE status='PROCESSED' AND native_expected_size IS NOT NULL AND native_expected_size>0
-                ON CONFLICT(kind,source_id) DO NOTHING;
+                ADD COLUMN IF NOT EXISTS native_probe_at timestamp,
+                ADD COLUMN IF NOT EXISTS native_queue_entered_at timestamp;
+            DO $$ BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pixshar_usage_migration WHERE name='initial_backfill') THEN
+                    INSERT INTO pixshar_usage_fact(kind,source_id,album_id,units,observed_at)
+                        SELECT 'order',c.id,p.event_id,1,c.ordered_at FROM pixshar_checkout_payment c
+                        JOIN pixshar_album_purchase p ON p.id=c.purchase_id WHERE p.event_id IS NOT NULL
+                        ON CONFLICT(kind,source_id) DO NOTHING;
+                    INSERT INTO pixshar_usage_fact(kind,source_id,album_id,units,observed_at)
+                        SELECT 'activation',a.purchase_id,p.event_id,1,a.activated_at FROM pixshar_album_activation a
+                        JOIN pixshar_album_purchase p ON p.id=a.purchase_id WHERE p.event_id IS NOT NULL
+                        ON CONFLICT(kind,source_id) DO NOTHING;
+                    INSERT INTO pixshar_usage_fact(kind,source_id,album_id,units,observed_at)
+                        SELECT 'quota_reserved',r.usage_id::text,r.event_id,r.bytes,clock_timestamp()
+                        FROM pixshar_original_reservation r ON CONFLICT(kind,source_id) DO NOTHING;
+                    INSERT INTO pixshar_usage_fact(kind,source_id,album_id,units,observed_at)
+                        SELECT 'expiry',id,event_id,1,purge_started_at FROM pixshar_album_purchase
+                        WHERE event_id IS NOT NULL AND paid_at IS NOT NULL AND purge_started_at IS NOT NULL
+                          AND expires_at<=purge_started_at ON CONFLICT(kind,source_id) DO NOTHING;
+                    INSERT INTO pixshar_usage_fact(kind,source_id,album_id,units,observed_at)
+                        SELECT 'upload_processed',id,"eventId",native_expected_size,"updatedAt" FROM photo
+                        WHERE status='PROCESSED' AND native_expected_size IS NOT NULL AND native_expected_size>0
+                        ON CONFLICT(kind,source_id) DO NOTHING;
+                    INSERT INTO pixshar_usage_migration(name) VALUES('initial_backfill');
+                END IF;
+            END $$;
             ALTER TABLE download_job ADD COLUMN IF NOT EXISTS native_claim text,
                 ADD COLUMN IF NOT EXISTS native_lease_until timestamp,
                 ADD COLUMN IF NOT EXISTS native_revision bigint NOT NULL DEFAULT 0,
                 ADD COLUMN IF NOT EXISTS native_dirty boolean NOT NULL DEFAULT false,
-                ADD COLUMN IF NOT EXISTS native_last_index integer NOT NULL DEFAULT 0;
+                ADD COLUMN IF NOT EXISTS native_last_index integer NOT NULL DEFAULT 0,
+                ADD COLUMN IF NOT EXISTS native_queue_entered_at timestamp;
+            CREATE OR REPLACE FUNCTION pixshar_track_photo_queue() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF NEW.status IN ('PENDING','PROCESSING') AND NEW.native_ready_at IS NOT NULL THEN
+                    IF TG_OP='INSERT' OR OLD.native_queue_entered_at IS NULL THEN
+                        NEW.native_queue_entered_at := now();
+                    ELSE
+                        NEW.native_queue_entered_at := OLD.native_queue_entered_at;
+                    END IF;
+                ELSE
+                    NEW.native_queue_entered_at := NULL;
+                END IF;
+                RETURN NEW;
+            END $$;
+            DROP TRIGGER IF EXISTS pixshar_photo_queue_timestamp ON photo;
+            CREATE TRIGGER pixshar_photo_queue_timestamp BEFORE INSERT OR UPDATE OF status,native_ready_at ON photo
+                FOR EACH ROW EXECUTE FUNCTION pixshar_track_photo_queue();
+            CREATE OR REPLACE FUNCTION pixshar_track_archive_queue() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF NEW.status IN ('DEBOUNCING','QUEUED','BUILDING') THEN
+                    IF TG_OP='INSERT' OR OLD.native_queue_entered_at IS NULL THEN
+                        NEW.native_queue_entered_at := now();
+                    ELSE
+                        NEW.native_queue_entered_at := OLD.native_queue_entered_at;
+                    END IF;
+                ELSE
+                    NEW.native_queue_entered_at := NULL;
+                END IF;
+                RETURN NEW;
+            END $$;
+            DROP TRIGGER IF EXISTS pixshar_archive_queue_timestamp ON download_job;
+            CREATE TRIGGER pixshar_archive_queue_timestamp BEFORE INSERT OR UPDATE OF status ON download_job
+                FOR EACH ROW EXECUTE FUNCTION pixshar_track_archive_queue();
+            UPDATE photo SET native_queue_entered_at=COALESCE(native_ready_at,"updatedAt")
+                WHERE status IN ('PENDING','PROCESSING') AND native_ready_at IS NOT NULL AND native_queue_entered_at IS NULL;
+            UPDATE download_job SET native_queue_entered_at=CASE WHEN status='DEBOUNCING'
+                THEN COALESCE("debounceStartedAt","updatedAt") ELSE COALESCE("queuedAt","updatedAt") END
+                WHERE status IN ('DEBOUNCING','QUEUED','BUILDING') AND native_queue_entered_at IS NULL;
             UPDATE download_job j SET native_last_index=greatest(j.native_last_index,
                 (SELECT max("partIndex") FROM download_archive_part WHERE "jobId"=j.id));
             CREATE INDEX IF NOT EXISTS pixshar_media_schedule ON photo(native_ready_at,native_lease_until)

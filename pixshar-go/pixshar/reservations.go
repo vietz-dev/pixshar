@@ -3,7 +3,6 @@ package pixshar
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -98,11 +97,11 @@ func reserveOriginalWithinBudget(ctx context.Context, tx pgx.Tx, event, photo st
 	if used > limit || size > limit-used {
 		return errAlbumQuotaFull
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO pixshar_original_reservation(photo_id,event_id,bytes) VALUES($1,$2,$3)`, photo, event, size)
-	if err != nil {
+	var usageID string
+	if err := tx.QueryRow(ctx, `INSERT INTO pixshar_original_reservation(photo_id,event_id,bytes) VALUES($1,$2,$3) RETURNING usage_id::text`, photo, event, size).Scan(&usageID); err != nil {
 		return err
 	}
-	return recordUsage(ctx, tx, "quota_reserved", fmt.Sprintf("%s:%d", photo, size), event, size)
+	return recordUsage(ctx, tx, "quota_reserved", usageID, event, size)
 }
 
 func reserveStaging(ctx context.Context, tx pgx.Tx, event, photo, key string, size int64, grantUntil time.Time) error {

@@ -1,6 +1,7 @@
 package pixshar
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -16,9 +17,12 @@ import (
 )
 
 type metrics struct {
-	mu         sync.Mutex
-	counts     map[string]uint64
-	histograms map[string]*requestHistogram
+	mu           sync.Mutex
+	counts       map[string]uint64
+	histograms   map[string]*requestHistogram
+	databaseMu   sync.Mutex
+	databaseAt   time.Time
+	databaseText string
 }
 
 type requestHistogram struct {
@@ -91,60 +95,85 @@ func (a *App) metricsHandler() http.Handler {
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		a.writeMetrics(w)
-		if a.DB == nil {
-			fmt.Fprintln(w, "pixshar_metrics_database_up 0")
-			return
-		}
-		databaseUp := 1
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-		for _, entry := range []struct{ name, query string }{
-			{"pixshar_native_pending_photos", `SELECT count(*) FROM photo WHERE status IN ('PENDING','PROCESSING')`},
-			{"pixshar_native_pending_archives", `SELECT count(*) FROM download_job WHERE status IN ('DEBOUNCING','QUEUED','BUILDING')`},
-			{"pixshar_photo_queue_oldest_seconds", `SELECT COALESCE(greatest(0,extract(epoch FROM now()-min(native_ready_at))),0)::bigint FROM photo WHERE status IN ('PENDING','PROCESSING') AND native_ready_at IS NOT NULL`},
-			{"pixshar_archive_queue_oldest_seconds", `SELECT COALESCE(greatest(0,extract(epoch FROM now()-min(CASE WHEN status='DEBOUNCING' THEN COALESCE("debounceStartedAt","updatedAt") ELSE COALESCE("queuedAt","updatedAt") END))),0)::bigint FROM download_job WHERE status IN ('DEBOUNCING','QUEUED','BUILDING')`},
-			{"pixshar_cleanup_lag_seconds", `SELECT COALESCE(greatest(0,extract(epoch FROM now()-min(scheduled_at))),0)::bigint FROM pixshar_object_cleanup`},
-			{"pixshar_album_inventory_blocked", `SELECT count(*) FROM pixshar_album_purchase WHERE inventory_blocked AND purge_completed_at IS NULL`},
-			{"pixshar_checkout_review_required", `SELECT count(*) FROM pixshar_checkout_payment WHERE review_required`},
-			{"pixshar_albums_active", `SELECT count(*) FROM pixshar_album_purchase WHERE paid_at IS NOT NULL AND expires_at>clock_timestamp() AND purge_completed_at IS NULL`},
-			{"pixshar_album_original_reserved_bytes", `SELECT COALESCE(sum(bytes),0)::bigint FROM pixshar_original_reservation`},
-			{"pixshar_album_staging_reserved_bytes", `SELECT COALESCE(sum(bytes),0)::bigint FROM pixshar_staging_reservation`},
-			{"pixshar_album_capacity_bytes", `SELECT COALESCE(sum(original_bytes),0)::bigint FROM pixshar_album_purchase WHERE paid_at IS NOT NULL AND expires_at>clock_timestamp() AND purge_completed_at IS NULL`},
-			{"pixshar_album_storage_object_bytes", `SELECT COALESCE(sum(inventory_object_bytes),0)::bigint FROM pixshar_album_purchase WHERE purge_completed_at IS NULL`},
-			{"pixshar_usage_orders_total", `SELECT COALESCE(sum(units),0)::bigint FROM pixshar_usage_fact WHERE kind='order'`},
-			{"pixshar_usage_activations_total", `SELECT COALESCE(sum(units),0)::bigint FROM pixshar_usage_fact WHERE kind='activation'`},
-			{"pixshar_usage_uploads_total", `SELECT count(*) FROM pixshar_usage_fact WHERE kind='upload_processed'`},
-			{"pixshar_usage_upload_bytes_total", `SELECT COALESCE(sum(units),0)::bigint FROM pixshar_usage_fact WHERE kind='upload_processed'`},
-			{"pixshar_usage_download_links_total", `SELECT COALESCE(sum(units),0)::bigint FROM pixshar_usage_fact WHERE kind='download_link'`},
-			{"pixshar_usage_expiries_total", `SELECT COALESCE(sum(units),0)::bigint FROM pixshar_usage_fact WHERE kind='expiry'`},
-		} {
-			var value int64
-			if err := a.DB.QueryRow(ctx, entry.query).Scan(&value); err != nil {
-				databaseUp = 0
-			} else {
-				fmt.Fprintf(w, "%s %d\n", entry.name, value)
-			}
-		}
-		fmt.Fprintf(w, "pixshar_metrics_database_up %d\n", databaseUp)
+		fmt.Fprint(w, a.databaseMetrics(ctx))
 	})
 	return mux
 }
 
+const databaseMetricsRefresh = 15 * time.Second
+
+func (a *App) databaseMetrics(ctx context.Context) string {
+	a.ops.databaseMu.Lock()
+	defer a.ops.databaseMu.Unlock()
+	if time.Since(a.ops.databaseAt) < databaseMetricsRefresh && a.ops.databaseText != "" {
+		return a.ops.databaseText
+	}
+	var out bytes.Buffer
+	if a.DB == nil {
+		return "pixshar_metrics_database_up 0\n"
+	}
+	databaseUp := 1
+	for _, entry := range []struct{ name, query string }{
+		{"pixshar_native_pending_photos", `SELECT count(*) FROM photo WHERE status IN ('PENDING','PROCESSING')`},
+		{"pixshar_native_pending_archives", `SELECT count(*) FROM download_job WHERE status IN ('DEBOUNCING','QUEUED','BUILDING')`},
+		{"pixshar_photo_queue_oldest_seconds", `SELECT COALESCE(greatest(0,extract(epoch FROM now()-min(native_queue_entered_at))),0)::bigint FROM photo WHERE status IN ('PENDING','PROCESSING') AND native_ready_at IS NOT NULL`},
+		{"pixshar_archive_queue_oldest_seconds", `SELECT COALESCE(greatest(0,extract(epoch FROM now()-min(native_queue_entered_at))),0)::bigint FROM download_job WHERE status IN ('DEBOUNCING','QUEUED','BUILDING')`},
+		{"pixshar_cleanup_lag_seconds", `SELECT COALESCE(greatest(0,extract(epoch FROM now()-min(scheduled_at))),0)::bigint FROM pixshar_object_cleanup`},
+		{"pixshar_album_inventory_blocked", `SELECT count(*) FROM pixshar_album_purchase WHERE inventory_blocked AND purge_completed_at IS NULL`},
+		{"pixshar_checkout_review_required", `SELECT count(*) FROM pixshar_checkout_payment WHERE review_required`},
+		{"pixshar_albums_active", `SELECT count(*) FROM pixshar_album_purchase WHERE paid_at IS NOT NULL AND expires_at>clock_timestamp() AND purge_completed_at IS NULL`},
+		{"pixshar_album_original_reserved_bytes", `SELECT COALESCE(sum(bytes),0)::bigint FROM pixshar_original_reservation`},
+		{"pixshar_album_staging_reserved_bytes", `SELECT COALESCE(sum(bytes),0)::bigint FROM pixshar_staging_reservation`},
+		{"pixshar_album_capacity_bytes", `SELECT COALESCE(sum(original_bytes),0)::bigint FROM pixshar_album_purchase WHERE paid_at IS NOT NULL AND expires_at>clock_timestamp() AND purge_completed_at IS NULL`},
+		{"pixshar_album_storage_object_bytes", `SELECT COALESCE(sum(inventory_object_bytes),0)::bigint FROM pixshar_album_purchase WHERE paid_at IS NOT NULL AND purge_completed_at IS NULL AND inventory_checked_at IS NOT NULL`},
+		{"pixshar_album_storage_samples_missing", `SELECT count(*) FROM pixshar_album_purchase WHERE paid_at IS NOT NULL AND purge_completed_at IS NULL AND inventory_checked_at IS NULL`},
+	} {
+		var value int64
+		if err := a.DB.QueryRow(ctx, entry.query).Scan(&value); err != nil {
+			databaseUp = 0
+		} else {
+			fmt.Fprintf(&out, "%s %d\n", entry.name, value)
+		}
+	}
+	var orders, activations, uploads, uploadBytes, links, expiries int64
+	err := a.DB.QueryRow(ctx, `SELECT
+		COALESCE(sum(units) FILTER (WHERE kind='order'),0)::bigint,
+		COALESCE(sum(units) FILTER (WHERE kind='activation'),0)::bigint,
+		count(*) FILTER (WHERE kind='upload_processed'),
+		COALESCE(sum(units) FILTER (WHERE kind='upload_processed'),0)::bigint,
+		COALESCE(sum(units) FILTER (WHERE kind='download_link'),0)::bigint,
+		COALESCE(sum(units) FILTER (WHERE kind='expiry'),0)::bigint
+		FROM pixshar_usage_fact WHERE kind IN ('order','activation','upload_processed','download_link','expiry')`).
+		Scan(&orders, &activations, &uploads, &uploadBytes, &links, &expiries)
+	if err != nil {
+		databaseUp = 0
+	} else {
+		fmt.Fprintf(&out, "pixshar_usage_orders_total %d\npixshar_usage_activations_total %d\npixshar_usage_uploads_total %d\npixshar_usage_upload_bytes_total %d\npixshar_usage_download_links_total %d\npixshar_usage_expiries_total %d\n", orders, activations, uploads, uploadBytes, links, expiries)
+	}
+	fmt.Fprintf(&out, "pixshar_metrics_database_up %d\n", databaseUp)
+	a.ops.databaseAt, a.ops.databaseText = time.Now(), out.String()
+	return a.ops.databaseText
+}
+
 func (a *App) writeMetrics(w io.Writer) {
+	var out bytes.Buffer
 	a.ops.mu.Lock()
-	defer a.ops.mu.Unlock()
 	keys := make([]string, 0, len(a.ops.counts))
 	for key := range a.ops.counts {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		fmt.Fprintf(w, "%s %d\n", key, a.ops.counts[key])
+		fmt.Fprintf(&out, "%s %d\n", key, a.ops.counts[key])
 	}
 	if len(a.ops.histograms) == 0 {
+		a.ops.mu.Unlock()
+		_, _ = w.Write(out.Bytes())
 		return
 	}
-	fmt.Fprintln(w, "# TYPE pixshar_http_request_duration_seconds histogram")
+	fmt.Fprintln(&out, "# TYPE pixshar_http_request_duration_seconds histogram")
 	keys = keys[:0]
 	for labels := range a.ops.histograms {
 		keys = append(keys, labels)
@@ -153,10 +182,12 @@ func (a *App) writeMetrics(w io.Writer) {
 	for _, labels := range keys {
 		histogram := a.ops.histograms[labels]
 		for i, bound := range requestDurationBounds {
-			fmt.Fprintf(w, "pixshar_http_request_duration_seconds_bucket{%s,le=%q} %d\n", labels, strconv.FormatFloat(bound, 'f', -1, 64), histogram.buckets[i])
+			fmt.Fprintf(&out, "pixshar_http_request_duration_seconds_bucket{%s,le=%q} %d\n", labels, strconv.FormatFloat(bound, 'f', -1, 64), histogram.buckets[i])
 		}
-		fmt.Fprintf(w, "pixshar_http_request_duration_seconds_bucket{%s,le=\"+Inf\"} %d\n", labels, histogram.count)
-		fmt.Fprintf(w, "pixshar_http_request_duration_seconds_sum{%s} %g\n", labels, histogram.sum)
-		fmt.Fprintf(w, "pixshar_http_request_duration_seconds_count{%s} %d\n", labels, histogram.count)
+		fmt.Fprintf(&out, "pixshar_http_request_duration_seconds_bucket{%s,le=\"+Inf\"} %d\n", labels, histogram.count)
+		fmt.Fprintf(&out, "pixshar_http_request_duration_seconds_sum{%s} %g\n", labels, histogram.sum)
+		fmt.Fprintf(&out, "pixshar_http_request_duration_seconds_count{%s} %d\n", labels, histogram.count)
 	}
+	a.ops.mu.Unlock()
+	_, _ = w.Write(out.Bytes())
 }

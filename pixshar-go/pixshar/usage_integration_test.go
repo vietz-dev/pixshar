@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"testing"
 
@@ -48,6 +49,12 @@ func TestApprovedUsageFactsPersistAcrossRetriesAndRollback(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := app.DB.Exec(ctx, `DELETE FROM pixshar_original_reservation WHERE photo_id=$1`, photo); err != nil {
+		t.Fatal(err)
+	}
+	if err := pgx.BeginFunc(ctx, app.DB, func(tx pgx.Tx) error { return reserveOriginal(ctx, tx, event, photo, 4_000_000) }); err != nil {
+		t.Fatal(err)
+	}
 	rollback := errors.New("roll back this transaction")
 	err := pgx.BeginFunc(ctx, app.DB, func(tx pgx.Tx) error {
 		if err := recordUsage(ctx, tx, "download_link", "rolled-back-link", event, 1); err != nil {
@@ -58,7 +65,7 @@ func TestApprovedUsageFactsPersistAcrossRetriesAndRollback(t *testing.T) {
 	if !errors.Is(err, rollback) {
 		t.Fatalf("rollback error = %v", err)
 	}
-	for kind, expected := range map[string]int64{"order": 1, "activation": 1, "quota_reserved": 4_000_000, "download_link": 0} {
+	for kind, expected := range map[string]int64{"order": 1, "activation": 1, "quota_reserved": 8_000_000, "download_link": 0} {
 		var count, units int64
 		if err := app.DB.QueryRow(ctx, `SELECT count(*),COALESCE(sum(units),0)::bigint FROM pixshar_usage_fact WHERE album_id=$1 AND kind=$2`, event, kind).Scan(&count, &units); err != nil {
 			t.Fatal(err)
@@ -66,10 +73,49 @@ func TestApprovedUsageFactsPersistAcrossRetriesAndRollback(t *testing.T) {
 		wantCount := int64(1)
 		if kind == "download_link" {
 			wantCount = 0
+		} else if kind == "quota_reserved" {
+			wantCount = 2
 		}
 		if count != wantCount || units != expected {
 			t.Errorf("%s: %d facts and %d units, want %d and %d", kind, count, units, wantCount, expected)
 		}
+	}
+}
+
+func TestApprovedUsageBackfillRunsOnceAfterPopulatedUpgrade(t *testing.T) {
+	app, ctx, event, purchase, admin, _ := pendingPurchaseFixture(t)
+	t.Cleanup(func() {
+		if _, err := app.DB.Exec(ctx, `DELETE FROM pixshar_usage_fact WHERE album_id=$1`, event); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := pgx.BeginFunc(ctx, app.DB, func(tx pgx.Tx) error {
+		_, err := attestAlbumPayment(ctx, tx, purchase, admin, "invoice-usage-upgrade")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.DB.Exec(ctx, `DELETE FROM pixshar_usage_fact WHERE album_id=$1`, event); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.DB.Exec(ctx, `DELETE FROM pixshar_usage_migration WHERE name='initial_backfill'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := app.DB.QueryRow(ctx, `SELECT count(*) FROM pixshar_usage_fact WHERE album_id=$1 AND kind='activation'`, event).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("initial activation backfill = %d, error %v; want 1", count, err)
+	}
+	if _, err := app.DB.Exec(ctx, `DELETE FROM pixshar_usage_fact WHERE album_id=$1 AND kind='activation'`, event); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.DB.QueryRow(ctx, `SELECT count(*) FROM pixshar_usage_fact WHERE album_id=$1 AND kind='activation'`, event).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("activation after pruning and migration = %d, error %v; want 0", count, err)
 	}
 }
 
@@ -102,6 +148,10 @@ func TestApprovedUsageRecordsExpiryOnce(t *testing.T) {
 
 func TestApprovedUsageRecordsObservedStorageSamples(t *testing.T) {
 	app, ctx, event := activePurchaseFixture(t)
+	endpoint, err := url.Parse(os.Getenv("S3_ENDPOINT"))
+	if err != nil || endpoint.Scheme != "http" || (endpoint.Hostname() != "pixshar-ci.localhost" && endpoint.Hostname() != "host.docker.internal" && endpoint.Hostname() != "127.0.0.1") || endpoint.Port() != "39000" || endpoint.User != nil || endpoint.Path != "" || endpoint.RawQuery != "" || endpoint.Fragment != "" {
+		t.Fatal("requires the dedicated disposable S3 worker fixture")
+	}
 	t.Cleanup(func() {
 		if _, err := app.DB.Exec(ctx, `DELETE FROM pixshar_usage_fact WHERE album_id=$1`, event); err != nil {
 			t.Error(err)
@@ -123,8 +173,33 @@ func TestApprovedUsageRecordsObservedStorageSamples(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := event + "/sample/original.heic"
+	photoID := pendingReservationPhoto(t, app, ctx, event)
+	key := originalKey(event, photoID, "heic")
+	if _, err := app.DB.Exec(ctx, `UPDATE photo SET "originalKey"=$2,native_expected_size=$3 WHERE id=$1`, photoID, key, len(photo)); err != nil {
+		t.Fatal(err)
+	}
+	if err := pgx.BeginFunc(ctx, app.DB, func(tx pgx.Tx) error {
+		return reserveOriginal(ctx, tx, event, photoID, int64(len(photo)))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.DB.Exec(ctx, `UPDATE photo SET status='PROCESSED' WHERE id=$1`, photoID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := app.S3.PutObject(ctx, &s3.PutObjectInput{Bucket: &app.Bucket, Key: aws.String(key), Body: bytes.NewReader(photo), ContentLength: aws.Int64(int64(len(photo)))}); err != nil {
+		t.Fatal(err)
+	}
+	multipartKey := event + "/archive/incomplete.zip"
+	upload, err := app.S3.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: &app.Bucket, Key: &multipartKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := app.S3.AbortMultipartUpload(context.Background(), &s3.AbortMultipartUploadInput{Bucket: &app.Bucket, Key: &multipartKey, UploadId: upload.UploadId}); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := app.S3.UploadPart(ctx, &s3.UploadPartInput{Bucket: &app.Bucket, Key: &multipartKey, UploadId: upload.UploadId, PartNumber: aws.Int32(1), Body: bytes.NewReader(photo), ContentLength: aws.Int64(int64(len(photo)))}); err != nil {
 		t.Fatal(err)
 	}
 	var purchase string
@@ -136,7 +211,7 @@ func TestApprovedUsageRecordsObservedStorageSamples(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for kind, want := range map[string]int64{"storage_original": 0, "storage_objects": int64(len(photo)), "storage_multipart": 0} {
+	for kind, want := range map[string]int64{"storage_original": int64(len(photo)), "storage_objects": int64(len(photo)), "storage_multipart": int64(len(photo))} {
 		var got int64
 		if err := app.DB.QueryRow(ctx, `SELECT units FROM pixshar_usage_fact WHERE album_id=$1 AND kind=$2`, event, kind).Scan(&got); err != nil {
 			t.Fatal(err)

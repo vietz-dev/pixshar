@@ -25,6 +25,7 @@ import (
 )
 
 var invalidImage = errors.New("invalid or oversized original")
+var errPhotoSuperseded = errors.New("photo publication was superseded")
 
 const incompleteUploadMessage = "Upload did not complete"
 
@@ -112,6 +113,10 @@ func (a *App) workPhoto(ctx context.Context) error {
 		return err
 	}
 	if err := a.processPhoto(ctx, claim); err != nil {
+		if errors.Is(err, errPhotoSuperseded) {
+			a.count(`pixshar_worker_jobs_total{job="photo",result="superseded"}`)
+			return nil
+		}
 		failCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		a.count(`pixshar_worker_jobs_total{job="photo",result="failure"}`)
@@ -240,7 +245,7 @@ func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
           WHERE id=$1 AND native_claim=$2 AND native_lease_until>clock_timestamp() RETURNING "eventId"`,
 			claim.ID, claim.Token, originalKey, displayKey, thumbKey, size, output.Placeholder).Scan(&event)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return errPhotoSuperseded
 		}
 		if err != nil {
 			return err

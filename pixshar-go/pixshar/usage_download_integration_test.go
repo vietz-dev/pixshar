@@ -1,18 +1,13 @@
 package pixshar
 
 import (
-	"bytes"
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/routing"
@@ -25,27 +20,7 @@ func TestApprovedUsageCountsIssuedPhotoDownloadLinks(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	a.Bucket = "pixshar-usage-" + ID()
-	if _, err := a.S3.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: &a.Bucket}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := a.purgeAllObjectVersions(context.Background(), event+"/"); err != nil {
-			t.Error(err)
-		}
-		if _, err := a.S3.DeleteBucket(context.Background(), &s3.DeleteBucketInput{Bucket: &a.Bucket}); err != nil {
-			t.Error(err)
-		}
-	})
 	photo := pendingReservationPhoto(t, a, ctx, event)
-	key := originalKey(event, photo, "jpg")
-	data, err := os.ReadFile("testdata/bell-48mp.jpg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.S3.PutObject(ctx, &s3.PutObjectInput{Bucket: &a.Bucket, Key: &key, Body: bytes.NewReader(data), ContentLength: aws.Int64(int64(len(data)))}); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := a.DB.Exec(ctx, `UPDATE photo SET status='PROCESSED' WHERE id=$1`, photo); err != nil {
 		t.Fatal(err)
 	}
@@ -77,13 +52,14 @@ func TestApprovedUsageCountsIssuedPhotoDownloadLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := "http://pixshar-usage.localhost:" + port
+	client := localTestClient(t, server)
 	for range 2 {
 		req, err := http.NewRequest(http.MethodGet, base+"/api/events/"+event+"/photos/"+photo+"/download", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		req.AddCookie(&http.Cookie{Name: a.identityName("session_token"), Value: token + "." + a.mac(token, base64.StdEncoding)})
-		response, err := http.DefaultClient.Do(req)
+		response, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -2,6 +2,7 @@ package pixshar
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -15,6 +16,15 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 )
+
+func localTestClient(t *testing.T, server *httptest.Server) *http.Client {
+	t.Helper()
+	transport := &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+	}}
+	t.Cleanup(transport.CloseIdleConnections)
+	return &http.Client{Transport: transport}
+}
 
 func TestApprovedRequestMetricsUseRoutePatternsNotAlbumIdentifiers(t *testing.T) {
 	a := New(config.NewEnv(map[string]string{}))
@@ -44,8 +54,9 @@ func TestApprovedRequestMetricsUseRoutePatternsNotAlbumIdentifiers(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	client := localTestClient(t, server)
 	album := ID()
-	response, err := http.Get("http://pixshar-telemetry.localhost:" + port + "/api/albums/" + album)
+	response, err := client.Get("http://pixshar-telemetry.localhost:" + port + "/api/albums/" + album)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +66,7 @@ func TestApprovedRequestMetricsUseRoutePatternsNotAlbumIdentifiers(t *testing.T)
 		t.Fatalf("album status = %d, want 200", response.StatusCode)
 	}
 	missing := ID()
-	response, err = http.Get("http://pixshar-telemetry.localhost:" + port + "/api/missing/" + missing)
+	response, err = client.Get("http://pixshar-telemetry.localhost:" + port + "/api/missing/" + missing)
 	if err != nil {
 		t.Fatal(err)
 	}

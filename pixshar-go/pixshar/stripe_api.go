@@ -119,6 +119,7 @@ func StripeWebhook(r *web.Request) *web.Response {
 		return problem(404, "Not found")
 	}
 	if !a.stripeActivationReady {
+		a.count(`pixshar_webhook_requests_total{result="unavailable"}`)
 		return problem(503, "Payment activation is not available")
 	}
 	payload, err := io.ReadAll(io.LimitReader(r.Body, 65537))
