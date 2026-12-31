@@ -52,7 +52,7 @@ export default function Storefront() {
         >
           <Stack gap={6} flex="1" align="start">
             <Text fontSize="sm" fontWeight="600">
-              Euer Tag, aus vielen Blickwinkeln
+              Für eure besonderen Momente
             </Text>
             <Heading
               as="h1"
@@ -61,11 +61,12 @@ export default function Storefront() {
               lineHeight="1.03"
               fontSize={{ base: "4xl", md: "6xl", lg: "7xl" }}
             >
-              Die schönsten Momente gehören zusammen.
+              Erinnerungen teilen. Ganz einfach.
             </Heading>
             <Text fontSize="lg" lineHeight="1.7" maxW="32rem">
-              Sammelt eure Hochzeitsfotos an einem privaten Ort. Eure Gäste laden ihre Bilder direkt
-              hoch – ganz ohne Konto.
+              Ob Hochzeit, Geburtstag oder Familienfest: Erstellt euer Album in wenigen Schritten
+              und teilt es mit euren Liebsten. Eure Gäste laden ihre Bilder direkt hoch – ganz ohne
+              Konto.
             </Text>
             <Flex gap={5} align="center" wrap="wrap">
               <Button asChild colorPalette="accent" size="lg">

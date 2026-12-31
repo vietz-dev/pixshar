@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { WEB } from "./helpers.js";
 
-test.describe("Approved public storefront preview", () => {
+test.describe("Easy event sharing storefront", () => {
   test.use({
     locale: "de-DE",
     storageState: { cookies: [], origins: [] },
@@ -32,7 +32,10 @@ test.describe("Approved public storefront preview", () => {
         await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches),
       ).toBe(true);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-        "Die schönsten Momente gehören zusammen.",
+        "Erinnerungen teilen. Ganz einfach.",
+      );
+      await expect(page.getByText(/Ob Hochzeit, Geburtstag oder Familienfest/)).toContainText(
+        "Erstellt euer Album in wenigen Schritten und teilt es mit euren Liebsten.",
       );
       for (const offer of offers) {
         const card = page
