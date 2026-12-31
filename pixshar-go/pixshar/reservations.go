@@ -3,6 +3,7 @@ package pixshar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -98,7 +99,10 @@ func reserveOriginalWithinBudget(ctx context.Context, tx pgx.Tx, event, photo st
 		return errAlbumQuotaFull
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO pixshar_original_reservation(photo_id,event_id,bytes) VALUES($1,$2,$3)`, photo, event, size)
-	return err
+	if err != nil {
+		return err
+	}
+	return recordUsage(ctx, tx, "quota_reserved", fmt.Sprintf("%s:%d", photo, size), event, size)
 }
 
 func reserveStaging(ctx context.Context, tx pgx.Tx, event, photo, key string, size int64, grantUntil time.Time) error {

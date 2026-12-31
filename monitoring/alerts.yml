@@ -1,0 +1,11 @@
+groups:
+  - name: pixshar-reconciliation
+    rules:
+      - alert: PixsharReconciliationRequired
+        expr: pixshar_album_inventory_blocked > 0 or pixshar_checkout_review_required > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Pixshar reconciliation requires attention
+          description: An album inventory is blocked or a checkout requires review. Inspect the private application records without exposing album or payment identifiers in metrics.

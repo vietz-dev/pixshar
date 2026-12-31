@@ -95,6 +95,7 @@ func guestArchiveState(r *web.Request, id string) (Object, error) {
 func signArchives(r *web.Request, event, slug string, state Object) (Object, error) {
 	value := maps.Clone(state)
 	variants := make(Object)
+	var issued int64
 	for quality, raw := range state["variants"].(Object) {
 		variant := maps.Clone(raw.(Object))
 		parts := variant["parts"].([]Object)
@@ -115,9 +116,15 @@ func signArchives(r *web.Request, event, slug string, state Object) (Object, err
 			}
 			copy["url"] = url
 			signed = append(signed, copy)
+			issued++
 		}
 		variant["parts"] = signed
 		variants[quality] = variant
+	}
+	if issued > 0 {
+		if err := recordUsage(r, From(r).DB, "download_link", ID(), event, issued); err != nil {
+			return nil, err
+		}
 	}
 	value["variants"] = variants
 	for key, item := range variants["DISPLAY"].(Object) {

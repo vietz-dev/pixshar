@@ -74,7 +74,7 @@ func New(env *config.Env) *App {
 	app := &App{
 		settingsErr: validateRuntime(env),
 		MetricsPort: env.Int("PIXSHAR_METRICS_PORT", 0), MetricsHost: env.String("PIXSHAR_METRICS_HOST", "127.0.0.1"),
-		ops: metrics{counts: map[string]uint64{}, seconds: map[string]float64{}},
+		ops: metrics{counts: map[string]uint64{}},
 
 		S3: client(endpoint), Browser: s3.NewPresignClient(client(public)), Bucket: env.String("S3_BUCKET", ""),
 		Secret: env.String("BETTER_AUTH_SECRET", ""), EncryptionKey: env.String("GALLERY_ENCRYPTION_KEY", ""),

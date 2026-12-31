@@ -141,6 +141,28 @@ func (a *App) Migrate(ctx context.Context) error {
             );
             ALTER TABLE pixshar_original_reservation ADD COLUMN IF NOT EXISTS reconcile_after timestamptz NOT NULL DEFAULT now();
             CREATE INDEX IF NOT EXISTS pixshar_original_reservation_event ON pixshar_original_reservation(event_id);
+            CREATE TABLE IF NOT EXISTS pixshar_usage_fact (
+                kind text NOT NULL CHECK (kind IN ('order','activation','quota_reserved','upload_processed','download_link','expiry','storage_original','storage_objects','storage_multipart')),
+                source_id text NOT NULL, album_id text NOT NULL,
+                units bigint NOT NULL CHECK (units >= 0), observed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+                PRIMARY KEY(kind,source_id)
+            );
+            CREATE INDEX IF NOT EXISTS pixshar_usage_fact_album_time ON pixshar_usage_fact(album_id,observed_at);
+            INSERT INTO pixshar_usage_fact(kind,source_id,album_id,units,observed_at)
+                SELECT 'order',c.id,p.event_id,1,c.ordered_at FROM pixshar_checkout_payment c
+                JOIN pixshar_album_purchase p ON p.id=c.purchase_id WHERE p.event_id IS NOT NULL
+                ON CONFLICT(kind,source_id) DO NOTHING;
+            INSERT INTO pixshar_usage_fact(kind,source_id,album_id,units,observed_at)
+                SELECT 'activation',a.purchase_id,p.event_id,1,a.activated_at FROM pixshar_album_activation a
+                JOIN pixshar_album_purchase p ON p.id=a.purchase_id WHERE p.event_id IS NOT NULL
+                ON CONFLICT(kind,source_id) DO NOTHING;
+            INSERT INTO pixshar_usage_fact(kind,source_id,album_id,units,observed_at)
+                SELECT 'quota_reserved',r.photo_id||':'||r.bytes::text,r.event_id,r.bytes,clock_timestamp()
+                FROM pixshar_original_reservation r ON CONFLICT(kind,source_id) DO NOTHING;
+            INSERT INTO pixshar_usage_fact(kind,source_id,album_id,units,observed_at)
+                SELECT 'expiry',id,event_id,1,purge_started_at FROM pixshar_album_purchase
+                WHERE event_id IS NOT NULL AND paid_at IS NOT NULL AND purge_started_at IS NOT NULL
+                  AND expires_at<=purge_started_at ON CONFLICT(kind,source_id) DO NOTHING;
             -- Deletion of an album cannot revoke a signed PUT; retain these rows until the sweep.
             CREATE TABLE IF NOT EXISTS pixshar_staging_reservation (
                 object_key text PRIMARY KEY, event_id text NOT NULL, photo_id text NOT NULL,
@@ -161,6 +183,10 @@ func (a *App) Migrate(ctx context.Context) error {
                 ADD COLUMN IF NOT EXISTS native_put_expires_at timestamp,
                 ADD COLUMN IF NOT EXISTS native_upload_key text,
                 ADD COLUMN IF NOT EXISTS native_probe_at timestamp;
+            INSERT INTO pixshar_usage_fact(kind,source_id,album_id,units,observed_at)
+                SELECT 'upload_processed',id,"eventId",native_expected_size,"updatedAt" FROM photo
+                WHERE status='PROCESSED' AND native_expected_size IS NOT NULL AND native_expected_size>0
+                ON CONFLICT(kind,source_id) DO NOTHING;
             ALTER TABLE download_job ADD COLUMN IF NOT EXISTS native_claim text,
                 ADD COLUMN IF NOT EXISTS native_lease_until timestamp,
                 ADD COLUMN IF NOT EXISTS native_revision bigint NOT NULL DEFAULT 0,

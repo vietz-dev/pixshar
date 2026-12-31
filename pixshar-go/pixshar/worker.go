@@ -179,6 +179,7 @@ func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
 	if size > maxPhotoBytes {
 		return errors.New("original exceeds upload size limit")
 	}
+	originalBytes := size
 	if claim.Staged && hex.EncodeToString(digest.Sum(nil)) != claim.Hash {
 		return errors.New("original SHA-256 does not match")
 	}
@@ -245,6 +246,9 @@ func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
 			return err
 		}
 		if _, err = tx.Exec(ctx, `UPDATE event SET "processedPhotoCount"="processedPhotoCount"+1 WHERE id=$1`, event); err != nil {
+			return err
+		}
+		if err := recordUsage(ctx, tx, "upload_processed", claim.ID, event, originalBytes); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM pixshar_object_cleanup WHERE NOT prefix AND key=ANY($1)", keys); err != nil {

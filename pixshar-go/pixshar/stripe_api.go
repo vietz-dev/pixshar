@@ -123,10 +123,13 @@ func StripeWebhook(r *web.Request) *web.Response {
 	}
 	payload, err := io.ReadAll(io.LimitReader(r.Body, 65537))
 	if err != nil || len(payload) > 65536 {
+		a.count(`pixshar_webhook_requests_total{result="invalid_body"}`)
 		return problem(400, "Invalid webhook body")
 	}
 	if err := a.acceptStripePaidWebhook(r, payload, r.Header.Get("Stripe-Signature"), a.stripeWebhookSecret, true); err != nil {
+		a.count(`pixshar_webhook_requests_total{result="rejected"}`)
 		return problem(400, "Invalid payment event")
 	}
+	a.count(`pixshar_webhook_requests_total{result="accepted"}`)
 	return jsonResponse(Object{"received": true})
 }
