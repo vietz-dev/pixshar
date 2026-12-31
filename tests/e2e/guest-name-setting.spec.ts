@@ -5,6 +5,8 @@ test("Owner choice controls whether an account-free guest must enter a name", as
   page,
   browser,
 }) => {
+  // About 30 steps across an owner's and a guest's browser take over 30 seconds on a busy machine.
+  test.setTimeout(90_000);
   const cookie = await apiSignIn();
   const event = await apiCreateEvent(cookie, {
     name: "Hannah and Jonas",
