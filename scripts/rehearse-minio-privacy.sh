@@ -6,10 +6,8 @@ image='pgsty/silo@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6c
 container=''
 cleanup() { [ -z "$container" ] || docker rm -f "$container" >/dev/null 2>&1 || :; }
 trap cleanup EXIT HUP INT TERM
-container=$(docker run -d -e MINIO_ROOT_USER=rehearsal -e MINIO_ROOT_PASSWORD=rehearsal-secret "$image" server /data)
+container=$(docker run -d --add-host pixshar-privacy.localhost:127.0.0.1 -e MINIO_ROOT_USER=rehearsal -e MINIO_ROOT_PASSWORD=rehearsal-secret "$image" server /data)
 url='http://pixshar-privacy.localhost:9000'
-# The container resolves the project-specific name to its own loopback address.
-docker exec "$container" sh -c 'echo "127.0.0.1 pixshar-privacy.localhost" >> /etc/hosts'
 mc() { docker exec "$container" mcli "$@"; }
 probe() { docker exec "$container" curl --noproxy '*' "$@"; }
 ready() {
@@ -27,7 +25,7 @@ mc anonymous set download rehearsal/photos >/dev/null
 signed() { mc share download --expire "$1" --json rehearsal/photos/parity.jpg | python3 -c 'import json,sys; print(json.load(sys.stdin)["share"])'; }
 old=$(signed 1h)
 expect() { actual=$(probe -sS -o /tmp/body -w '%{http_code}' "$2"); [ "$actual" = "$1" ] || { echo "Expected $1, got $actual" >&2; exit 1; }; }
-bytes() { docker exec "$container" sh -c 'set -- $(sha256sum /tmp/parity.jpg /tmp/body); [ "$1" = "$3" ]'; }
+bytes() { docker exec "$container" sh -c 'hashes=$(sha256sum /tmp/parity.jpg /tmp/body) || exit 1; set -- $hashes; [ "$#" = 4 ] && [ "$1" = "$3" ]'; }
 expect 200 "$url/photos/parity.jpg"
 expect 200 "$url/photos?list-type=2"
 expect 200 "$old"
