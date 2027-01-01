@@ -26,7 +26,7 @@ An **Event** is the central entity in Pixshar. It represents one occasion (a wed
 
 # Slug Constraints
 
-Slugs must be lowercase, URL-safe, and globally unique across the installation. The admin UI auto-generates slugs from the event name but allows manual override. Attempting to create two events with the same slug returns a `409 Conflict`.
+Slugs must be lowercase, URL-safe, and globally unique across the installation. The admin UI auto-generates slugs from the event name but allows manual override. It spells German umlauts and ß as `ae`, `oe`, `ue` and `ss`, drops other accents, and suggests `album-` plus six random characters when a name has no Latin letter or digit, such as a Japanese name. Existing slugs are never rewritten. Attempting to create two events with the same slug returns a `409 Conflict`.
 
 # Event Status vs Photo Status
 

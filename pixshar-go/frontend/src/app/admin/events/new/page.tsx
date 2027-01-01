@@ -17,23 +17,21 @@ import {
   Textarea,
 } from "@chakra-ui/react";
 import { albumErrorMessage } from "@/lib/albumErrorMessage";
+import { slugify } from "@/lib/slugify";
 
-function slugify(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
-
-function generateGalleryPassword(): string {
+function randomCharacters(length: number): string {
   const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
-  const bytes = new Uint8Array(12);
+  const bytes = new Uint8Array(length);
   if (typeof crypto !== "undefined" && crypto.getRandomValues) {
     crypto.getRandomValues(bytes);
   } else {
     for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
   }
-  const raw = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+}
+
+function generateGalleryPassword(): string {
+  const raw = randomCharacters(12);
   return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
 }
 
@@ -44,6 +42,8 @@ export default function NewEventPage() {
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [slugEdited, setSlugEdited] = useState(false);
+  // Share links are unique across the installation, so a fixed word would fail for a second album.
+  const [fallbackSlug] = useState(() => `album-${randomCharacters(6)}`);
   const [description, setDescription] = useState("");
   const [password, setPassword] = useState(() => generateGalleryPassword());
   const [error, setError] = useState("");
@@ -62,7 +62,7 @@ export default function NewEventPage() {
   function handleNameChange(value: string) {
     setName(value);
     if (!slugEdited) {
-      setSlug(slugify(value));
+      setSlug(slugify(value) || (value.trim() && fallbackSlug));
     }
   }
 

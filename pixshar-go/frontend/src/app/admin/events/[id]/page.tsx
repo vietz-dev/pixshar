@@ -6,6 +6,7 @@ import { usePage } from "@inertiajs/react";
 import PurchaseOffer from "@/components/PurchaseOffer";
 import { toaster } from "@/components/ui/toaster";
 import { albumErrorMessage } from "@/lib/albumErrorMessage";
+import { slugify } from "@/lib/slugify";
 import { useTranslations } from "next-intl";
 import {
   Alert,
@@ -587,10 +588,7 @@ export default function EventDetailPage() {
 
   async function handleSaveSlug(e: React.FormEvent) {
     e.preventDefault();
-    const cleaned = slugDraft
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "");
+    const cleaned = slugify(slugDraft);
     if (!cleaned) return;
     setSlugSaving(true);
     try {
