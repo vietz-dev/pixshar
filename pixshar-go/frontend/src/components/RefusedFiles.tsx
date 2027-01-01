@@ -40,7 +40,7 @@ export default function RefusedFiles({ files }: { files: RefusedFile[] }) {
   return (
     <Alert.Root status="warning" role="alert" mb="12px" borderRadius="card">
       <Alert.Indicator />
-      <Alert.Description minW="0" overflowWrap="anywhere">
+      <Alert.Description display="grid" gap="4px" minW="0" overflowWrap="anywhere">
         {(["type", "size"] as const).map((reason) => {
           const names = files.filter((file) => file.reason === reason).map(({ name }) => name);
           return (

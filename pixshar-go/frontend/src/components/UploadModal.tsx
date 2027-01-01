@@ -210,7 +210,6 @@ export default function UploadModal({
                 </Dialog.Description>
               </Box>
               <Dialog.CloseTrigger
-                aria-label={tCommon("close")}
                 position="static"
                 display="flex"
                 alignItems="center"

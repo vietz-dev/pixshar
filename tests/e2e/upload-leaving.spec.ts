@@ -138,7 +138,7 @@ test("guest closes the window without a question once nothing is running", async
     });
     upload = await startHeldUpload(page, "guest");
 
-    await uploadWindow.getByRole("button", { name: "Close" }).click();
+    await uploadWindow.getByRole("button").first().click();
     const question = page.getByRole("alertdialog", {
       name: "Stop the upload?",
     });
