@@ -13,11 +13,6 @@ s3_region = "us-east-1"
 api_bind_addr = "[::]:3900"
 root_domain = ".s3.garage.localhost"
 
-[s3_web]
-bind_addr = "[::]:3902"
-root_domain = ".web.garage.localhost"
-index = "index.html"
-
 [k2v_api]
 api_bind_addr = "[::]:3904"
 

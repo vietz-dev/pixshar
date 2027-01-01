@@ -17,6 +17,9 @@ case "${1:-}" in
     bun run lint
     bun run format:check
     ;;
+  garage)
+    PIXSHAR_GARAGE_TEST_PROJECT="$project-garage" bash tests/garage-privacy.sh
+    ;;
   build)
     sh pixshar-go/scripts/build-frontend.sh
     go -C pixshar-go build -o "$output/pixshar" .
@@ -123,7 +126,7 @@ case "${1:-}" in
     ;;
   all)
     trap './scripts/ci-gate.sh clean' EXIT
-    for step in dependencies lint build services race image journeys helm; do ./scripts/ci-gate.sh "$step"; done
+    for step in dependencies lint garage build services race image journeys helm; do ./scripts/ci-gate.sh "$step"; done
     ;;
-  *) echo "Usage: $0 {dependencies|lint|build|services|race|image|journeys|helm|bundle|clean|all}" >&2; exit 2 ;;
+  *) echo "Usage: $0 {dependencies|lint|garage|build|services|race|image|journeys|helm|bundle|clean|all}" >&2; exit 2 ;;
 esac

@@ -14,4 +14,6 @@ New native uploads use `{eventId}/{photoId}/incoming...` staging keys and `{even
 
 # Access and cleanup
 
+The optional Garage stack omits Garage's anonymous website listener, including for buckets with an old website setting. Application keys need only read and write permissions. See the [Garage setup and upgrade instructions](../../README.md#optional-garage-storage) for clearing saved website settings without replacing the bucket or its keys.
+
 Browsers PUT and GET directly to private S3 using signed URLs. PUT reservations last at most 15 minutes and generated GET URLs at most one hour; paid album grants are additionally bounded by expiry. Paid originals and each staging attempt reserve capacity before signing, and the worker verifies the received size and hash. Cleanup is queued in PostgreSQL so it can be retried after temporary storage failures. The paid-album worker also inventories object versions and multipart parts, holds uploads on reconciliation errors, and sweeps all versions and incomplete multipart uploads after expiry or deletion. Configure an S3 lifecycle policy for abandoned multipart uploads as an additional safeguard, and verify provider permissions and backup retention before paid activation. See [paid album operations](../../docs/paid-albums.md).
