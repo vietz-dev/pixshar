@@ -1,5 +1,8 @@
 # Pixshar Knowledge Bundle — Update Log
 
+## 2027-01-01
+* **Change**: Suggested share links keep German letters readable and are never empty. Updated [events](/data-model/events.md).
+
 ## 2026-12-30
 * **Change**: Guest upload starts are limited per gallery session, with a higher ceiling for the whole gallery. Updated [upload API](/api/upload-api.md).
 * **Update**: Distinguished wrong-password limits from total unlock limits in the [gallery API](/api/gallery-api.md).
