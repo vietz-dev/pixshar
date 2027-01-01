@@ -67,10 +67,6 @@ test.describe("Given an owner who ticks a photo by Anna and then one by Ben", ()
     await page.reload();
   }
 
-  async function filterBy(page: Page, name: string) {
-    await page.getByRole("button", { name: new RegExp(`^${name}\\s*\\d+$`) }).click();
-  }
-
   async function photographers(page: Page) {
     const response = await page.request.get(`${WEB}/api/events/${albumId}`);
     const { photos } = (await response.json()) as {
@@ -82,3 +78,7 @@ test.describe("Given an owner who ticks a photo by Anna and then one by Ben", ()
       .toSorted();
   }
 });
+
+async function filterBy(page: Page, name: string) {
+  await page.getByRole("button", { name: new RegExp(`^${name}\\s*\\d+$`) }).click();
+}
