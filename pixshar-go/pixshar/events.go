@@ -48,7 +48,7 @@ func CreateEvent(r *web.Request, admin adminSession) *web.Response {
 	if response != nil {
 		return response
 	}
-	name := fields.text("name", 1, 200, false)
+	name := fields.trimmedText("name", 1, 200)
 	slug := fields.text("slug", 1, 100, false)
 	if _, ok := fields.data["slug"].(string); ok && !slugPattern.MatchString(slug) {
 		fields.issues = append(fields.issues, Object{"code": "invalid_string", "validation": "regex", "message": "Invalid", "path": []string{"slug"}})
@@ -187,7 +187,7 @@ func UpdateEvent(r *web.Request, id string) *web.Response {
 	)
 	if _, ok := fields.data["name"]; ok {
 		hasName = true
-		name = strings.TrimSpace(fields.text("name", 1, 200, false))
+		name = fields.trimmedText("name", 1, 200)
 	}
 	if _, ok := fields.data["slug"]; ok {
 		hasSlug = true
@@ -378,9 +378,9 @@ func Unlock(r *web.Request) *web.Response {
 	if err != nil {
 		return failure(err)
 	}
-	finish := a.reserveGalleryGuess(r, slug, clientIP(r))
+	finish, wait := a.reserveGalleryGuess(r, slug, clientIP(r))
 	if finish == nil {
-		return problem(429, "Too many attempts. Please try again later.")
+		return problem(429, "Too many attempts. Please try again later.").WithHeader("Retry-After", retryAfter(wait))
 	}
 	correct := a.verify(r, password, hash)
 	finish(correct)

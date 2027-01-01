@@ -300,10 +300,11 @@ func (a *App) takeLocked(key string, max int, window time.Duration, slide bool) 
 	return bucket, 0
 }
 
-func (a *App) reserveGalleryGuess(ctx context.Context, slug, address string) func(correct bool) {
+// reserveGalleryGuess returns nil and the remaining wait when the address has no password checks left.
+func (a *App) reserveGalleryGuess(ctx context.Context, slug, address string) (func(correct bool), time.Duration) {
 	const maxGuesses = 5
-	if a.take("unlock-total:"+address, 120, time.Minute, false) > 0 {
-		return nil
+	if wait := a.take("unlock-total:"+address, 120, time.Minute, false); wait > 0 {
+		return nil, wait
 	}
 	key := "unlock:" + slug + ":" + address
 	for ctx.Err() == nil {
@@ -316,12 +317,12 @@ func (a *App) reserveGalleryGuess(ctx context.Context, slug, address string) fun
 			bucket.checks.count++
 			a.limits[key] = bucket
 			a.limitsMu.Unlock()
-			return func(correct bool) { a.finishGalleryGuess(key, bucket.checks, correct) }
+			return func(correct bool) { a.finishGalleryGuess(key, bucket.checks, correct) }, 0
 		}
 		// Pending checks may return slots. Wait rather than rejecting a burst of correct passwords.
 		if bucket.checks == nil || bucket.used-bucket.checks.count >= maxGuesses {
 			a.limitsMu.Unlock()
-			return nil
+			return nil, wait
 		}
 		if bucket.checks.settled == nil {
 			bucket.checks.settled = make(chan struct{})
@@ -331,10 +332,10 @@ func (a *App) reserveGalleryGuess(ctx context.Context, slug, address string) fun
 		select {
 		case <-settled:
 		case <-ctx.Done():
-			return nil
+			return nil, 0
 		}
 	}
-	return nil
+	return nil, 0
 }
 
 func (a *App) finishGalleryGuess(key string, checks *pendingQuotaChecks, correct bool) {
@@ -383,8 +384,8 @@ func clientIP(r *web.Request) string {
 }
 
 func throttle(r *web.Request, scope string, budget int) *web.Response {
-	if From(r).take(scope+":"+clientIP(r), budget, time.Minute, false) > 0 {
-		return problem(429, "Too many requests. Please try again later.")
+	if wait := From(r).take(scope+":"+clientIP(r), budget, time.Minute, false); wait > 0 {
+		return problem(429, "Too many requests. Please try again later.").WithHeader("Retry-After", retryAfter(wait))
 	}
 	return nil
 }

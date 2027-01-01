@@ -92,6 +92,26 @@ describe("Event Management", () => {
     });
   });
 
+  // An album name made only of spaces left the owner with an unnamed album.
+  describe("Given an album name made only of spaces", () => {
+    it("Then creating and renaming an album are both refused with 400", async () => {
+      const created = await authedFetch("/api/events", adminCookie, {
+        method: "POST",
+        body: JSON.stringify({ name: "   ", slug: uniqueSlug("spaces"), password: "x" }),
+      });
+      if (created.ok) createdEventIds.push(((await created.json()) as { id: string }).id);
+      expect(created.status).toBe(400);
+
+      const event = await createEvent(adminCookie, { name: "Hannah and Jonas" });
+      createdEventIds.push(event.id);
+      const renamed = await authedFetch(`/api/events/${event.id}`, adminCookie, {
+        method: "PATCH",
+        body: JSON.stringify({ name: "   " }),
+      });
+      expect(renamed.status).toBe(400);
+    });
+  });
+
   // ─── Get ─────────────────────────────────────────────────────────────────────
 
   describe("Given an existing event", () => {

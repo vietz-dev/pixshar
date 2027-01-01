@@ -9,6 +9,8 @@ import PhotoGrid from "../../../../components/PhotoGrid";
 import Lightbox from "../../../../components/Lightbox";
 import UploadModal from "../../../../components/UploadModal";
 import DownloadButton from "../../../../components/DownloadButton";
+import { toaster } from "@/components/ui/toaster";
+import { type LoadRetry, loadRetry, useLoadRetry } from "@/lib/loadRetry";
 
 interface GalleryPhoto {
   id: string;
@@ -54,6 +56,7 @@ export default function GalleryViewPage() {
   const [gallery, setGallery] = useState<GalleryData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [retry, setRetry] = useState<LoadRetry>(null);
   const [layout, setLayout] = useState<"masonry" | "uniform">("masonry");
   const [isMobile, setIsMobile] = useState(false);
   const [openPhotoId, setOpenPhotoId] = useState<string | null>(null);
@@ -101,9 +104,16 @@ export default function GalleryViewPage() {
             setGallery(null);
             setPhotoCounts({ total: 0, pending: 0, processed: 0, failed: 0 });
             setLoading(false);
+            if (!eventId && authorizedGenRef.current > 0) {
+              toaster.create({ type: "info", title: t("enterPasswordAgain") });
+            }
             router.replace(
               !eventId ? `/gallery/${slug}` : res.status === 401 ? "/auth/login" : "/admin",
             );
+            return null;
+          }
+          if (res.status === 429) {
+            if (gen === fetchGenRef.current) setRetry(loadRetry(res));
             return null;
           }
           if (!res.ok) throw new Error(t("loadFailed"));
@@ -127,6 +137,7 @@ export default function GalleryViewPage() {
           }
           const merged = { ...data, photos: [...newerStreamed, ...photos] };
           setError("");
+          setRetry(null);
           if (policySeqRef.current !== policyStartSeq && policyRef.current !== null) {
             merged.guestNameRequired = policyRef.current;
           } else {
@@ -140,11 +151,10 @@ export default function GalleryViewPage() {
           setLoading(false);
           return true;
         })
-        .catch((err) => {
+        .catch(() => {
           if (revokedRef.current || gen !== fetchGenRef.current) return;
-          if (!background) {
-            setError(err instanceof Error ? err.message : t("loadFailed"));
-          }
+          setRetry(null);
+          if (!background) setError(t("loadFailed"));
           setLoading(false);
         });
     },
@@ -177,6 +187,8 @@ export default function GalleryViewPage() {
 
   // Live feed: new and removed photos and server-confirmed processing counts appear without a refresh.
   const galleryLoaded = !!gallery;
+  useLoadRetry(retry, () => fetchGallery(galleryLoaded));
+
   useEffect(() => {
     if (!galleryLoaded || revokedRef.current) return;
     const es = new EventSource(streamURL, { withCredentials: true });
@@ -243,6 +255,8 @@ export default function GalleryViewPage() {
         signal: controller.signal,
       })
         .then((response) => {
+          // The photo stream can be refused or stalled, so an open upload dialog also notices a revoked session.
+          if ([401, 403, 404].includes(response.status)) fetchGallery(true);
           if (!response.ok) throw new Error("Policy unavailable");
           return response.json() as Promise<{ guestNameRequired: boolean }>;
         })
@@ -282,7 +296,7 @@ export default function GalleryViewPage() {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [slug, uploadModalOpen]);
+  }, [slug, uploadModalOpen, fetchGallery]);
 
   const processedPhotos = useMemo(
     () => (gallery?.photos ?? []).filter((p) => p.status === "PROCESSED"),
@@ -322,15 +336,45 @@ export default function GalleryViewPage() {
 
   if (loading) {
     return (
-      <Flex minH="100vh" align="center" justify="center" color="fgSubtle">
-        {tCommon("loading")}
+      <Flex
+        as="output"
+        minH="100vh"
+        align="center"
+        justify="center"
+        gap="10px"
+        px="24px"
+        color={retry ? "fgMuted" : "fgSubtle"}
+      >
+        {retry && <Spinner size="sm" color="accent" flexShrink={0} />}
+        {retry ? t("busy") : tCommon("loading")}
       </Flex>
     );
   }
   if (error) {
     return (
-      <Flex minH="100vh" align="center" justify="center" color="danger">
-        {error}
+      <Flex
+        minH="100vh"
+        direction="column"
+        align="center"
+        justify="center"
+        gap="16px"
+        px="24px"
+        textAlign="center"
+      >
+        <Text role="alert" color="danger">
+          {error}
+        </Text>
+        <Button
+          variant="outline"
+          borderRadius="control"
+          onClick={() => {
+            setError("");
+            setLoading(true);
+            fetchGallery();
+          }}
+        >
+          {tCommon("tryAgain")}
+        </Button>
       </Flex>
     );
   }
@@ -341,8 +385,8 @@ export default function GalleryViewPage() {
     : t("photoCount", { count: processedPhotos.length });
 
   const layoutItems = [
-    { key: "masonry" as const, label: t("masonry") },
-    { key: "uniform" as const, label: t("grid") },
+    { key: "masonry" as const, label: t("photoSizeLarge") },
+    { key: "uniform" as const, label: t("photoSizeSmall") },
   ];
 
   return (
@@ -460,7 +504,7 @@ export default function GalleryViewPage() {
             {!isMobile && (
               <HStack gap="7px">
                 <Text fontSize="12.5px" color="fgSubtle">
-                  {t("layout")}
+                  {t("photoSize")}
                 </Text>
                 <HStack
                   gap="3px"

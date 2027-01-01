@@ -4,7 +4,13 @@
     "cancel": "Cancel",
     "delete": "Delete",
     "close": "Close",
-    "anonymous": "Anonymous"
+    "tryAgain": "Try again",
+    "anonymous": "Anonymous",
+    "errorPage": {
+      "notFound": "Page not found",
+      "failed": "This page could not be loaded",
+      "home": "Go to the start page"
+    }
   },
   "draftPolicy": {
     "back": "Back to events",
@@ -61,6 +67,7 @@
       "signIn": "Sign in",
       "failedTitle": "Verification failed",
       "failedBody": "This verification link is invalid or has expired.",
+      "activationFailed": "Your account could not be activated. Please try again.",
       "requestNewLink": "Request a new verification link",
       "retryCheck": "Try again",
       "checkFailed": "We couldn't check your link. Please try again.",
@@ -90,6 +97,14 @@
       "signIn": "Sign in",
       "invalidLink": "This reset link is missing or invalid.",
       "failed": "Could not reset password"
+    },
+    "errors": {
+      "invalidCredentials": "Invalid email or password",
+      "emailNotVerified": "Please verify your email address before signing in",
+      "invalidEmail": "Enter a valid email address",
+      "passwordTooShort": "Use a password of at least 8 characters",
+      "passwordTooLong": "Use a shorter password",
+      "tooManyAttempts": "Too many attempts. Try again in {seconds, plural, one {# second} other {# seconds}}."
     }
   },
   "admin": {
@@ -103,6 +118,7 @@
       "title": "Events",
       "eventCount": "{count, plural, one {# event} other {# events}} · {processing} processing",
       "newEvent": "New event",
+      "tools": "Tools",
       "noEvents": "No events yet — create your first one above.",
       "eventDate": "Event · {date}",
       "photos": "{count, plural, one {# photo} other {# photos}}",
@@ -142,7 +158,9 @@
         "password": "Enter a gallery password."
       },
       "tooLong": "{field}: Use at most {maximum} characters.",
-      "invalid": "{field}: Check the value and try again."
+      "invalid": "{field}: Check the value and try again.",
+      "slugTaken": "This share link is already in use. Choose another one.",
+      "expired": "This album has expired."
     },
     "eventDetail": {
       "quota": {
@@ -180,6 +198,11 @@
         "checkoutError": "Checkout is temporarily unavailable. Try again later."
       },
       "backToEvents": "Back to events",
+      "unavailable": {
+        "missingTitle": "This album does not exist",
+        "missingBody": "It may have been deleted, or the address is wrong.",
+        "failedTitle": "This album could not be loaded"
+      },
       "preview": "Preview",
       "details": {
         "edit": "Edit details",
@@ -215,7 +238,7 @@
       "shareSaved": "Share link updated",
       "shareFailed": "Could not update share link",
       "processing": {
-        "banner": "Processing {processed} of {total} photos",
+        "banner": "{total, plural, one {Processing # photo} other {Processing {processed, number} of # photos}}",
         "failed": "{count, plural, one {# photo failed to process} other {# photos failed to process}}",
         "retrying": "Retrying…",
         "retryFailed": "Retry failed"
@@ -302,6 +325,19 @@
         "confirm": "Confirm selection",
         "error": "The selection could not be confirmed. Refresh the payment status and try again."
       }
+    },
+    "tools": {
+      "title": "Tools",
+      "heading": "Blurred previews",
+      "description": "Guests see a blurred preview while a photo loads. New photos get one automatically; older photos may still need one.",
+      "complete": "{total, plural, =0 {There are no photos yet.} one {The only photo has its preview.} other {All # photos have their preview.}}",
+      "missing": "{missing, number} of {total, plural, one {# photo} other {# photos}} without a preview.",
+      "progress": "{processed, number} of {total, plural, one {# photo} other {# photos}} processed",
+      "start": "Create previews",
+      "running": "Creating previews…",
+      "alreadyRunning": "The previews are already being created. Check again in a few minutes.",
+      "incomplete": "Some previews could not be created. Please try again.",
+      "statusFailed": "The number of missing previews could not be loaded."
     }
   },
   "gallery": {
@@ -314,6 +350,8 @@
       "unlocking": "Unlocking...",
       "unlock": "Unlock gallery",
       "invalidPassword": "Invalid password",
+      "tooManyAttempts": "Too many attempts. Try again in {seconds, plural, one {# second} other {# seconds}}.",
+      "notAvailable": "This gallery is not available.",
       "unlockFailed": "Failed to unlock",
       "poweredBy": "Powered by Pixshar"
     },
@@ -321,13 +359,15 @@
       "eventLabel": "Event",
       "descriptionFallback": "A private photo collection",
       "photoCount": "{count, plural, one {# photo} other {# photos}}",
-      "photoCountFiltered": "{filtered} of {total} photos",
+      "photoCountFiltered": "{filtered, number} of {total, plural, one {# photo} other {# photos}}",
       "filterAll": "All",
       "uploadButton": "Upload your photos",
-      "layout": "Layout",
-      "masonry": "Masonry",
-      "grid": "Grid",
+      "photoSize": "Photo size",
+      "photoSizeLarge": "Large",
+      "photoSizeSmall": "Small",
       "loadFailed": "Failed to load gallery",
+      "busy": "Many people are opening this gallery right now. It opens by itself within about a minute.",
+      "enterPasswordAgain": "Please enter the gallery password again.",
       "downloadButton": "Download all photos",
       "processingUpload": "Your upload is being processed. Photos will appear automatically.",
       "failedUpload": "{count, plural, one {# uploaded photo could not be processed} other {# uploaded photos could not be processed}}"
@@ -387,14 +427,14 @@
     "tray": {
       "selectedTitle": "{count, plural, one {# photo selected} other {# photos selected}}",
       "selectedSubtitle": "Ready to upload.",
-      "uploadingTitle": "Uploading {done} of {total} photos",
+      "uploadingTitle": "{total, plural, one {Uploading # photo} other {Uploading {done, number} of # photos}}",
       "waitingTitle": "Please wait a moment",
       "waitingSubtitle": "Too many uploads at once. Yours continues by itself in {seconds, plural, one {# second} other {# seconds}}.",
       "stoppingTitle": "Stopping upload…",
       "stoppedTitle": "Upload stopped",
       "stoppedSubtitle": "{done, number} uploaded, {notUploaded, number} not uploaded{skipped, plural, =0 {} other {, # already in gallery}}",
       "uploadedWithFailedTitle": "{done} uploaded · {failed} failed",
-      "allUploadedTitle": "All {total} photos uploaded",
+      "allUploadedTitle": "{total, plural, one {# photo uploaded} other {All # photos uploaded}}",
       "speedSubtitle": "{speed} MB/s · about {eta} left",
       "retryNeededSubtitle": "A few photos need another try.",
       "alreadyInGallerySubtitle": "{count, plural, one {# was already in gallery.} other {# were already in gallery.}}",
@@ -450,9 +490,12 @@
       "settlesAt": "Settles at",
       "zipping": "Zipping photos",
       "uploadingS3": "Uploading to S3",
-      "photosZipped": "{processed} of {total} photos zipped",
-      "uploadingArchive": "{total} photos zipped — uploading archive to S3",
-      "cancelConfirm": "Cancel the current archive build?",
+      "photosZipped": "{processed, number} of {total, plural, one {# photo} other {# photos}} zipped",
+      "uploadingArchive": "{total, plural, one {# photo} other {# photos}} zipped — uploading archive to S3",
+      "cancelTitle": "Cancel this build?",
+      "cancelConfirm": "ZIP files that are already finished can still be downloaded.",
+      "cancelKeep": "Keep building",
+      "cancelBuild": "Cancel build",
       "statusNone": "None",
       "statusWaiting": "Waiting",
       "statusQueued": "Queued",
@@ -460,7 +503,10 @@
       "statusReady": "Ready",
       "statusFailed": "Failed",
       "statusCancelled": "Cancelled",
-      "heading": "Download archives",
+      "hintNone": "No ZIP files have been created yet.",
+      "hintWaiting": "Starts once no more photos are being uploaded.",
+      "buildFailed": "The last build failed.",
+      "buildFailedRetrying": "The last build failed. The next attempt starts by itself.",
       "variantKompakt": "Compact",
       "variantOriginal": "Original",
       "variantKompaktHint": "Compressed images — small & fast",
@@ -480,6 +526,7 @@
     "selectPhoto": "Select photo by {name}",
     "deletePhoto": "Delete photo",
     "noPhotos": "No photos yet — upload some to get started.",
+    "processing": "Your photos are being processed and appear here by themselves.",
     "statusProcessing": "Processing...",
     "statusFailed": "Failed"
   }

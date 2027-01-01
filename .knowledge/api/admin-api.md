@@ -3,7 +3,7 @@ type: API
 title: Admin API
 description: Admin-only endpoints for event CRUD, photo management, processing status, and archive control.
 tags: [api, admin]
-timestamp: 2026-07-11T00:00:00Z
+timestamp: 2027-01-01T00:00:00Z
 ---
 
 # Authentication
@@ -17,7 +17,7 @@ Returns an array of events owned by the signed-in user (`createdById = session.u
 
 ## POST /api/events
 **Body:** `{ name, slug, password, description?, status? }`  
-Creates a new event owned by the signed-in user. `status` defaults to `READY` and also accepts `DRAFT`. Slug must be unique and lowercase. Returns `409` on slug conflict.
+Creates a new event owned by the signed-in user. `status` defaults to `READY` and also accepts `DRAFT`. Slug must be unique and lowercase. Returns `409` on slug conflict. Spaces around a name are removed, and a name of only spaces is refused; the same applies to updates.
 
 ## GET /api/events/:id
 Returns owner-scoped event details. Active albums include photos with presigned URLs; pending and expired paid albums return no photos and report `accessState`, with the expired gallery password omitted. Archive status is a separate endpoint.
@@ -35,6 +35,9 @@ Owner-scoped endpoint returning a `image/png` QR code encoding only `{APP_URL}/g
 
 ## DELETE /api/events/:id
 Deletes the event and its photo and archive rows. Storage cleanup is scheduled and retried, including versioned objects and incomplete multipart uploads. A purchased album retains its detached purchase and cleanup state until the prefix is verified empty. This is irreversible.
+
+## PATCH and DELETE /api/events/:id/photos
+**Body:** `{ photoIds, photographerName? }` with up to 1,000 IDs; IDs outside the album are skipped. `PATCH` sets or clears the photographer and returns `updated`; `DELETE` returns `deleted`. The owner page sends 200 photos at a time, so that deleting many stored files stays within the 30-second request limit.
 
 # Paid album entitlements
 
@@ -71,7 +74,7 @@ Skips the debounce wait and queues the pending reconcile immediately for that va
 Marks every part of that variant `STALE` and reconciles, regenerating each part's bytes from its stored membership (membership preserved, so guests aren't forced to re-download unchanged parts).
 
 ## POST /api/events/:id/download/cancel?quality=…
-Cancels a QUEUED/BUILDING/DEBOUNCING job for that variant. Already-committed (immutable) parts stay downloadable; a pending rebuild reverts to READY.
+Cancels a QUEUED/BUILDING/DEBOUNCING job for that variant. Already-committed (immutable) parts stay downloadable, and the guest payload stops announcing a rebuild.
 
 ## GET /api/events/:id/download/status/stream?quality=…
 SSE stream for real-time build progress of the selected variant (server-filtered by `quality`), pushed on state changes.

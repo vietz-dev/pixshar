@@ -40,6 +40,30 @@ docker compose -f docker-compose.garage.yml exec -T garage /garage bucket websit
 
 Pass the same `-p` flag to both commands if you used one when you created the stack. Remove any reverse-proxy route to the old website port `3902`. The S3 endpoint and existing application key remain unchanged.
 
+## Reverse proxies and request limits
+
+Pixshar limits how often one client address can call it, which slows down password guessing and keeps a single address from overloading the server. Each web process counts on its own:
+
+| Action | Limit per client address |
+| --- | --- |
+| Wrong passwords for one gallery | 5 per minute |
+| Unlock attempts across all galleries | 120 per minute |
+| Loading one gallery's photos (opening it uses at least two) | 120 per minute |
+| Opening one gallery's download page | 30 per minute |
+| Single-photo downloads from one gallery | 60 per minute |
+| Sign-in attempts | 3 in a row, then a pause of 10 seconds |
+| Email verification and password reset, each | 5 per minute |
+
+A refused guest request gets `429` with `Retry-After`. The gallery page then waits and opens by itself. Guests on the same venue Wi-Fi usually share one public address, and so these limits.
+
+Behind a reverse proxy, every request comes from the proxy's address. Until you name that proxy, Pixshar ignores `X-Forwarded-For` and all your guests share one set of limits: five wrong passwords from one guest lock out the others. Set `PIXSHAR_TRUSTED_PROXIES` to the addresses or networks of your proxies, separated by commas:
+
+```sh
+PIXSHAR_TRUSTED_PROXIES=10.0.0.5,172.18.0.0/16
+```
+
+The proxy must add the client's address to `X-Forwarded-For`. List every proxy in the chain, such as a CDN and the proxy behind it. `*` trusts whichever host connects, so use it only when nothing but your proxy can reach Pixshar; otherwise a client can send its own `X-Forwarded-For` and avoid the limits. Pixshar does not start with an entry that is not an IP address, a network or `*`. Leave the setting empty when browsers connect to Pixshar directly.
+
 ## Build and run the binary
 
 Use Go 1.27.5, Node 26.8.1 and ImageMagick with JPEG, PNG, WebP and HEIF support. Set the environment values in `.env.example`, including `DATABASE_URL`, `S3_ENDPOINT`, and `PIXSHAR_MAGICK` when the executable is named `convert` rather than `magick`.

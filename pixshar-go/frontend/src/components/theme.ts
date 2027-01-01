@@ -21,6 +21,8 @@ const config = defineConfig({
       fontFamily: "body",
       fontSmooth: "antialiased",
     },
+    // Chakra's own rule fades this to 80%, which leaves too little contrast on white.
+    "*::placeholder, *[data-placeholder]": { color: "fgMuted" },
     "::selection": { bg: "accent.200" },
     ".pxscroll::-webkit-scrollbar": { width: "11px", height: "11px" },
     ".pxscroll::-webkit-scrollbar-thumb": {
@@ -100,10 +102,17 @@ const config = defineConfig({
     },
     semanticTokens: {
       colors: {
-        bg: { value: "#f4f4f5" },
+        // DEFAULT keeps Chakra's nested tokens, such as fg.error and bg.panel, which a flat value removes.
+        bg: { DEFAULT: { value: "#f4f4f5" } },
         surface: { value: "#fff" },
-        border: { value: "#e4e4e7" },
-        fg: { value: "#18181b" },
+        border: { DEFAULT: { value: "#e4e4e7" }, error: { value: "{colors.danger}" } },
+        // fg.muted and fgMuted become the same CSS variable, as do fg.subtle and fgSubtle, so each pair needs one value.
+        fg: {
+          DEFAULT: { value: "#18181b" },
+          muted: { value: "#71717a" },
+          subtle: { value: "#a1a1aa" },
+          error: { value: "{colors.danger}" },
+        },
         fgMuted: { value: "#71717a" },
         fgSubtle: { value: "#a1a1aa" },
         danger: { value: "#dc2626" },

@@ -11,7 +11,7 @@ test("uploads a photo the owner drops on 'Drop photos here'", async ({ page }) =
   try {
     await page.goto(`${WEB}/admin/events/${album.id}`, { waitUntil: "commit" });
     await page.getByText(/Drop photos here/).drop({ files: "tests/fixtures/media/parity.jpg" });
-    await expect(page.getByText("All 1 photos uploaded", { exact: true })).toBeVisible();
+    await expect(page.getByText("1 photo uploaded", { exact: true })).toBeVisible();
   } finally {
     await apiDeleteEvent(cookie, album.id);
   }

@@ -50,3 +50,9 @@ Using existing secret: {{ .Values.secrets.existingSecret }}
 WARNING: The chart created a Kubernetes Secret from values.
 For production, create the secret manually and set secrets.existingSecret.
 {{- end }}
+{{- if and (or .Values.ingress.enabled .Values.httpRoute.enabled) (not .Values.config.trustedProxies) }}
+
+---
+WARNING: config.trustedProxies is empty, so all guests share one set of request
+limits. Set it to the network your ingress controller or gateway connects from.
+{{- end }}

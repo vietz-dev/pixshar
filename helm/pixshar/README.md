@@ -29,6 +29,19 @@ helm install pixshar ./helm/pixshar \
 
 The web deployment runs the embedded migration and seed commands in an init container. The worker runs `pixshar:work`. Both need writable `/tmp`; the chart mounts an `emptyDir` for it. The ingress and HTTPRoute send both pages and API requests to the application service.
 
+### Client addresses and request limits
+
+Pixshar limits requests per client address and minute, such as five wrong gallery passwords and 120 gallery loads; the [main README](../../README.md#reverse-proxies-and-request-limits) lists them all. Requests reach the pods through your ingress controller or gateway, so until you name it, all guests share its address and one set of limits.
+
+Set `config.trustedProxies` to the addresses or networks those proxies connect from, usually the cluster's pod network. The chart passes it on as `PIXSHAR_TRUSTED_PROXIES`:
+
+```yaml
+config:
+  trustedProxies: "10.42.0.0/16"
+```
+
+Separate several entries with commas, and add any CDN or load balancer in front of the ingress. On the command line, escape the commas: `--set 'config.trustedProxies=10.42.0.0/16\,192.0.2.10'`. Use `"*"` only when nothing but the proxy can reach the application service. The controller itself must see the client's address; a `LoadBalancer` or `NodePort` service often needs `externalTrafficPolicy: Local` for that.
+
 ## Upgrading an existing installation
 
 Preserve the existing database, object keys, public origin, administrator credentials, `BETTER_AUTH_SECRET`, and `GALLERY_ENCRYPTION_KEY`. Supply a stable `APP_KEY`.

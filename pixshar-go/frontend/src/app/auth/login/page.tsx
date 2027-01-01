@@ -17,9 +17,11 @@ import {
   Stack,
   Text,
 } from "@chakra-ui/react";
+import { authError } from "@/lib/authErrorMessage";
 
 export default function LoginPage() {
   const t = useTranslations("auth.login");
+  const tErrors = useTranslations("auth.errors");
   const { hostedMode } = usePage<{ hostedMode?: boolean }>().props;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -49,20 +51,15 @@ export default function LoginPage() {
       });
 
       if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as {
-          code?: string;
-          message?: string;
-          error?: string;
-        };
-        if (data.code === "EMAIL_NOT_VERIFIED") {
-          setNeedsVerify(true);
-        }
-        throw new Error(data.message || data.error || t("loginFailed"));
+        const refusal = await authError(res, t("loginFailed"), tErrors);
+        setNeedsVerify(refusal.code === "EMAIL_NOT_VERIFIED");
+        setError(refusal.message);
+        return;
       }
 
       router.push("/admin");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("loginFailed"));
+    } catch {
+      setError(t("loginFailed"));
     } finally {
       setLoading(false);
     }
@@ -79,12 +76,12 @@ export default function LoginPage() {
         body: JSON.stringify({ email: email.trim() }),
       });
       if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { message?: string };
-        throw new Error(data.message || t("resendFailed"));
+        setError((await authError(res, t("resendFailed"), tErrors)).message);
+        return;
       }
       setResent(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("resendFailed"));
+    } catch {
+      setError(t("resendFailed"));
     } finally {
       setResending(false);
     }

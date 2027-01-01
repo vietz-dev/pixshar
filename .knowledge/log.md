@@ -3,6 +3,9 @@
 ## 2027-01-01
 * **Change**: Owners preview an album, including a draft, with their own session instead of the gallery password. Updated [admin API](/api/admin-api.md) and [frontend](/architecture/frontend.md).
 * **Change**: Suggested share links keep German letters readable and are never empty. Updated [events](/data-model/events.md).
+* **Change**: Refused guest requests carry `Retry-After`, and guest pages wait and load again by themselves. Access changes wake photo streams at once. A canceled rebuild is no longer announced to guests. Updated [gallery API](/api/gallery-api.md) and [backend](/architecture/backend.md).
+* **Change**: Album names are trimmed, and photo batches of 1,000 IDs are accepted. Updated [admin API](/api/admin-api.md).
+* **Change**: Pages translate API errors by status or code, and the theme keeps Chakra's nested color tokens. Updated [frontend](/architecture/frontend.md).
 
 ## 2026-12-30
 * **Change**: Guest upload starts are limited per gallery session, with a higher ceiling for the whole gallery. Updated [upload API](/api/upload-api.md).

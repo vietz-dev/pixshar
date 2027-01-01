@@ -46,6 +46,9 @@ import {
   type UploadBlock,
 } from "../../../../lib/uploadClient";
 
+// Deleting takes up to three storage calls per photo, and the server gives up on a request after 30 seconds.
+const PHOTOS_PER_REQUEST = 200;
+
 interface Photo {
   id: string;
   photographerName: string | null;
@@ -133,6 +136,7 @@ export default function EventDetailPage() {
   const [quotaRevision, setQuotaRevision] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
+  const [loadFailure, setLoadFailure] = useState<"missing" | "failed" | null>(null);
 
   const [error, setError] = useState("");
   const [uploadStatus, setUploadStatus] = useState({
@@ -204,7 +208,11 @@ export default function EventDetailPage() {
           router.push("/auth/login");
           return null;
         }
-        return res.ok ? ((await res.json()) as EventDetail) : null;
+        if (!res.ok) {
+          setLoadFailure(res.status === 404 ? "missing" : "failed");
+          return null;
+        }
+        return (await res.json()) as EventDetail;
       })
       .then((data) => {
         if (data) {
@@ -216,6 +224,7 @@ export default function EventDetailPage() {
         return data;
       })
       .catch(() => {
+        setLoadFailure("failed");
         setLoading(false);
         return null;
       });
@@ -560,16 +569,17 @@ export default function EventDetailPage() {
         body: JSON.stringify({ status: "READY" }),
       });
       if (!res.ok) {
-        throw new Error(await albumErrorMessage(res, t("publishFailed"), tFields));
+        toaster.create({
+          type: "error",
+          title: await albumErrorMessage(res, t("publishFailed"), tFields),
+        });
+        return;
       }
       const updated = (await res.json()) as Partial<EventDetail>;
       setEvent((prev) => (prev ? { ...prev, status: updated.status ?? "READY" } : prev));
       toaster.create({ type: "success", title: t("published") });
-    } catch (err) {
-      toaster.create({
-        type: "error",
-        title: err instanceof Error ? err.message : t("publishFailed"),
-      });
+    } catch {
+      toaster.create({ type: "error", title: t("publishFailed") });
     } finally {
       setPublishing(false);
     }
@@ -714,23 +724,33 @@ export default function EventDetailPage() {
     setTickedIds(new Set(filteredPhotos.map((p) => p.id)));
   }
 
+  async function sendPhotoBatches(method: "DELETE" | "PATCH", ids: string[], change?: object) {
+    for (let start = 0; start < ids.length; start += PHOTOS_PER_REQUEST) {
+      const res = await fetch(`/api/events/${id}/photos`, {
+        method,
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          photoIds: ids.slice(start, start + PHOTOS_PER_REQUEST),
+          ...change,
+        }),
+      });
+      if (!res.ok) throw new Error(`Photo batch refused with ${res.status}`);
+    }
+  }
+
   async function handleBulkDelete() {
     setBulkDeleting(true);
     const ids = [...selectedIds];
     try {
-      const res = await fetch(`/api/events/${id}/photos`, {
-        method: "DELETE",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ photoIds: ids }),
-      });
-      if (!res.ok) throw new Error();
+      await sendPhotoBatches("DELETE", ids);
       toaster.create({ type: "success", title: t("bulkDelete.success", { count: ids.length }) });
       exitSelection();
-      fetchEvent();
     } catch {
       toaster.create({ type: "error", title: t("bulkDelete.failed") });
     } finally {
+      // Earlier batches stay deleted when a later one fails.
+      fetchEvent();
       setBulkDeleting(false);
       setBulkDeleteOpen(false);
     }
@@ -742,13 +762,7 @@ export default function EventDetailPage() {
     const ids = [...selectedIds];
     const name = bulkRenameName;
     try {
-      const res = await fetch(`/api/events/${id}/photos`, {
-        method: "PATCH",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ photoIds: ids, photographerName: name }),
-      });
-      if (!res.ok) throw new Error();
+      await sendPhotoBatches("PATCH", ids, { photographerName: name });
       setEvent((prev) =>
         prev
           ? {
@@ -765,24 +779,78 @@ export default function EventDetailPage() {
       exitSelection();
     } catch {
       toaster.create({ type: "error", title: t("bulkRename.failed") });
+      fetchEvent();
     } finally {
       setBulkRenaming(false);
     }
   }
 
-  if (loading)
+  if (loading || (!event && !loadFailure))
     return (
       <Flex minH="100vh" bg="gray.50" align="center" justify="center" color="fgSubtle">
         {tCommon("loading")}
       </Flex>
     );
-  if (!event) return null;
+  if (!event)
+    return (
+      <Flex
+        as="main"
+        minH="100vh"
+        direction="column"
+        align="center"
+        justify="center"
+        gap="16px"
+        px="24px"
+        bg="gray.50"
+        textAlign="center"
+      >
+        <Box>
+          <Heading as="h1" fontSize="20px" fontWeight="600">
+            {loadFailure === "missing"
+              ? t("unavailable.missingTitle")
+              : t("unavailable.failedTitle")}
+          </Heading>
+          {loadFailure === "missing" && (
+            <Text fontSize="14px" color="fgMuted" mt="6px">
+              {t("unavailable.missingBody")}
+            </Text>
+          )}
+        </Box>
+        <Flex gap="9px" wrap="wrap" justify="center">
+          <Button
+            variant={loadFailure === "missing" ? "solid" : "outline"}
+            colorPalette={loadFailure === "missing" ? "accent" : undefined}
+            borderRadius="control"
+            onClick={() => router.push("/admin")}
+          >
+            {t("backToEvents")}
+          </Button>
+          {loadFailure === "failed" && (
+            <Button
+              colorPalette="accent"
+              borderRadius="control"
+              onClick={() => {
+                setLoading(true);
+                void fetchEvent();
+              }}
+            >
+              {tCommon("tryAgain")}
+            </Button>
+          )}
+        </Flex>
+      </Flex>
+    );
 
   const expired =
     event.accessState === "expired" ||
     (!!entitlement?.expiresAt && Date.parse(entitlement.expiresAt) <= now);
   const pending = event.accessState === "pending";
   const inactive = expired || pending;
+  // The status stream trails a finished upload, so a photo it has not counted yet is still on its way.
+  const awaitingPhotos =
+    uploadStatus.pending > 0 ||
+    (uploadStatus.total < event.photos.length &&
+      event.photos.some((p) => p.status === "PENDING" || p.status === "PROCESSING"));
   const quotaFull = !!entitlement && entitlement.usedOriginalBytes >= entitlement.originalBytes;
   const paymentHold = !!entitlement?.paymentHold;
   const uploadUnavailable = paymentHold || quotaFull || !!entitlement?.uploadBlocked;
@@ -1131,11 +1199,7 @@ export default function EventDetailPage() {
                 photoCount={processedPhotos.length}
                 archive={displayArchive}
                 emptyState={
-                  uploadStatus.pending > 0
-                    ? "processing"
-                    : uploadStatus.failed > 0
-                      ? "no-downloads"
-                      : "empty"
+                  awaitingPhotos ? "processing" : uploadStatus.failed > 0 ? "no-downloads" : "empty"
                 }
               />
               <Button
@@ -1975,6 +2039,7 @@ export default function EventDetailPage() {
             selectable={selectionMode}
             selectedIds={selectedIds}
             onToggleSelect={handleToggleSelect}
+            awaitingPhotos={awaitingPhotos}
           />
 
           {/* Lightbox */}

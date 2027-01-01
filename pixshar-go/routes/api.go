@@ -7,6 +7,9 @@ import (
 	"pixshar-go/pixshar"
 )
 
+// The framework's default of 1,000 fields counts the surrounding keys too, so it refuses a full batch of 1,000 photo IDs.
+var photoBatch = web.Limits{Body: 128 << 10, Fields: 1100}
+
 func API(r *routing.Router, _ *config.Config) {
 	r.Get("/health", pixshar.Health)
 	r.Post("/auth/sign-in/email", pixshar.SignIn)
@@ -68,8 +71,8 @@ func API(r *routing.Router, _ *config.Config) {
 	r.Get("/gallery/{slug}/photos/{photo}/download", pixshar.Guest(pixshar.PhotoDownload))
 	r.Get("/gallery/{slug}/photos/stream", pixshar.Guest(pixshar.PhotoStream)).Timeout(0)
 	r.Get("/upload/events/{id}/photos/status/stream", pixshar.OwnerActive(pixshar.PhotoStream)).Timeout(0)
-	r.Patch("/events/{id}/photos", pixshar.OwnerActive(pixshar.PhotoCredit))
-	r.Delete("/events/{id}/photos", pixshar.OwnerActive(pixshar.DeletePhotos))
+	r.Patch("/events/{id}/photos", pixshar.OwnerActive(pixshar.PhotoCredit)).Limits(photoBatch)
+	r.Delete("/events/{id}/photos", pixshar.OwnerActive(pixshar.DeletePhotos)).Limits(photoBatch)
 	r.Delete("/events/{id}/photos/{photo}", pixshar.OwnerActive(pixshar.DeletePhotos))
 	r.Post("/events/{id}/photos/retry", pixshar.OwnerActive(pixshar.RetryPhotos))
 	r.Get("/events/{id}/download", pixshar.OwnerActive(pixshar.OwnerArchives))

@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { Box, Button, chakra, Flex, Heading, Spinner, Stack, Tabs, Text } from "@chakra-ui/react";
+import { toaster } from "@/components/ui/toaster";
+import { type LoadRetry, loadRetry, useLoadRetry } from "@/lib/loadRetry";
 
 interface ArchivePart {
   index: number;
@@ -89,6 +91,8 @@ function CheckIcon({ done }: { done: boolean }) {
 
 export default function GalleryDownloadPage() {
   const t = useTranslations("gallery.downloadPage");
+  const tCommon = useTranslations("common");
+  const tView = useTranslations("gallery.view");
   const params = useParams();
   const router = useRouter();
   const { id: eventId, slug } = params;
@@ -99,6 +103,8 @@ export default function GalleryDownloadPage() {
 
   const [payload, setPayload] = useState<DownloadPayload | null>(null);
   const [error, setError] = useState("");
+  const [retry, setRetry] = useState<LoadRetry>(null);
+  const openedRef = useRef(false);
   // Which variant tab is active. Always lands on DISPLAY (Kompakt); only an
   // explicit user click ever changes this — SSE re-applies never touch it.
   const [quality, setQuality] = useState<Quality>("DISPLAY");
@@ -130,17 +136,24 @@ export default function GalleryDownloadPage() {
 
   const apply = useCallback(
     (data: DownloadPayload) => {
+      openedRef.current = true;
       setPayload(data);
       loadDownloadedState(data);
     },
     [loadDownloadedState],
   );
 
-  // Initial fetch (handles auth redirect + first paint).
-  useEffect(() => {
+  // Handles the auth redirect and first paint.
+  const load = useCallback(() => {
     fetch(archiveURL, { credentials: "include" })
       .then(async (res) => {
-        if (!eventId && (res.status === 401 || res.status === 403)) {
+        if (res.status === 429) {
+          setRetry(loadRetry(res));
+          return;
+        }
+        if (!eventId && [401, 403, 404].includes(res.status)) {
+          if (openedRef.current)
+            toaster.create({ type: "info", title: tView("enterPasswordAgain") });
           router.replace(`/gallery/${slug}`);
           return;
         }
@@ -148,7 +161,10 @@ export default function GalleryDownloadPage() {
         apply(await res.json());
       })
       .catch(() => setError(t("loadFailed")));
-  }, [archiveURL, eventId, slug, router, t, apply]);
+  }, [archiveURL, eventId, slug, router, t, tView, apply]);
+
+  useEffect(load, [load]);
+  useLoadRetry(retry, load);
 
   // Live updates: new parts appear + rebuilt parts flip status without a reload.
   // The stream emits the full both-variants payload; we re-apply it and the
@@ -162,9 +178,12 @@ export default function GalleryDownloadPage() {
         // ignore malformed frame
       }
     });
-    es.onerror = () => {};
+    es.onerror = () => {
+      // Dropped connections come back by themselves; a closed one was refused, as after a password change.
+      if (es.readyState === EventSource.CLOSED) load();
+    };
     return () => es.close();
-  }, [archiveURL, apply]);
+  }, [archiveURL, apply, load]);
 
   const markDownloaded = (q: Quality, partIndex: number, sig: string) => {
     try {
@@ -194,7 +213,7 @@ export default function GalleryDownloadPage() {
 
   // ---- Render states -------------------------------------------------------
 
-  if (error) {
+  if (error && !payload) {
     return (
       <Flex minH="100vh" direction="column" align="center" justify="center" p="24px" bg="bg">
         <Text color="danger" mb="16px">
@@ -208,8 +227,8 @@ export default function GalleryDownloadPage() {
   if (!payload) {
     return (
       <Flex minH="100vh" align="center" justify="center" bg="bg">
-        <Text color="fgMuted" fontSize="14px">
-          …
+        <Text as="output" color="fgMuted" fontSize="14px" px="24px" textAlign="center">
+          {retry ? tView("busy") : tCommon("loading")}
         </Text>
       </Flex>
     );

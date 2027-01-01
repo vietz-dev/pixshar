@@ -4,7 +4,13 @@
     "cancel": "Abbrechen",
     "delete": "Löschen",
     "close": "Schließen",
-    "anonymous": "Anonym"
+    "tryAgain": "Erneut versuchen",
+    "anonymous": "Anonym",
+    "errorPage": {
+      "notFound": "Seite nicht gefunden",
+      "failed": "Diese Seite konnte nicht geladen werden",
+      "home": "Zur Startseite"
+    }
   },
   "draftPolicy": {
     "back": "Zurück zu den Alben",
@@ -61,6 +67,7 @@
       "signIn": "Einloggen",
       "failedTitle": "Bestätigung fehlgeschlagen",
       "failedBody": "Dieser Bestätigungslink ist ungültig oder abgelaufen.",
+      "activationFailed": "Dein Konto konnte nicht aktiviert werden. Bitte versuche es erneut.",
       "requestNewLink": "Neuen Bestätigungslink anfordern",
       "retryCheck": "Erneut versuchen",
       "checkFailed": "Der Link konnte nicht geprüft werden. Bitte versuche es erneut.",
@@ -90,6 +97,14 @@
       "signIn": "Einloggen",
       "invalidLink": "Dieser Reset-Link fehlt oder ist ungültig.",
       "failed": "Passwort konnte nicht zurückgesetzt werden"
+    },
+    "errors": {
+      "invalidCredentials": "E-Mail oder Passwort ist falsch",
+      "emailNotVerified": "Bitte bestätige deine E-Mail-Adresse, bevor du dich einloggst",
+      "invalidEmail": "Gib eine gültige E-Mail-Adresse ein",
+      "passwordTooShort": "Wähle ein Passwort mit mindestens 8 Zeichen",
+      "passwordTooLong": "Wähle ein kürzeres Passwort",
+      "tooManyAttempts": "Zu viele Versuche. Bitte warte {seconds, plural, one {# Sekunde} other {# Sekunden}}."
     }
   },
   "admin": {
@@ -103,6 +118,7 @@
       "title": "Events",
       "eventCount": "{count, plural, one {# Event} other {# Events}} · {processing} in Bearbeitung",
       "newEvent": "Neues Event",
+      "tools": "Werkzeuge",
       "noEvents": "Noch keine Events — erstelle oben dein erstes.",
       "eventDate": "Event · {date}",
       "photos": "{count, plural, one {# Foto} other {# Fotos}}",
@@ -142,7 +158,9 @@
         "password": "Gib ein Galerie-Passwort ein."
       },
       "tooLong": "{field}: Verwende höchstens {maximum} Zeichen.",
-      "invalid": "{field}: Prüfe die Eingabe und versuche es erneut."
+      "invalid": "{field}: Prüfe die Eingabe und versuche es erneut.",
+      "slugTaken": "Dieser Freigabelink wird bereits verwendet. Wähle einen anderen.",
+      "expired": "Dieses Album ist abgelaufen."
     },
     "eventDetail": {
       "quota": {
@@ -180,6 +198,11 @@
         "checkoutError": "Die Zahlung ist vorübergehend nicht verfügbar. Versuche es später erneut."
       },
       "backToEvents": "Zurück zu Events",
+      "unavailable": {
+        "missingTitle": "Dieses Album gibt es nicht",
+        "missingBody": "Vielleicht wurde es gelöscht, oder die Adresse stimmt nicht.",
+        "failedTitle": "Dieses Album konnte nicht geladen werden"
+      },
       "preview": "Vorschau",
       "details": {
         "edit": "Details bearbeiten",
@@ -215,7 +238,7 @@
       "shareSaved": "Freigabelink aktualisiert",
       "shareFailed": "Freigabelink konnte nicht aktualisiert werden",
       "processing": {
-        "banner": "{processed} von {total} Fotos werden verarbeitet",
+        "banner": "{total, plural, one {# Foto wird verarbeitet} other {{processed, number} von # Fotos werden verarbeitet}}",
         "failed": "{count, plural, one {# Foto konnte nicht verarbeitet werden} other {# Fotos konnten nicht verarbeitet werden}}",
         "retrying": "Wird wiederholt…",
         "retryFailed": "Fehlgeschlagene wiederholen"
@@ -302,6 +325,19 @@
         "confirm": "Auswahl bestätigen",
         "error": "Die Auswahl konnte nicht bestätigt werden. Bitte aktualisiere den Zahlungsstatus und versuche es erneut."
       }
+    },
+    "tools": {
+      "title": "Werkzeuge",
+      "heading": "Unscharfe Vorschaubilder",
+      "description": "Gäste sehen eine unscharfe Vorschau, während ein Foto lädt. Neue Fotos bekommen sie automatisch, älteren Fotos fehlt sie vielleicht noch.",
+      "complete": "{total, plural, =0 {Es gibt noch keine Fotos.} one {Das einzige Foto hat seine Vorschau.} other {Alle # Fotos haben ihre Vorschau.}}",
+      "missing": "{missing, number} von {total, plural, one {# Foto} other {# Fotos}} ohne Vorschau.",
+      "progress": "{processed, number} von {total, plural, one {# Foto} other {# Fotos}} verarbeitet",
+      "start": "Vorschaubilder erstellen",
+      "running": "Vorschaubilder werden erstellt…",
+      "alreadyRunning": "Die Vorschaubilder werden bereits erstellt. Sieh in ein paar Minuten noch einmal nach.",
+      "incomplete": "Einige Vorschaubilder konnten nicht erstellt werden. Bitte versuche es erneut.",
+      "statusFailed": "Die Zahl der fehlenden Vorschaubilder konnte nicht geladen werden."
     }
   },
   "gallery": {
@@ -314,6 +350,8 @@
       "unlocking": "Wird entsperrt...",
       "unlock": "Galerie entsperren",
       "invalidPassword": "Falsches Passwort",
+      "tooManyAttempts": "Zu viele Versuche. Bitte warte {seconds, plural, one {# Sekunde} other {# Sekunden}}.",
+      "notAvailable": "Diese Galerie ist nicht verfügbar.",
       "unlockFailed": "Entsperren fehlgeschlagen",
       "poweredBy": "Powered by Pixshar"
     },
@@ -321,13 +359,15 @@
       "eventLabel": "Event",
       "descriptionFallback": "Eine private Fotosammlung",
       "photoCount": "{count, plural, one {# Foto} other {# Fotos}}",
-      "photoCountFiltered": "{filtered} von {total} Fotos",
+      "photoCountFiltered": "{filtered, number} von {total, plural, one {# Foto} other {# Fotos}}",
       "filterAll": "Alle",
       "uploadButton": "Fotos hochladen",
-      "layout": "Layout",
-      "masonry": "Mosaik",
-      "grid": "Raster",
+      "photoSize": "Fotogröße",
+      "photoSizeLarge": "Groß",
+      "photoSizeSmall": "Klein",
       "loadFailed": "Galerie konnte nicht geladen werden",
+      "busy": "Gerade öffnen viele Menschen diese Galerie. Sie öffnet sich innerhalb von etwa einer Minute von selbst.",
+      "enterPasswordAgain": "Bitte gib das Galerie-Passwort noch einmal ein.",
       "downloadButton": "Alle Fotos herunterladen",
       "processingUpload": "Dein Upload wird verarbeitet. Fotos erscheinen automatisch.",
       "failedUpload": "{count, plural, one {# hochgeladenes Foto konnte nicht verarbeitet werden} other {# hochgeladene Fotos konnten nicht verarbeitet werden}}"
@@ -387,14 +427,14 @@
     "tray": {
       "selectedTitle": "{count, plural, one {# Foto ausgewählt} other {# Fotos ausgewählt}}",
       "selectedSubtitle": "Bereit zum Hochladen.",
-      "uploadingTitle": "{done} von {total} Fotos werden hochgeladen",
+      "uploadingTitle": "{total, plural, one {# Foto wird hochgeladen} other {{done, number} von # Fotos werden hochgeladen}}",
       "waitingTitle": "Bitte warte einen Moment",
       "waitingSubtitle": "Gerade laufen zu viele Uploads. Deiner geht in {seconds, plural, one {# Sekunde} other {# Sekunden}} von selbst weiter.",
       "stoppingTitle": "Upload wird gestoppt…",
       "stoppedTitle": "Upload gestoppt",
       "stoppedSubtitle": "{done, number} hochgeladen, {notUploaded, number} nicht hochgeladen{skipped, plural, =0 {} other {, # bereits in der Galerie}}",
       "uploadedWithFailedTitle": "{done} hochgeladen · {failed} fehlgeschlagen",
-      "allUploadedTitle": "Alle {total} Fotos hochgeladen",
+      "allUploadedTitle": "{total, plural, one {# Foto hochgeladen} other {Alle # Fotos hochgeladen}}",
       "speedSubtitle": "{speed} MB/s · noch ca. {eta}",
       "retryNeededSubtitle": "Einige Fotos müssen erneut versucht werden.",
       "alreadyInGallerySubtitle": "{count, plural, one {# war bereits in der Galerie.} other {# waren bereits in der Galerie.}}",
@@ -450,9 +490,12 @@
       "settlesAt": "Bereit um",
       "zipping": "Fotos werden gezippt",
       "uploadingS3": "Wird auf S3 hochgeladen",
-      "photosZipped": "{processed} von {total} Fotos gezippt",
-      "uploadingArchive": "{total} Fotos gezippt — Archiv wird auf S3 hochgeladen",
-      "cancelConfirm": "Aktuellen Archivaufbau abbrechen?",
+      "photosZipped": "{processed, number} von {total, plural, one {# Foto} other {# Fotos}} gezippt",
+      "uploadingArchive": "{total, plural, one {# Foto} other {# Fotos}} gezippt — Archiv wird auf S3 hochgeladen",
+      "cancelTitle": "Erstellung abbrechen?",
+      "cancelConfirm": "Bereits fertige ZIP-Dateien können weiterhin heruntergeladen werden.",
+      "cancelKeep": "Weiter erstellen",
+      "cancelBuild": "Erstellung abbrechen",
       "statusNone": "Keines",
       "statusWaiting": "Wartend",
       "statusQueued": "In Warteschlange",
@@ -460,7 +503,10 @@
       "statusReady": "Bereit",
       "statusFailed": "Fehlgeschlagen",
       "statusCancelled": "Abgebrochen",
-      "heading": "Download-Archive",
+      "hintNone": "Es wurden noch keine ZIP-Dateien erstellt.",
+      "hintWaiting": "Startet, sobald keine Fotos mehr hochgeladen werden.",
+      "buildFailed": "Die letzte Erstellung ist fehlgeschlagen.",
+      "buildFailedRetrying": "Die letzte Erstellung ist fehlgeschlagen. Der nächste Versuch startet von selbst.",
       "variantKompakt": "Kompakt",
       "variantOriginal": "Original",
       "variantKompaktHint": "Komprimierte Bilder — klein & schnell",
@@ -480,6 +526,7 @@
     "selectPhoto": "Foto von {name} auswählen",
     "deletePhoto": "Foto löschen",
     "noPhotos": "Noch keine Fotos — lade welche hoch, um loszulegen.",
+    "processing": "Deine Fotos werden verarbeitet und erscheinen hier von selbst.",
     "statusProcessing": "Wird verarbeitet...",
     "statusFailed": "Fehlgeschlagen"
   }

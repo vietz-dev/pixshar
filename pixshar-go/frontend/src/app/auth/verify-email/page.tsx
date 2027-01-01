@@ -15,9 +15,11 @@ import {
   Stack,
   Text,
 } from "@chakra-ui/react";
+import { authError } from "@/lib/authErrorMessage";
 
 export default function VerifyEmailPage() {
   const t = useTranslations("auth.verifyEmail");
+  const tErrors = useTranslations("auth.errors");
   const token =
     typeof window !== "undefined"
       ? (new URLSearchParams(window.location.search).get("token") ?? "")
@@ -40,14 +42,10 @@ export default function VerifyEmailPage() {
     })
       .then(async (res) => {
         if (!res.ok) {
-          const data = (await res.json().catch(() => ({}))) as {
-            message?: string;
-            error?: string;
-            code?: string;
-          };
-          if (data.code === "INVALID_TOKEN") {
+          const refusal = await authError(res, t("checkFailed"), tErrors);
+          if (refusal.code === "INVALID_TOKEN") {
             setLinkInvalid(true);
-            setMessage(data.message || data.error || t("failedBody"));
+            setMessage(t("failedBody"));
             setStatus("error");
             return;
           }
@@ -80,19 +78,15 @@ export default function VerifyEmailPage() {
         body: JSON.stringify({ token, password }),
       });
       if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as {
-          message?: string;
-          error?: string;
-          code?: string;
-        };
-        if (data.code === "INVALID_TOKEN") {
-          setLinkInvalid(true);
-        }
-        throw new Error(data.message || data.error || t("failedBody"));
+        const refusal = await authError(res, t("activationFailed"), tErrors);
+        const expired = refusal.code === "INVALID_TOKEN";
+        setLinkInvalid(expired);
+        setMessage(expired ? t("failedBody") : refusal.message);
+        return;
       }
       setStatus("success");
-    } catch (err) {
-      setMessage(err instanceof Error ? err.message : t("failedBody"));
+    } catch {
+      setMessage(t("activationFailed"));
     } finally {
       setSubmitting(false);
     }

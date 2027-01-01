@@ -199,8 +199,8 @@ func archiveVariant(r *web.Request, id, quality string) (Object, error) {
 		if !validObjectKey(id, part.Key) {
 			return nil, errors.New("archive key outside event scope")
 		}
-		stale := part.Status == "STALE"
-		building = building || stale
+		// A cancelled or failed job leaves its parts stale with nothing rebuilding them.
+		stale := part.Status == "STALE" && building
 		size += part.Size
 		photoCount += part.PhotoCount
 		payload = append(payload, Object{"index": part.Index, "url": part.Key, "sizeBytes": part.Size, "photoCount": part.PhotoCount,
