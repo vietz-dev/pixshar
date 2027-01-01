@@ -61,7 +61,8 @@ test.describe("Approved payment holds preserve album exports", () => {
     expect(response.status).toBe(201);
     purchaseId = ((await response.json()) as { id: string }).id;
     if (!/^[a-z0-9]+$/.test(purchaseId)) throw new Error("Invalid purchase fixture");
-    sql(`UPDATE pixshar_album_purchase SET paid_at=now(),expires_at=now()+interval '90 days',
+    // The schema counts a term in 24-hour days; interval '90 days' would follow the database's clock changes.
+    sql(`UPDATE pixshar_album_purchase SET paid_at=now(),expires_at=now()+term_days*interval '24 hours',
       inventory_next_at=now()+interval '1 day' WHERE id='${purchaseId}'`);
   });
 

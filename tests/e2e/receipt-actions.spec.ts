@@ -86,7 +86,8 @@ test.describe("Approved owner receipt and support actions", () => {
       "mailto:support@example.com?subject=Pixshar%20album",
     );
 
-    sql(`UPDATE pixshar_album_purchase SET paid_at=now(),expires_at=now()+interval '90 days',payment_hold_reason='refunded' WHERE id='${purchaseId}';
+    // The schema counts a term in 24-hour days; interval '90 days' would follow the database's clock changes.
+    sql(`UPDATE pixshar_album_purchase SET paid_at=now(),expires_at=now()+term_days*interval '24 hours',payment_hold_reason='refunded' WHERE id='${purchaseId}';
       UPDATE pixshar_checkout_payment SET status='refunded',provider_payment_id='pi_test_${eventId}' WHERE id='payment${eventId}';
       INSERT INTO pixshar_album_activation(purchase_id,method,reference,activated_at)
       SELECT id,'stripe','pi_test_${eventId}',paid_at FROM pixshar_album_purchase WHERE id='${purchaseId}'`);
