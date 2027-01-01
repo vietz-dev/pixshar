@@ -141,8 +141,7 @@ export default function EventDetailPage() {
     total: 0,
   });
   const [retryingFailed, setRetryingFailed] = useState(false);
-  const [lbIndex, setLbIndex] = useState(0);
-  const [lbOpen, setLbOpen] = useState(false);
+  const [openPhotoId, setOpenPhotoId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [inviteCopied, setInviteCopied] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
@@ -1920,10 +1919,8 @@ export default function EventDetailPage() {
           <PhotoGrid
             photos={gridPhotos}
             layout="uniform"
-            onPhotoClick={(_, i) => {
-              if (selectionMode) return;
-              setLbIndex(i);
-              setLbOpen(true);
+            onPhotoClick={(photo) => {
+              if (!selectionMode) setOpenPhotoId(photo.id);
             }}
             onDelete={selectionMode ? undefined : (photoId) => setDeleteTarget(photoId)}
             selectable={selectionMode}
@@ -1932,7 +1929,7 @@ export default function EventDetailPage() {
           />
 
           {/* Lightbox */}
-          {lbOpen && (
+          {openPhotoId && (
             <Lightbox
               photos={filteredPhotos.map((p) => ({
                 id: p.id,
@@ -1940,12 +1937,9 @@ export default function EventDetailPage() {
                 photographerName: p.photographerName,
                 placeholderDataUrl: p.placeholderDataUrl ?? null,
               }))}
-              index={lbIndex}
-              onClose={() => setLbOpen(false)}
-              onNext={() => setLbIndex((i) => (i + 1) % filteredPhotos.length)}
-              onPrev={() =>
-                setLbIndex((i) => (i - 1 + filteredPhotos.length) % filteredPhotos.length)
-              }
+              photoId={openPhotoId}
+              onShow={setOpenPhotoId}
+              onClose={() => setOpenPhotoId(null)}
               onDownload={async (photoId) => {
                 const res = await fetch(`/api/events/${id}/photos/${photoId}/download`, {
                   credentials: "include",

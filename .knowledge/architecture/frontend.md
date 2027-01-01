@@ -3,7 +3,7 @@ type: Architecture
 title: Frontend
 description: React and Inertia pages styled with Chakra UI v3, embedded in the Go application.
 tags: [frontend, react, inertia, chakra-ui]
-timestamp: 2026-09-20T00:00:00Z
+timestamp: 2027-01-01T00:00:00Z
 ---
 
 # Technology
@@ -18,7 +18,7 @@ Chakra UI v3 and Emotion provide components, layout and styling. The theme defin
 
 # Live updates and routes
 
-The browser consumes server-sent events for photo and archive state. The principal routes are `/auth/login`, `/admin`, `/admin/events/new`, `/admin/events/{id}`, `/admin/events/{id}/download`, `/gallery/{slug}`, `/gallery/{slug}/view`, and `/gallery/{slug}/download`. Admin routes require a signed-in session. The ZIP chooser is shared, but its owner route and APIs require ownership of an active album, while the guest route uses a gallery cookie.
+The browser consumes server-sent events for photo and archive state. The full-size photo view identifies its photo by id, so photos that arrive or leave never swap the open one; a removed photo is replaced by a message while Next and Previous still lead to its neighbors. The principal routes are `/auth/login`, `/admin`, `/admin/events/new`, `/admin/events/{id}`, `/admin/events/{id}/download`, `/gallery/{slug}`, `/gallery/{slug}/view`, and `/gallery/{slug}/download`. Admin routes require a signed-in session. The ZIP chooser is shared, but its owner route and APIs require ownership of an active album, while the guest route uses a gallery cookie.
 
 # Storefront preview
 

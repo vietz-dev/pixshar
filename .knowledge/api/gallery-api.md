@@ -3,7 +3,7 @@ type: API
 title: Gallery API
 description: Guest gallery unlock, photo access, uploads and archive downloads.
 tags: [api, gallery, guests]
-timestamp: 2026-12-30T00:00:00Z
+timestamp: 2027-01-01T00:00:00Z
 ---
 
 # Gallery access
@@ -12,7 +12,7 @@ timestamp: 2026-12-30T00:00:00Z
 
 Each process allows five wrong passwords per minute per gallery and client address. In-flight checks temporarily reserve slots so simultaneous guesses cannot exceed that allowance; correct passwords release their slots. A separate ceiling of 120 unlock attempts per minute per client address across galleries bounds password hashing.
 
-`GET /api/gallery/{slug}` returns gallery metadata including `guestNameRequired`, processed photos with signed S3 URLs, and album-scoped `photoCounts` (`{ total, pending, processed, failed }`). `GET /api/gallery/{slug}/photos/stream` streams `photo-new` updates and album-scoped `photo-status` count snapshots from the shared per-album watcher (counts reflect the whole album, not only one guest's uploads). `GET /api/gallery/{slug}/photos/{photo}/download` provides a signed original-photo download.
+`GET /api/gallery/{slug}` returns gallery metadata including `guestNameRequired`, processed photos with signed S3 URLs, and album-scoped `photoCounts` (`{ total, pending, processed, failed }`). `GET /api/gallery/{slug}/photos/stream` streams `photo-new` updates, `photo-removed` updates (`{ ids }`, the photos an owner deleted) and album-scoped `photo-status` count snapshots from the shared per-album watcher (counts reflect the whole album, not only one guest's uploads). `GET /api/gallery/{slug}/photos/{photo}/download` provides a signed original-photo download, or `404` once the photo is deleted.
 
 # Uploads and archives
 

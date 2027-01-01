@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useCallback, useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useTranslations } from "next-intl";
 import { Box, Button, chakra, Dialog, Flex, HStack, Image, Portal, Text } from "@chakra-ui/react";
 
@@ -14,10 +14,10 @@ interface LightboxPhoto {
 
 interface LightboxProps {
   photos: LightboxPhoto[];
-  index: number;
+  /** An id missing from `photos` is a photo that was removed while it was open. */
+  photoId: string;
+  onShow: (photoId: string) => void;
   onClose: () => void;
-  onNext: () => void;
-  onPrev: () => void;
   onDownload?: (photoId: string) => Promise<string>;
   onDelete?: (photoId: string) => void;
 }
@@ -31,23 +31,38 @@ const overlayControl = {
 
 export default function Lightbox({
   photos,
-  index,
+  photoId,
+  onShow,
   onClose,
-  onNext,
-  onPrev,
   onDownload,
   onDelete,
 }: LightboxProps) {
   const t = useTranslations("lightbox");
   const tCommon = useTranslations("common");
-  const photo = photos[index];
-  const counter = `${index + 1} / ${photos.length}`;
+  const index = photos.findIndex((p) => p.id === photoId);
+  const photo = index < 0 ? undefined : photos[index];
   const [downloading, setDownloading] = useState(false);
   const [loadedUrl, setLoadedUrl] = useState<string>();
   const imgLoaded = loadedUrl === photo?.url;
   const touchStartX = useRef<number | null>(null);
 
   const swipeHandled = useRef(false);
+
+  // The last order that held the open photo, so that once it is removed Next and
+  // Previous still lead to the photos that stood beside it.
+  const order = useRef<string[]>([]);
+  useEffect(() => {
+    if (photos.some((p) => p.id === photoId)) order.current = photos.map((p) => p.id);
+  }, [photos, photoId]);
+
+  function step(direction: 1 | -1) {
+    const at = order.current.indexOf(photoId);
+    const others = [...order.current.slice(at + 1), ...order.current.slice(0, at)];
+    if (direction < 0) others.reverse();
+    const left = new Set(photos.map((p) => p.id));
+    const next = others.find((id) => left.has(id)) ?? photos[0]?.id;
+    if (next) onShow(next);
+  }
 
   function handleTouchStart(e: React.TouchEvent) {
     touchStartX.current = e.touches[0].clientX;
@@ -59,26 +74,21 @@ export default function Lightbox({
     const delta = e.changedTouches[0].clientX - touchStartX.current;
     if (Math.abs(delta) > 50) {
       swipeHandled.current = true;
-      if (delta < 0) onNext();
-      else onPrev();
+      step(delta < 0 ? 1 : -1);
     }
     touchStartX.current = null;
   }
 
   // Escape is handled by Dialog.Root; arrows stay on window so they work
   // regardless of which control inside the dialog holds focus.
-  const handleKey = useCallback(
-    (e: KeyboardEvent) => {
-      if (e.key === "ArrowRight") onNext();
-      else if (e.key === "ArrowLeft") onPrev();
-    },
-    [onNext, onPrev],
-  );
-
   useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "ArrowRight") step(1);
+      else if (e.key === "ArrowLeft") step(-1);
+    };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [handleKey]);
+  });
 
   async function handleDownload() {
     if (!onDownload || !photo) return;
@@ -94,8 +104,6 @@ export default function Lightbox({
       setDownloading(false);
     }
   }
-
-  if (!photo) return null;
 
   return (
     <Dialog.Root
@@ -135,10 +143,10 @@ export default function Lightbox({
               color="gray.200"
             >
               <Text fontSize="13.5px" fontFamily="mono" color="fgSubtle">
-                {counter}
+                {photo && `${index + 1} / ${photos.length}`}
               </Text>
               <HStack gap="10px">
-                {onDownload && (
+                {photo && onDownload && (
                   <Button
                     onClick={(e) => {
                       e.stopPropagation();
@@ -173,7 +181,7 @@ export default function Lightbox({
                     {downloading ? t("downloading") : t("download")}
                   </Button>
                 )}
-                {onDelete && (
+                {photo && onDelete && (
                   <Button
                     onClick={(e) => {
                       e.stopPropagation();
@@ -235,14 +243,14 @@ export default function Lightbox({
               aria-label={t("previous")}
               onClick={(e) => {
                 e.stopPropagation();
-                onPrev();
+                step(-1);
               }}
               position="absolute"
               left="18px"
               w="44px"
               h="44px"
               borderRadius="50%"
-              display="flex"
+              display={photos.length > 0 ? "flex" : "none"}
               alignItems="center"
               justifyContent="center"
               cursor="pointer"
@@ -276,7 +284,20 @@ export default function Lightbox({
               overflow="hidden"
               bg="fg"
             >
-              {photo.url ? (
+              {!photo ? (
+                // On a phone the arrows reach into this box, so the text wraps between them.
+                <Text
+                  as="output"
+                  display="block"
+                  px={{ base: "52px", md: "28px" }}
+                  py="24px"
+                  color="gray.200"
+                  textAlign="center"
+                  textWrap="balance"
+                >
+                  {t("removed")}
+                </Text>
+              ) : photo.url ? (
                 <Box position="relative" maxW="min(88vw, 1180px)" maxH="80vh">
                   {photo.placeholderDataUrl && !imgLoaded && (
                     <Image
@@ -328,33 +349,35 @@ export default function Lightbox({
                   </svg>
                 </Flex>
               )}
-              <Flex
-                position="absolute"
-                left="0"
-                right="0"
-                bottom="0"
-                p="16px"
-                bgImage="linear-gradient(0deg,rgba(0,0,0,.4),transparent)"
-                align="center"
-                gap="8px"
-              >
+              {photo && (
                 <Flex
-                  w="24px"
-                  h="24px"
-                  borderRadius="50%"
-                  bg="rgba(255,255,255,.25)"
+                  position="absolute"
+                  left="0"
+                  right="0"
+                  bottom="0"
+                  p="16px"
+                  bgImage="linear-gradient(0deg,rgba(0,0,0,.4),transparent)"
                   align="center"
-                  justify="center"
-                  fontSize="11px"
-                  fontWeight="600"
-                  color="white"
+                  gap="8px"
                 >
-                  {(photo.photographerName || tCommon("anonymous")).charAt(0).toUpperCase()}
+                  <Flex
+                    w="24px"
+                    h="24px"
+                    borderRadius="50%"
+                    bg="rgba(255,255,255,.25)"
+                    align="center"
+                    justify="center"
+                    fontSize="11px"
+                    fontWeight="600"
+                    color="white"
+                  >
+                    {(photo.photographerName || tCommon("anonymous")).charAt(0).toUpperCase()}
+                  </Flex>
+                  <Text fontSize="13px" color="rgba(255,255,255,.92)">
+                    {photo.photographerName || tCommon("anonymous")}
+                  </Text>
                 </Flex>
-                <Text fontSize="13px" color="rgba(255,255,255,.92)">
-                  {photo.photographerName || tCommon("anonymous")}
-                </Text>
-              </Flex>
+              )}
             </Box>
 
             {/* Next */}
@@ -363,14 +386,14 @@ export default function Lightbox({
               aria-label={t("next")}
               onClick={(e) => {
                 e.stopPropagation();
-                onNext();
+                step(1);
               }}
               position="absolute"
               right="18px"
               w="44px"
               h="44px"
               borderRadius="50%"
-              display="flex"
+              display={photos.length > 0 ? "flex" : "none"}
               alignItems="center"
               justifyContent="center"
               cursor="pointer"

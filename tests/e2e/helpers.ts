@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { type Page, type Response, expect } from "@playwright/test";
 
@@ -100,4 +101,62 @@ export async function apiCreateEvent(
 
 export async function apiDeleteEvent(cookie: string, id: string): Promise<void> {
   await fetch(`${API}/api/events/${id}`, { method: "DELETE", headers: { Cookie: cookie } });
+}
+
+/** Uploads one JPEG as the album's owner, waits until guests can see it and returns its id. */
+export async function apiAddPhoto(cookie: string, eventId: string, file: string): Promise<string> {
+  const photos = `${API}/api/upload/events/${eventId}/photos`;
+  const headers = { "Content-Type": "application/json", Cookie: cookie };
+  const bytes = await readFile(file);
+  const init = await fetch(`${photos}/init`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      files: [
+        {
+          fileName: "photo.jpg",
+          ext: "jpg",
+          contentType: "image/jpeg",
+          size: bytes.length,
+          fileHash: createHash("sha256").update(bytes).digest("hex"),
+        },
+      ],
+    }),
+  });
+  if (!init.ok) throw new Error(`apiAddPhoto init failed ${init.status}: ${await init.text()}`);
+  const [photo] = ((await init.json()) as { photos: { id: string; uploadUrl: string }[] }).photos;
+  const put = await fetch(photo.uploadUrl, {
+    method: "PUT",
+    headers: { "Content-Type": "image/jpeg" },
+    body: bytes,
+  });
+  if (!put.ok) throw new Error(`apiAddPhoto upload failed ${put.status}: ${await put.text()}`);
+  const complete = await fetch(`${photos}/complete`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ photoIds: [photo.id] }),
+  });
+  if (!complete.ok) throw new Error(`apiAddPhoto complete failed ${complete.status}`);
+  await expect
+    .poll(
+      async () => {
+        const status = await fetch(`${photos}/status`, { headers });
+        return ((await status.json()) as { pending: number }).pending;
+      },
+      { timeout: 20_000 },
+    )
+    .toBe(0);
+  return photo.id;
+}
+
+export async function apiDeletePhoto(
+  cookie: string,
+  eventId: string,
+  photoId: string,
+): Promise<void> {
+  const res = await fetch(`${API}/api/events/${eventId}/photos/${photoId}`, {
+    method: "DELETE",
+    headers: { Cookie: cookie },
+  });
+  if (!res.ok) throw new Error(`apiDeletePhoto failed ${res.status}: ${await res.text()}`);
 }

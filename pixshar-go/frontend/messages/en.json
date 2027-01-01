@@ -464,7 +464,8 @@
     "next": "Next photo",
     "download": "Download",
     "downloading": "Loading…",
-    "photoAlt": "Photo"
+    "photoAlt": "Photo",
+    "removed": "This photo was removed from the album."
   },
   "photoGrid": {
     "openPhoto": "Open photo by {name}",

@@ -250,6 +250,22 @@ func PhotoStream(r *web.Request, id string) *web.Response {
 			}
 			previous = maps.Clone(current)
 		}
+		present := make(map[string]bool, len(photos))
+		for _, photo := range photos {
+			present[photo["id"].(string)] = true
+		}
+		var removed []string
+		for key := range seen {
+			if !present[key] {
+				removed = append(removed, key)
+				delete(seen, key)
+			}
+		}
+		if removed != nil {
+			if err := send(web.Event{Name: "photo-removed", Data: Object{"ids": removed}}); err != nil {
+				return nil, err
+			}
+		}
 		for _, shared := range photos {
 			photo := maps.Clone(shared)
 			key := photo["id"].(string)
