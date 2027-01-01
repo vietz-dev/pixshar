@@ -41,7 +41,16 @@ export default function GalleryViewPage() {
   const tCommon = useTranslations("common");
   const params = useParams();
   const router = useRouter();
-  const slug = params.slug as string;
+  // The owner's Preview shows this page for an event id, using the owner session instead of a gallery cookie.
+  const { id: eventId, slug } = params;
+  const galleryURL = eventId ? `/api/events/${eventId}/preview` : `/api/gallery/${slug}`;
+  const photosURL = eventId ? `/api/events/${eventId}/photos` : `/api/gallery/${slug}/photos`;
+  const streamURL = eventId
+    ? `/api/upload/events/${eventId}/photos/status/stream`
+    : `${photosURL}/stream`;
+  const uploadURL = eventId
+    ? `/api/upload/events/${eventId}/photos`
+    : `/api/gallery/${slug}/upload`;
   const [gallery, setGallery] = useState<GalleryData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -81,7 +90,7 @@ export default function GalleryViewPage() {
       } catch {
         // ignore sessionStorage errors
       }
-      fetch(`/api/gallery/${slug}`, { credentials: "include" })
+      fetch(galleryURL, { credentials: "include" })
         .then((res) => {
           if (revokedRef.current) return null;
           if (res.status === 401 || res.status === 403 || res.status === 404) {
@@ -92,7 +101,9 @@ export default function GalleryViewPage() {
             setGallery(null);
             setPhotoCounts({ total: 0, pending: 0, processed: 0, failed: 0 });
             setLoading(false);
-            router.replace(`/gallery/${slug}`);
+            router.replace(
+              !eventId ? `/gallery/${slug}` : res.status === 401 ? "/auth/login" : "/admin",
+            );
             return null;
           }
           if (!res.ok) throw new Error(t("loadFailed"));
@@ -137,7 +148,7 @@ export default function GalleryViewPage() {
           setLoading(false);
         });
     },
-    [slug, t, cacheKey, router],
+    [slug, eventId, galleryURL, t, cacheKey, router],
   );
 
   useEffect(() => {
@@ -168,7 +179,7 @@ export default function GalleryViewPage() {
   const galleryLoaded = !!gallery;
   useEffect(() => {
     if (!galleryLoaded || revokedRef.current) return;
-    const es = new EventSource(`/api/gallery/${slug}/photos/stream`, { withCredentials: true });
+    const es = new EventSource(streamURL, { withCredentials: true });
     // Reconcile on connect and reconnect so photos processed during a gap are never missed.
     es.addEventListener("open", () => {
       fetchGallery(true);
@@ -212,10 +223,10 @@ export default function GalleryViewPage() {
       fetchGallery(true);
     });
     return () => es.close();
-  }, [slug, galleryLoaded, fetchGallery, removePhotos]);
+  }, [streamURL, galleryLoaded, fetchGallery, removePhotos]);
 
   useEffect(() => {
-    if (!uploadModalOpen) return;
+    if (!uploadModalOpen || !slug) return;
     let active = true;
     let timer: number;
     let controller: AbortController;
@@ -435,7 +446,8 @@ export default function GalleryViewPage() {
           </Text>
           <HStack gap="10px">
             <DownloadButton
-              slug={slug}
+              slug={gallery.slug}
+              eventId={eventId}
               photoCount={processedPhotos.length}
               emptyState={
                 photoCounts.pending > 0
@@ -574,7 +586,7 @@ export default function GalleryViewPage() {
           onShow={setOpenPhotoId}
           onClose={() => setOpenPhotoId(null)}
           onDownload={async (photoId) => {
-            const res = await fetch(`/api/gallery/${slug}/photos/${photoId}/download`, {
+            const res = await fetch(`${photosURL}/${photoId}/download`, {
               credentials: "include",
             });
             // The live feed can lag or be down, so the refusal itself also removes the photo.
@@ -590,7 +602,7 @@ export default function GalleryViewPage() {
       {uploadModalOpen && (
         <UploadModal
           galleryName={gallery.name}
-          slug={slug}
+          uploadURL={uploadURL}
           nameRequired={gallery.guestNameRequired}
           getPolicyVersion={() => policySeqRef.current}
           onNameRequired={(version) => {

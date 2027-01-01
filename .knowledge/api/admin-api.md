@@ -22,6 +22,9 @@ Creates a new event owned by the signed-in user. `status` defaults to `READY` an
 ## GET /api/events/:id
 Returns owner-scoped event details. Active albums include photos with presigned URLs; pending and expired paid albums return no photos and report `accessState`, with the expired gallery password omitted. Archive status is a separate endpoint.
 
+## GET /api/events/:id/preview
+Returns an active album in the shape guests receive from `GET /api/gallery/{slug}`, including for a `DRAFT`. It needs the owner session and no gallery cookie. The page at `/admin/events/:id/preview` uses it together with the owner's photo stream, upload and download endpoints, so previewing neither asks for the gallery password nor opens a draft to guests.
+
 ## PATCH /api/events/:id
 **Body:** `{ name?, slug?, description?, status?, password?, guestNameRequired? }`
 

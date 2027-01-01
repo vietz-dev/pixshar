@@ -14,6 +14,7 @@ import {
   Text,
 } from "@chakra-ui/react";
 import AlertDialog from "./AlertDialog";
+import type { DownloadState } from "./DownloadButton";
 
 type Quality = "DISPLAY" | "ORIGINAL";
 
@@ -56,7 +57,13 @@ const actionBase = {
   transition: "background .15s",
 } as const;
 
-export default function DownloadPanel({ eventId, slug: _slug }: { eventId: string; slug: string }) {
+export default function DownloadPanel({
+  eventId,
+  onDisplayArchive,
+}: {
+  eventId: string;
+  onDisplayArchive: (state: DownloadState) => void;
+}) {
   const t = useTranslations("download.panel");
   return (
     <Box mb="16px">
@@ -66,6 +73,7 @@ export default function DownloadPanel({ eventId, slug: _slug }: { eventId: strin
       <VariantPanel
         eventId={eventId}
         quality="DISPLAY"
+        onState={onDisplayArchive}
         label={t("variantKompakt")}
         hint={t("variantKompaktHint")}
       />
@@ -82,11 +90,13 @@ export default function DownloadPanel({ eventId, slug: _slug }: { eventId: strin
 function VariantPanel({
   eventId,
   quality,
+  onState,
   label,
   hint,
 }: {
   eventId: string;
   quality: Quality;
+  onState?: (state: DownloadState) => void;
   label: string;
   hint: string;
 }) {
@@ -112,7 +122,9 @@ function VariantPanel({
       withCredentials: true,
     });
     es.addEventListener("download-status", (e) => {
-      setState(JSON.parse(e.data));
+      const data = JSON.parse(e.data);
+      setState(data);
+      onState?.(data);
       setLoading(false);
     });
     // Don't close on error — let EventSource auto-reconnect after a transient
@@ -121,7 +133,7 @@ function VariantPanel({
       setLoading(false);
     };
     return () => es.close();
-  }, [eventId, quality]);
+  }, [eventId, quality, onState]);
 
   async function handleBuildNow() {
     setActionLoading("buildNow");

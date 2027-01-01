@@ -181,6 +181,13 @@
       },
       "backToEvents": "Zurück zu Events",
       "preview": "Vorschau",
+      "details": {
+        "edit": "Details bearbeiten",
+        "save": "Speichern",
+        "saving": "Wird gespeichert…",
+        "saved": "Albumdetails gespeichert",
+        "failed": "Albumdetails konnten nicht gespeichert werden"
+      },
       "shareGallery": "Galerie teilen",
       "copied": "Kopiert!",
       "copyLink": "Link kopieren",
@@ -201,6 +208,7 @@
       "published": "Album veröffentlicht",
       "publishFailed": "Album konnte nicht veröffentlicht werden",
       "editShare": "Link bearbeiten",
+      "editShareWarning": "Sobald du speicherst, funktionieren der alte Link und bereits gedruckte QR-Codes nicht mehr. Teile danach den neuen Link und drucke den QR-Code neu.",
       "editShareLabel": "Freigabelink-Slug",
       "saveShare": "Link speichern",
       "savingShare": "Wird gespeichert...",

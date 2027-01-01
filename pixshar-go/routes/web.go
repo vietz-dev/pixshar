@@ -26,6 +26,7 @@ func Web(r *routing.Router, _ *config.Config) {
 	r.Get("/admin/events/{id}/download", pixshar.OwnerActive(func(r *web.Request, id string) *web.Response {
 		return inertia.Render("Downloads", inertia.Props{"routeParams": pixshar.Object{"id": id}})
 	}))
+	r.Get("/admin/events/{id}/preview", page("Gallery", "id"))
 	r.Get("/gallery/{slug}", page("GalleryGate", "slug"))
 	r.Get("/gallery/{slug}/view", page("Gallery", "slug"))
 	r.Get("/gallery/{slug}/download", page("Downloads", "slug"))

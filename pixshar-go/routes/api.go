@@ -50,6 +50,7 @@ func API(r *routing.Router, _ *config.Config) {
 	r.Get("/events", pixshar.Admin(pixshar.Events))
 	r.Post("/events", pixshar.Admin(pixshar.CreateEvent))
 	r.Get("/events/{id}", pixshar.Owner(pixshar.EventDetail))
+	r.Get("/events/{id}/preview", pixshar.OwnerActive(pixshar.Gallery))
 	r.Patch("/events/{id}", pixshar.OwnerMutable(pixshar.UpdateEvent))
 	r.Get("/events/{id}/qr", pixshar.OwnerMutable(pixshar.EventQR))
 	r.Delete("/events/{id}", pixshar.Owner(pixshar.DeleteEvent))
