@@ -69,6 +69,8 @@ When switching from the legacy runtime, back up PostgreSQL and the bucket and ve
 
 For a switch from the legacy runtime, the existing database must already have all eight legacy migrations. The Go migration initializes an empty database and adds native worker columns, but does not apply missing historical migrations to a partial legacy schema. It accepts the existing Prisma-style `?schema=public` database URL; other schema names are not supported. Review the [Helm chart](helm/pixshar/README.md) before upgrading: the application now uses one image and one web service, while the worker runs the same image with a different command. An existing Go installation also needs the [first metering upgrade procedure](docs/usage-monitoring.md#first-metering-upgrade) before its initial usage snapshot.
 
+Existing MinIO or Silo buckets may retain legacy anonymous photo access. Follow the [operator privacy cutover and disposable rehearsal](docs/minio-privacy-cutover.md) before treating an existing bucket as private.
+
 ## Checks
 
 After installing frontend dependencies, run `npm --prefix pixshar-go/frontend run types:check` to check frontend TypeScript without starting the app or building assets.
