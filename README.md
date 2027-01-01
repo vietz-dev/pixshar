@@ -43,6 +43,8 @@ When switching from the legacy runtime, back up PostgreSQL and the bucket and ve
 
 For a switch from the legacy runtime, the existing database must already have all eight legacy migrations. The Go migration initializes an empty database and adds native worker columns, but does not apply missing historical migrations to a partial legacy schema. It accepts the existing Prisma-style `?schema=public` database URL; other schema names are not supported. Review the [Helm chart](helm/pixshar/README.md) before upgrading: the application now uses one image and one web service, while the worker runs the same image with a different command. An existing Go installation also needs the [first metering upgrade procedure](docs/usage-monitoring.md#first-metering-upgrade) before its initial usage snapshot.
 
+Existing MinIO or Silo buckets may retain legacy anonymous photo access. Follow the [operator privacy cutover and disposable rehearsal](docs/minio-privacy-cutover.md) before treating an existing bucket as private.
+
 ## Checks
 
 The CI workflow checks lint and formatting, builds the frontend and Go binary, runs Go vet and race tests, exercises the API and browser suites against disposable PostgreSQL and S3-compatible services, builds the image, and renders the Helm chart. The original 79 checks now comprise 73 API cases and six Go archive-planner checks, including the 2 GiB boundary with 2,000 real-photo objects. It also checks large-photo processing with a 512 MiB worker limit. See the [CI and Fly guide](docs/ci-fly.md) for the shared gate commands and local fallback.
