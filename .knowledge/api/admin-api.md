@@ -39,6 +39,12 @@ Deletes the event and its photo and archive rows. Storage cleanup is scheduled a
 ## PATCH and DELETE /api/events/:id/photos
 **Body:** `{ photoIds, photographerName? }` with up to 1,000 IDs; IDs outside the album are skipped. `PATCH` sets or clears the photographer and returns `updated`; `DELETE` returns `deleted`. The owner page sends 200 photos at a time, so that deleting many stored files stays within the 30-second request limit.
 
+## DELETE /api/events/:id/photos/failed
+Owner-scoped. Deletes every photo whose status is `FAILED` when the request runs, schedules its storage cleanup and returns `{ success, deleted }`. Photos being uploaded again are left alone.
+
+## POST /api/events/:id/photos/retry
+Owner-scoped. Requeues failed photos that were stored before signed uploads had their own staging key, and returns `{ success, requeued }`. Photos uploaded since then cannot be retried and count as zero; remove and upload them again.
+
 # Paid album entitlements
 
 `GET /api/album-offers` publishes the versioned gross-EUR catalogue. `POST /api/events/:id/purchase` creates an owner-scoped immutable offer snapshot or returns the same snapshot on retry. `GET /api/events/:id/entitlement` returns that snapshot, the paid and expiry times, current original-byte reservations, the storage reconciliation hold and a `paymentHold` flag. Payment holds stop new uploads but leave existing media and exports available until expiry; pending or expired purchases cannot access media.
@@ -52,7 +58,7 @@ Manual verified-payment attestation is disabled unless both paid albums and manu
 # Processing Status & SSE
 
 ## GET /api/upload/events/:id/photos/status
-Returns current counts: `{ total, pending, processed, failed }`. Used for the admin progress bar.
+Returns current counts: `{ total, pending, processed, failed }`, without reservations whose file has not arrived. Used for the admin progress bar.
 
 ## GET /api/upload/events/:id/photos/status/stream
 The SSE stream reports photo processing status; a separate archive stream reports archive build status. Each Go web process shares a photo watcher per active gallery; archive status still polls per stream.

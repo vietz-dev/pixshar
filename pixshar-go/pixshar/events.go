@@ -19,7 +19,7 @@ import (
 const eventJSON = `to_jsonb(event)-ARRAY['passwordHash','native_gallery_password_version','native_entitlement_required']||jsonb_build_object(
     'createdAt',to_char("createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'updatedAt',to_char("updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
-const photoJSON = `to_jsonb(photo)-ARRAY['native_ready_at','native_claim','native_lease_until','native_expected_size','native_put_expires_at','native_upload_key','native_probe_at',
+const photoJSON = `to_jsonb(photo)-ARRAY['native_ready_at','native_claim','native_lease_until','native_expected_size','native_put_expires_at','native_upload_key','native_probe_at','native_received_at',
     'native_upload_id','native_upload_position','native_file_name','native_original_format']||
     jsonb_build_object(` + photoPlaceJSON + `,
     'updatedAt',to_char("updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
@@ -32,7 +32,7 @@ func Events(r *web.Request, admin adminSession) *web.Response {
 		return response
 	}
 	values, err := objects(r, `SELECT `+eventJSON+`||jsonb_build_object('_count',jsonb_build_object('photos',
-        (SELECT count(*) FROM photo WHERE "eventId"=event.id)), 'accessState', CASE
+        (SELECT count(*) FROM photo WHERE "eventId"=event.id AND `+receivedPhoto+`)), 'accessState', CASE
         WHEN NOT event.native_entitlement_required THEN NULL
         WHEN EXISTS (SELECT 1 FROM pixshar_album_purchase p WHERE p.event_id=event.id AND p.paid_at IS NOT NULL AND p.expires_at>clock_timestamp()) THEN NULL
         WHEN EXISTS (SELECT 1 FROM pixshar_album_purchase p WHERE p.event_id=event.id AND p.paid_at IS NOT NULL) THEN 'expired'
@@ -419,7 +419,7 @@ func Gallery(r *web.Request, id string) *web.Response {
 }
 
 func photosWithURLs(r *web.Request, id string, guest bool) ([]Object, error) {
-	query := `SELECT ` + photoJSON + ` FROM photo WHERE "eventId"=$1 ORDER BY ` + albumPhotoOrder
+	query := `SELECT ` + photoJSON + ` FROM photo WHERE "eventId"=$1 AND ` + receivedPhoto + ` ORDER BY ` + albumPhotoOrder
 	if guest {
 		query = `SELECT jsonb_build_object('id',id,'photographerName',"photographerName",'status',status,
         'placeholderDataUrl',"placeholderDataUrl",'thumbKey',"thumbKey",'displayKey',"displayKey",` + photoPlaceJSON + `)

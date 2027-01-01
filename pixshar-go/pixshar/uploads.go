@@ -160,6 +160,7 @@ var (
 	uploadScope       = uploadProblem{409, "Original has invalid object scope"}
 	uploadMetadata    = uploadProblem{409, "Existing upload has different metadata"}
 	uploadSize        = uploadProblem{409, "Original was not uploaded with the expected size"}
+	uploadUnsent      = uploadProblem{409, "Original was not uploaded"}
 	uploadHash        = uploadProblem{409, "Original was not uploaded with the expected SHA-256"}
 )
 
@@ -339,6 +340,7 @@ func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, ph
 		native_probe_at=now()+interval '30 seconds',"updatedAt"=now(),
 		attempts=CASE WHEN status='FAILED' THEN 0 ELSE attempts END,
 		"lastError"=CASE WHEN status='FAILED' THEN NULL ELSE "lastError" END,
+		native_received_at=CASE WHEN status='FAILED' THEN NULL ELSE native_received_at END,
 		native_ready_at=NULL,native_claim=NULL,native_lease_until=NULL,status='PENDING'
 		WHERE id=$1`, p.ID, file.Size, staging)
 	if err != nil {
@@ -592,7 +594,10 @@ func (a *App) completeBatch(ctx context.Context, event string, ids []string, gue
 			return nil
 		}
 		if guest == "" {
-			_, err := tx.Exec(ctx, `UPDATE photo SET native_probe_at=now() WHERE id=ANY($1)`, pendingIDs)
+			_, err := tx.Exec(ctx, `UPDATE photo SET native_probe_at=now(),native_received_at=now() WHERE id=ANY($1)`, pendingIDs)
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE photo SET native_received_at=now() WHERE id=ANY($1)`, pendingIDs); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE pixshar_guest_upload SET probe_at=now()
@@ -699,7 +704,7 @@ func (a *App) verifyUpload(ctx context.Context, p uploadCompletion, guest bool) 
 	}
 	obj, err := a.S3.GetObject(ctx, &s3.GetObjectInput{Bucket: &a.Bucket, Key: &p.Key})
 	if isMissingObject(err) {
-		return uploadSize
+		return uploadUnsent
 	}
 	if err != nil {
 		return err
@@ -728,11 +733,18 @@ func (a *App) verifyUpload(ctx context.Context, p uploadCompletion, guest bool) 
 	return nil
 }
 
-func counts(r *web.Request, id string) (Object, error) {
-	return object(r, `SELECT jsonb_build_object('total',count(*),
+// A reservation whose file never arrived is not a photo yet: nobody else is told about it.
+// Rows without an upload key predate reservations and always have an original.
+const receivedPhoto = `NOT (status='PENDING' AND native_upload_key IS NOT NULL
+        AND native_ready_at IS NULL AND native_received_at IS NULL)`
+
+const photoCounts = `SELECT jsonb_build_object('total',count(*),
         'pending',count(*) FILTER(WHERE status IN ('PENDING','PROCESSING')),
         'processed',count(*) FILTER(WHERE status='PROCESSED'),'failed',count(*) FILTER(WHERE status='FAILED'))
-        FROM photo WHERE "eventId"=$1`, id)
+        FROM photo WHERE "eventId"=$1 AND ` + receivedPhoto
+
+func counts(r *web.Request, id string) (Object, error) {
+	return object(r, photoCounts, id)
 }
 
 func GuestUploadPolicy(r *web.Request, id string) *web.Response {

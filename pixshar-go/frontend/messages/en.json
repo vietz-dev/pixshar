@@ -241,7 +241,15 @@
         "banner": "{total, plural, one {Processing # photo} other {Processing {processed, number} of # photos}}",
         "failed": "{count, plural, one {# photo failed to process} other {# photos failed to process}}",
         "retrying": "Retrying…",
-        "retryFailed": "Retry failed"
+        "retryFailed": "Retry failed",
+        "retryImpossible": "These photos can’t be retried. Remove them, then upload them again.",
+        "retryError": "The photos could not be retried. Please try again.",
+        "remove": "Remove",
+        "removing": "Removing…",
+        "removeTitle": "{count, plural, one {Remove # failed photo?} other {Remove # failed photos?}}",
+        "removeDescription": "Their files are deleted from this album. You can upload them again.",
+        "removed": "{count, plural, one {# failed photo removed} other {# failed photos removed}}",
+        "removeError": "The failed photos could not be removed. Please try again."
       },
       "upload": {
         "dropzoneMain": "Drop photos here, or",
@@ -435,7 +443,8 @@
       "stoppedSubtitle": "{done, number} uploaded, {notUploaded, number} not uploaded{skipped, plural, =0 {} other {, # already in gallery}}",
       "uploadedWithFailedTitle": "{done} uploaded · {failed} failed",
       "allUploadedTitle": "{total, plural, one {# photo uploaded} other {All # photos uploaded}}",
-      "speedSubtitle": "{speed} MB/s · about {eta} left",
+      "timeLeft": "About {time} left at {speed}",
+      "estimating": "Estimating time left",
       "retryNeededSubtitle": "A few photos need another try.",
       "alreadyInGallerySubtitle": "{count, plural, one {# was already in gallery.} other {# were already in gallery.}}",
       "addedNowSubtitle": "Added to gallery just now.",
@@ -455,6 +464,16 @@
       "statusQueued": "Queued",
       "overflow": "+ {count} more in this upload",
       "skippedNote": " · {count} already uploaded"
+    },
+    "leave": {
+      "title": "Stop the upload?",
+      "description": "Photos that haven’t been sent yet won’t be uploaded.",
+      "keep": "Keep uploading",
+      "stop": "Stop upload"
+    },
+    "refused": {
+      "type": "Not added: {names}{more, plural, =0 {} other { and # more}}. Only photos can be uploaded, as JPEG, PNG, WebP or HEIC.",
+      "size": "Not added: {names}{more, plural, =0 {} other { and # more}}. Each photo can be up to 50 MB."
     }
   },
   "download": {

@@ -1,7 +1,7 @@
 // Client side of the direct-to-S3 presigned upload + dedup flow.
 //
 // Pipeline per batch:
-//   1. SHA-256 each file in the browser (dedup key) + validate size/type.
+//   1. SHA-256 each file in the browser (dedup key).
 //   2. POST {initUrl} with the file metadata → server dedups and returns a
 //      presigned PUT URL for every file that still needs uploading.
 //   3. PUT the bytes straight to S3 (never through the API), with progress.
@@ -62,6 +62,8 @@ export interface PresignedUploadOptions {
   completeUrl: string;
   photographerName?: string;
   onStatus: (uid: string, status: ItemStatus, progress?: number) => void;
+  /** Bytes sent since the last call; a file's first call reports 0 as its transfer starts. */
+  onSent: (bytes: number) => void;
   /** Seconds until a refused upload start is tried again; 0 once the wait is over. */
   onWait: (seconds: number) => void;
   shouldAbort?: () => boolean;
@@ -82,12 +84,16 @@ export function fileContentType(file: File): string {
   return MIME_BY_EXT[fileExt(file)] || "image/jpeg";
 }
 
-export function validateFile(file: File): string | null {
-  if (file.size > MAX_FILE_SIZE) return `"${file.name}" exceeds the 50MB limit`;
-  if (file.type && !ALLOWED_MIME.has(file.type)) {
-    return `"${file.name}" is not a supported image type`;
-  }
-  return null;
+export type FileRefusal = "type" | "size";
+
+/** Why a chosen file cannot be uploaded. Callers ask before it enters their queue. */
+export function fileRefusal(file: File): FileRefusal | null {
+  // Some systems report no type for HEIC, so its extension has to do.
+  const isPhoto = file.type
+    ? ALLOWED_MIME.has(file.type)
+    : Object.hasOwn(MIME_BY_EXT, fileExt(file));
+  if (!isPhoto) return "type";
+  return file.size > MAX_FILE_SIZE ? "size" : null;
 }
 
 export async function sha256HexFile(file: File): Promise<string> {
@@ -129,16 +135,14 @@ function putToS3(
   uploadUrl: string,
   contentType: string,
   singleUse: boolean,
-  onProgress: (pct: number) => void,
+  onProgress: (loaded: number) => void,
 ): Promise<number> {
   return new Promise((resolve) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", uploadUrl);
     xhr.setRequestHeader("Content-Type", contentType);
     if (singleUse) xhr.setRequestHeader("If-None-Match", "*");
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
-    };
+    xhr.upload.onprogress = (e) => onProgress(e.loaded);
     xhr.onloadend = () => resolve(xhr.status);
     xhr.send(file);
   });
@@ -156,7 +160,8 @@ interface InitResult {
 }
 
 export async function presignedUpload(opts: PresignedUploadOptions): Promise<void> {
-  const { items, initUrl, completeUrl, photographerName, onStatus, onWait, shouldAbort } = opts;
+  const { items, initUrl, completeUrl, photographerName, onStatus, onSent, onWait, shouldAbort } =
+    opts;
   const batchSize = opts.batchSize ?? 4;
   if (items.length === 0) return;
 
@@ -171,34 +176,19 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
     if (!uploadIds.has(file)) uploadIds.set(file, newUploadId);
   }
 
-  // 1. Validate + hash (bounded concurrency). Build metadata aligned with items.
-  const metas = await mapPool(items, batchSize, async (it) => {
-    const err = validateFile(it.file);
-    if (err) {
-      onStatus(it.uid, "error");
-      return null;
-    }
-    const contentType = fileContentType(it.file);
-    return {
+  // 1. Hash (bounded concurrency).
+  const hashed = await mapPool(items, batchSize, async (it) => ({
+    it,
+    meta: {
       fileName: it.file.name,
       ext: fileExt(it.file),
-      contentType,
+      contentType: fileContentType(it.file),
       size: it.file.size,
       fileHash: await sha256HexFile(it.file),
-    };
-  });
+    },
+  }));
 
-  // Only files that passed validation go to the server (index-aligned subset).
-  const valid = items
-    .map((it, i) => ({ it, meta: metas[i] }))
-    .filter(
-      (x): x is { it: UploadFileItem; meta: NonNullable<(typeof metas)[number]> } =>
-        x.meta !== null,
-    );
-
-  if (valid.length === 0) return;
-
-  for (let rest = valid; rest.length > 0 && !shouldAbort?.();) {
+  for (let rest = hashed; rest.length > 0 && !shouldAbort?.();) {
     const uploadId = uploadIds.get(rest[0].it.file);
     const batch = new Set(
       rest.filter(({ it }) => uploadIds.get(it.file) === uploadId).slice(0, 200),
@@ -218,7 +208,7 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
     onWait(0);
   }
 
-  async function reserve(validBatch: typeof valid) {
+  async function reserve(batch: typeof hashed) {
     // 2. Init — server dedups and returns URLs for the files that need uploading.
     const init = () =>
       fetch(initUrl, {
@@ -226,8 +216,8 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
         credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          files: validBatch.map((v) => v.meta),
-          uploadId: uploadIds.get(validBatch[0].it.file),
+          files: batch.map((v) => v.meta),
+          uploadId: uploadIds.get(batch[0].it.file),
           ...(photographerName ? { photographerName } : {}),
         }),
       });
@@ -245,7 +235,7 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
 
     // Results are index-aligned with the files we sent.
     return photos.flatMap((r, i) => {
-      const v = validBatch[i];
+      const v = batch[i];
       if (!v) return [];
       if (r.duplicate || !r.uploadUrl || !r.id) {
         onStatus(v.it.uid, "skipped");
@@ -265,7 +255,7 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
     });
   }
 
-  async function renew(batch: typeof valid) {
+  async function renew(batch: typeof hashed) {
     if (batch.length === 0 || shouldAbort?.()) return [];
     try {
       return await reserve(batch);
@@ -277,16 +267,20 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
     }
   }
 
-  async function uploadBatch(validBatch: typeof valid) {
-    const fresh = await reserve(validBatch);
+  async function uploadBatch(hashedBatch: typeof hashed) {
+    const fresh = await reserve(hashedBatch);
     const staged: typeof fresh = [];
 
     async function send(b: (typeof fresh)[number], canRenew: boolean) {
       const { uid, file } = b.it;
       onStatus(uid, "uploading", 0);
-      const status = await putToS3(file, b.uploadUrl, b.contentType, b.singleUse, (pct) =>
-        onStatus(uid, "uploading", pct),
-      ).catch(() => 0);
+      onSent(0);
+      let sent = 0;
+      const status = await putToS3(file, b.uploadUrl, b.contentType, b.singleUse, (loaded) => {
+        onSent(loaded - sent);
+        sent = loaded;
+        onStatus(uid, "uploading", Math.round((loaded / file.size) * 100));
+      }).catch(() => 0);
       if (status >= 200 && status < 300) {
         onStatus(uid, "staged", 100);
         staged.push(b);

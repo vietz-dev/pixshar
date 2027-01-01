@@ -119,17 +119,11 @@ func DeletePhotos(r *web.Request, id string) *web.Response {
 			return err
 		}
 		for _, p := range removed {
-			if err := enqueueCleanup(r, tx, id+"/"+p.ID+"/", true, 16*time.Minute); err != nil {
+			queued, err := enqueuePhotoCleanup(r, tx, id, p.ID, p.Original, p.Display, p.Thumb)
+			if err != nil {
 				return err
 			}
-			for _, key := range []string{p.Original, p.Display, p.Thumb} {
-				if validPhotoObjectKey(id, p.ID, key) {
-					if err := enqueueCleanup(r, tx, key, false, 0); err != nil {
-						return err
-					}
-					keys = append(keys, key)
-				}
-			}
+			keys = append(keys, queued...)
 		}
 		if _, err := tx.Exec(r, `DELETE FROM pixshar_archive_privacy WHERE id=$1`, intent); err != nil {
 			return err
@@ -152,6 +146,58 @@ func DeletePhotos(r *web.Request, id string) *web.Response {
 	if photo != "" {
 		return jsonResponse(Object{"success": true})
 	}
+	return jsonResponse(Object{"success": true, "deleted": count})
+}
+
+func enqueuePhotoCleanup(ctx context.Context, tx pgx.Tx, event, photo string, objects ...string) ([]string, error) {
+	if err := enqueueCleanup(ctx, tx, event+"/"+photo+"/", true, 16*time.Minute); err != nil {
+		return nil, err
+	}
+	var keys []string
+	for _, key := range objects {
+		if validPhotoObjectKey(event, photo, key) {
+			if err := enqueueCleanup(ctx, tx, key, false, 0); err != nil {
+				return nil, err
+			}
+			keys = append(keys, key)
+		}
+	}
+	return keys, nil
+}
+
+// DeleteFailedPhotos selects by status inside the transaction, so a photo someone is
+// uploading again is never taken with the failed ones the owner saw.
+func DeleteFailedPhotos(r *web.Request, id string) *web.Response {
+	a := From(r)
+	var count int
+	var keys []string
+	err := pgx.BeginFunc(r, a.DB, func(tx pgx.Tx) error {
+		if err := lockAlbumForMedia(r, tx, id); err != nil {
+			return err
+		}
+		rows, err := tx.Query(r, `DELETE FROM photo WHERE "eventId"=$1 AND status='FAILED' RETURNING id,"originalKey","displayKey","thumbKey"`, id)
+		if err != nil {
+			return err
+		}
+		type deleted struct{ ID, Original, Display, Thumb string }
+		removed, err := pgx.CollectRows(rows, pgx.RowToStructByPos[deleted])
+		if err != nil {
+			return err
+		}
+		count = len(removed)
+		for _, p := range removed {
+			queued, err := enqueuePhotoCleanup(r, tx, id, p.ID, p.Original, p.Display, p.Thumb)
+			if err != nil {
+				return err
+			}
+			keys = append(keys, queued...)
+		}
+		return nil
+	})
+	if err != nil {
+		return uploadFailure(err)
+	}
+	a.removePublished(r, keys)
 	return jsonResponse(Object{"success": true, "deleted": count})
 }
 

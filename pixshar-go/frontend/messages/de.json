@@ -241,7 +241,15 @@
         "banner": "{total, plural, one {# Foto wird verarbeitet} other {{processed, number} von # Fotos werden verarbeitet}}",
         "failed": "{count, plural, one {# Foto konnte nicht verarbeitet werden} other {# Fotos konnten nicht verarbeitet werden}}",
         "retrying": "Wird wiederholt…",
-        "retryFailed": "Fehlgeschlagene wiederholen"
+        "retryFailed": "Fehlgeschlagene wiederholen",
+        "retryImpossible": "Diese Fotos können nicht erneut verarbeitet werden. Entferne sie und lade sie noch einmal hoch.",
+        "retryError": "Die Fotos konnten nicht erneut verarbeitet werden. Bitte versuche es noch einmal.",
+        "remove": "Entfernen",
+        "removing": "Wird entfernt…",
+        "removeTitle": "{count, plural, one {# fehlgeschlagenes Foto entfernen?} other {# fehlgeschlagene Fotos entfernen?}}",
+        "removeDescription": "Die Dateien werden aus diesem Album gelöscht. Du kannst die Fotos erneut hochladen.",
+        "removed": "{count, plural, one {# fehlgeschlagenes Foto entfernt} other {# fehlgeschlagene Fotos entfernt}}",
+        "removeError": "Die fehlgeschlagenen Fotos konnten nicht entfernt werden. Bitte versuche es noch einmal."
       },
       "upload": {
         "dropzoneMain": "Fotos hierher ziehen oder",
@@ -435,7 +443,8 @@
       "stoppedSubtitle": "{done, number} hochgeladen, {notUploaded, number} nicht hochgeladen{skipped, plural, =0 {} other {, # bereits in der Galerie}}",
       "uploadedWithFailedTitle": "{done} hochgeladen · {failed} fehlgeschlagen",
       "allUploadedTitle": "{total, plural, one {# Foto hochgeladen} other {Alle # Fotos hochgeladen}}",
-      "speedSubtitle": "{speed} MB/s · noch ca. {eta}",
+      "timeLeft": "Noch etwa {time} bei {speed}",
+      "estimating": "Restzeit wird berechnet",
       "retryNeededSubtitle": "Einige Fotos müssen erneut versucht werden.",
       "alreadyInGallerySubtitle": "{count, plural, one {# war bereits in der Galerie.} other {# waren bereits in der Galerie.}}",
       "addedNowSubtitle": "Gerade zur Galerie hinzugefügt.",
@@ -455,6 +464,16 @@
       "statusQueued": "In Warteschlange",
       "overflow": "+ {count} weitere in diesem Upload",
       "skippedNote": " · {count} bereits hochgeladen"
+    },
+    "leave": {
+      "title": "Upload stoppen?",
+      "description": "Fotos, die noch nicht gesendet wurden, werden nicht hochgeladen.",
+      "keep": "Weiter hochladen",
+      "stop": "Upload stoppen"
+    },
+    "refused": {
+      "type": "Nicht hinzugefügt: {names}{more, plural, =0 {} other { und # weitere}}. Nur Fotos können hochgeladen werden, als JPEG, PNG, WebP oder HEIC.",
+      "size": "Nicht hinzugefügt: {names}{more, plural, =0 {} other { und # weitere}}. Ein Foto darf höchstens 50 MB groß sein."
     }
   },
   "download": {

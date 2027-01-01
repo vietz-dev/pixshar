@@ -430,16 +430,19 @@ func (a *App) putFile(ctx context.Context, key, path, mediaType string) error {
 func (a *App) probeUploads(ctx context.Context) error {
 	var event string
 	var photo uploadPhoto
-	var updated, observedAt, lease time.Time
+	var updated, lease time.Time
 	var putExpiry *time.Time
+	// Judged before the object is read: a file that arrives during the read must not be lost.
+	var expired bool
 	err := a.DB.QueryRow(ctx, `WITH next AS (
         SELECT id FROM photo WHERE status='PENDING' AND native_ready_at IS NULL AND native_probe_at<=now()
         AND NOT EXISTS (SELECT 1 FROM pixshar_album_purchase a WHERE a.event_id=photo."eventId" AND a.payment_hold_reason IS NOT NULL)
         ORDER BY native_probe_at,id FOR UPDATE SKIP LOCKED LIMIT 1
         ) UPDATE photo p SET native_probe_at=clock_timestamp()+interval '2 minutes' FROM next WHERE p.id=next.id
-        RETURNING p.id,p."eventId",p."updatedAt",statement_timestamp()::timestamp,p.native_probe_at,p.native_put_expires_at,
+        RETURNING p.id,p."eventId",p."updatedAt",p.native_probe_at,p.native_put_expires_at,
+            COALESCE(p.native_put_expires_at,p."updatedAt"+interval '15 minutes 30 seconds')+interval '1 minute'<=statement_timestamp()::timestamp,
             p."originalKey",p.native_upload_key,COALESCE(p."fileHash",''),p.native_expected_size`).
-		Scan(&photo.ID, &event, &updated, &observedAt, &lease, &putExpiry,
+		Scan(&photo.ID, &event, &updated, &lease, &putExpiry, &expired,
 			&photo.Original, &photo.Staging, &photo.Hash, &photo.Expected)
 	if err != nil {
 		return err
@@ -452,14 +455,24 @@ func (a *App) probeUploads(ctx context.Context) error {
 	if err == nil {
 		err = a.verifyUpload(ctx, p, false)
 	}
+	checkErr := err
+	unsent := false
+	if expired && errors.Is(checkErr, uploadUnsent) {
+		// A reservation can adopt an older failed photo whose original is still stored.
+		size, err := a.objectSize(ctx, photo.Original)
+		if err != nil {
+			checkErr = err
+		}
+		unsent = err == nil && size == 0
+	}
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	const claimFilter = `WHERE id=$1 AND status='PENDING' AND native_ready_at IS NULL AND "updatedAt"=$2
         AND native_probe_at=$3 AND native_probe_at>clock_timestamp() AND native_put_expires_at IS NOT DISTINCT FROM $4
         AND "originalKey"=$5 AND native_upload_key IS NOT DISTINCT FROM $6
         AND COALESCE("fileHash",'')=$7 AND native_expected_size IS NOT DISTINCT FROM $8`
+	const ungranted = ` AND NOT EXISTS (SELECT 1 FROM pixshar_guest_upload g WHERE g.photo_id=photo.id)`
 	args := []any{photo.ID, updated, lease, putExpiry, photo.Original, photo.Staging, photo.Hash, photo.Expected}
-	checkErr := err
 	var retryCause error
 	err = pgx.BeginFunc(finish, a.DB, func(tx pgx.Tx) error {
 		lockErr := lockAlbumForUpload(finish, tx, event)
@@ -480,13 +493,23 @@ func (a *App) probeUploads(ctx context.Context) error {
 		// A bad expired PUT can itself cause inventory drift. Retire it without admitting valid media.
 		var rejected uploadProblem
 		if errors.As(checkErr, &rejected) {
-			tag, err := tx.Exec(finish, `UPDATE photo SET status='FAILED',"lastError"=$10,"updatedAt"=now() `+
-				claimFilter+` AND COALESCE(native_put_expires_at,"updatedAt"+interval '15 minutes 30 seconds')+interval '1 minute'<=$9
-            AND NOT EXISTS (SELECT 1 FROM pixshar_guest_upload g WHERE g.photo_id=photo.id)`, append(args, observedAt, incompleteUploadMessage)...)
-			if err != nil || tag.RowsAffected() != 0 {
-				return err
-			}
 			checkErr = nil
+			if unsent {
+				tag, err := tx.Exec(finish, `DELETE FROM photo `+claimFilter+ungranted+` AND native_received_at IS NULL`, args...)
+				if err != nil {
+					return err
+				}
+				if tag.RowsAffected() != 0 {
+					return enqueueCleanup(finish, tx, event+"/"+photo.ID+"/", true, 16*time.Minute)
+				}
+			}
+			if expired {
+				tag, err := tx.Exec(finish, `UPDATE photo SET status='FAILED',"lastError"=$9,"updatedAt"=now() `+
+					claimFilter+ungranted, append(args, incompleteUploadMessage)...)
+				if err != nil || tag.RowsAffected() != 0 {
+					return err
+				}
+			}
 		}
 		if inventoryBlocked {
 			return nil

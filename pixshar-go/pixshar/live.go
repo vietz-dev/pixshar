@@ -74,11 +74,8 @@ func (a *App) watchPhotos(ctx context.Context, id string, snapshot *photoSnapsho
 		// A guest's access depends on this, so a change has to wake the streams, which then recheck it.
 		var access string
 		if err == nil {
-			err = a.DB.QueryRow(ctx, `SELECT jsonb_build_object('total',count(*),
-                'pending',count(*) FILTER(WHERE status IN ('PENDING','PROCESSING')),
-                'processed',count(*) FILTER(WHERE status='PROCESSED'),'failed',count(*) FILTER(WHERE status='FAILED')),
-                COALESCE((SELECT slug||' '||status||' '||native_gallery_password_version FROM event WHERE id=$1),'')
-                FROM photo WHERE "eventId"=$1`, id).Scan(&status, &access)
+			err = a.DB.QueryRow(ctx, `SELECT (`+photoCounts+`),
+                COALESCE((SELECT slug||' '||status||' '||native_gallery_password_version FROM event WHERE id=$1),'')`, id).Scan(&status, &access)
 		}
 		if ctx.Err() != nil {
 			return

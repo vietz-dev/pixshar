@@ -14,18 +14,16 @@ import {
   Portal,
   Text,
 } from "@chakra-ui/react";
-import UploadTray, {
-  markCancelledUploads,
-  randomTint,
-  type UploadItem,
-  type UploadPhase,
-} from "./UploadTray";
+import RefusedFiles, { selectFiles, type RefusedFile } from "./RefusedFiles";
+import UploadTray, { markCancelledUploads, type UploadItem, type UploadPhase } from "./UploadTray";
+import { useUploadGuard } from "./useUploadGuard";
 import {
   GuestNameRequiredError,
   UploadBlockedError,
   presignedUpload,
   type UploadBlock,
 } from "../lib/uploadClient";
+import { useTransferSpeed } from "../lib/useTransferSpeed";
 
 interface UploadModalProps {
   galleryName: string;
@@ -52,12 +50,17 @@ export default function UploadModal({
   const [uploadBlock, setUploadBlock] = useState<UploadBlock | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [queue, setQueue] = useState<UploadItem[]>([]);
+  const [refused, setRefused] = useState<RefusedFile[]>([]);
   const [showDetails, setShowDetails] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [uploadPhase, setUploadPhase] = useState<UploadPhase>("idle");
   const uploading = uploadPhase !== "idle";
   const [waitSeconds, setWaitSeconds] = useState(0);
   const abortRef = useRef(false);
+  const { bytesPerSecond, onSent } = useTransferSpeed(
+    uploadPhase === "uploading" && waitSeconds === 0,
+  );
+  const guard = useUploadGuard(uploadPhase === "uploading", abortRef);
 
   useEffect(() => {
     if (!nameRequired) setNamePolicyChanged(false);
@@ -82,18 +85,9 @@ export default function UploadModal({
 
   function addFilesWithMap(fileList: FileList | null) {
     if (!fileList) return;
-    const newItems: UploadItem[] = Array.from(fileList).map((f) => {
-      const id = Math.random().toString(36).slice(2);
-      fileMapRef.current.set(id, f);
-      return {
-        id,
-        name: f.name,
-        status: "queued" as const,
-        progress: 0,
-        tint: randomTint(),
-      };
-    });
-    setQueue((prev) => [...prev, ...newItems]);
+    const selection = selectFiles(fileList, fileMapRef.current);
+    setRefused(selection.refused);
+    setQueue((prev) => [...prev, ...selection.accepted]);
   }
 
   async function runUploadItems(itemsToRun: UploadItem[]) {
@@ -125,6 +119,7 @@ export default function UploadModal({
         photographerName: name.trim() || undefined,
         shouldAbort: () => abortRef.current,
         onWait: setWaitSeconds,
+        onSent,
         onStatus: (uid, status, progress) => {
           setQueue((prev) =>
             prev.map((q) =>
@@ -172,6 +167,7 @@ export default function UploadModal({
   function handleClear() {
     setUploadBlock(null);
     setQueue([]);
+    setRefused([]);
     setNamePolicyChanged(false);
     fileMapRef.current.clear();
     setSubmitted(false);
@@ -187,8 +183,11 @@ export default function UploadModal({
       open
       placement="center"
       size="sm"
+      closeOnInteractOutside={!uploading}
       onOpenChange={(e) => {
-        if (!e.open) onClose();
+        if (e.open) return;
+        if (uploadPhase === "uploading") guard.ask(onClose);
+        else onClose();
       }}
     >
       <Portal>
@@ -211,6 +210,7 @@ export default function UploadModal({
                 </Dialog.Description>
               </Box>
               <Dialog.CloseTrigger
+                aria-label={tCommon("close")}
                 position="static"
                 display="flex"
                 alignItems="center"
@@ -268,6 +268,7 @@ export default function UploadModal({
 
               <chakra.input
                 type="file"
+                accept="image/*"
                 multiple
                 ref={fileRef}
                 onChange={(e) => {
@@ -335,6 +336,8 @@ export default function UploadModal({
                 </Text>
               </chakra.button>
 
+              <RefusedFiles files={refused} />
+
               {uploadBlock && (
                 <Alert.Root status="warning" mb="12px" borderRadius="card">
                   <Alert.Indicator />
@@ -347,6 +350,7 @@ export default function UploadModal({
                   queue={queue}
                   phase={uploadPhase}
                   waitSeconds={waitSeconds}
+                  bytesPerSecond={bytesPerSecond}
                   showDetails={showDetails}
                   onToggleDetails={() => setShowDetails((s) => !s)}
                   onClear={handleClear}
@@ -419,6 +423,7 @@ export default function UploadModal({
                   {submitLabel}
                 </Button>
               )}
+              {guard.prompt}
             </Dialog.Body>
           </Dialog.Content>
         </Dialog.Positioner>
