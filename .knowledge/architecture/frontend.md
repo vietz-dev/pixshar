@@ -10,6 +10,8 @@ timestamp: 2026-09-20T00:00:00Z
 
 The Go application serves an Inertia React frontend. Vite builds the pages and styles from `pixshar-go/frontend`; the binary embeds the resulting manifest and assets. The browser renders interactive pages, uses the shared API client and uploads photo bytes directly to S3 using signed URLs.
 
+Keep the frontend `tsconfig.json` paths and `vite.config.ts` aliases aligned so the standalone type check sees the same navigation, links, translations, and confirmation dialog as the browser.
+
 # Styling and language
 
 Chakra UI v3 and Emotion provide components, layout and styling. The theme defines semantic colors and named radii; component code uses those names rather than raw values. The `PhotoGrid` virtualizer owns its measured geometry. English and German messages are in `pixshar-go/frontend/messages`, and the frontend uses `use-intl` through its compatibility adapter.

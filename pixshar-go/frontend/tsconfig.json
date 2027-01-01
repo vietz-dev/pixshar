@@ -12,7 +12,11 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["vite/client", "node"],
     "paths": {
-      "@/*": ["./src/*"]
+      "@/components/AlertDialog": ["./resources/js/ConfirmAction.tsx"],
+      "@/*": ["./src/*"],
+      "next-intl": ["./resources/js/intl.ts"],
+      "next/navigation": ["./resources/js/navigation.ts"],
+      "next/link": ["./resources/js/Link.tsx"]
     }
   },
   "include": ["resources/js/**/*.ts", "resources/js/**/*.tsx", "vite.config.ts"]
