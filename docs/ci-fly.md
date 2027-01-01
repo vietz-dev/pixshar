@@ -12,7 +12,7 @@ export PIXSHAR_CI_IMAGE=pixshar-ci-local
 scripts/ci-gate.sh all
 ```
 
-The script installs locked dependencies, runs lint and formatting, builds the frontend and app, starts disposable services, runs race and worker tests, builds and tests the production image under the 512 MiB worker envelope, runs the API and browser suites serially with a fresh web process, and lints and renders Helm. Its exit trap removes its Compose project and volumes. Do not point the fixture variables or this Compose project at an existing installation. Individual stages are available through `scripts/ci-gate.sh`; they are the same commands the hosted workflow invokes. A failed gate is not a billing exception and must not be bypassed.
+The script installs locked dependencies, runs lint and formatting, checks photo privacy on disposable Garage, builds the frontend and app, starts disposable services, runs race and worker tests, builds and tests the production image under the 512 MiB worker envelope, runs the API and browser suites serially with a fresh web process, and lints and renders Helm. Its exit trap removes its Compose project and volumes. Do not point the fixture variables or this Compose project at an existing installation. Individual stages are available through `scripts/ci-gate.sh`; they are the same commands the hosted workflow invokes. A failed gate is not a billing exception and must not be bypassed.
 
 ## Activation prerequisites
 

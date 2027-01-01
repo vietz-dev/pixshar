@@ -14,6 +14,32 @@ For `APP_KEY`, prefix a randomly generated 32-byte base64 value with `base64:`. 
 
 Compose uses PostgreSQL and Silo, a MinIO-compatible S3 server, with persistent volumes. Back up an existing MinIO volume before upgrading. The browser must be able to reach `S3_PUBLIC_ENDPOINT`; it may differ from the internal `S3_ENDPOINT`. Configure the bucket's CORS policy to allow the application origin to use GET, HEAD and PUT and to send the `If-None-Match` header for paid uploads. Do not make the bucket public: signed URLs provide access. Older Compose versions enabled anonymous bucket reads; this upgrade does not remove an existing bucket policy, so review it before relying on gallery privacy.
 
+### Optional Garage storage
+
+The separate `docker-compose.garage.yml` stack runs Garage without an anonymous website endpoint. For a fresh, single-node installation, set unique `GARAGE_RPC_SECRET` (32 bytes, hex-encoded) and `GARAGE_ADMIN_TOKEN` values in your environment or `.env`. Then start Garage and provision a private bucket:
+
+```sh
+docker compose -p pixshar-garage -f docker-compose.garage.yml up -d --wait garage
+garage() { docker compose -p pixshar-garage -f docker-compose.garage.yml exec -T garage /garage "$@"; }
+garage status
+garage layout assign -z dc1 -c 1G <node-id-from-status>
+garage layout apply --version 1
+garage bucket create pixshar
+garage key create pixshar-key
+garage bucket allow --read --write pixshar --key pixshar-key
+```
+
+Keep the generated key ID and secret private. Configure a standalone Pixshar installation with those credentials, `S3_BUCKET=pixshar`, `S3_REGION=us-east-1`, `S3_FORCE_PATH_STYLE=true`, and Garage's S3 endpoint on port `3900` (for example, `http://pixshar-garage.localhost:3900` locally). Use the browser-reachable S3 endpoint for `S3_PUBLIC_ENDPOINT` and the CORS settings described above. Do not configure website hosting for the photo bucket.
+
+For an existing Garage stack, use its original Compose project name and credentials. Do not create a new bucket, change the layout, or delete volumes. Recreate only the Garage container with the updated files, then clear any website setting saved on the existing bucket:
+
+```sh
+docker compose -f docker-compose.garage.yml up -d --wait --force-recreate garage
+docker compose -f docker-compose.garage.yml exec -T garage /garage bucket website --deny pixshar
+```
+
+Pass the same `-p` flag to both commands if you used one when you created the stack. Remove any reverse-proxy route to the old website port `3902`. The S3 endpoint and existing application key remain unchanged.
+
 ## Build and run the binary
 
 Use Go 1.27.5, Node 26.8.1 and ImageMagick with JPEG, PNG, WebP and HEIF support. Set the environment values in `.env.example`, including `DATABASE_URL`, `S3_ENDPOINT`, and `PIXSHAR_MAGICK` when the executable is named `convert` rather than `magick`.

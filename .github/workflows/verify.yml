@@ -57,6 +57,8 @@ jobs:
           bunx playwright install --with-deps chromium
       - name: Lint and check formatting
         run: scripts/ci-gate.sh lint
+      - name: Verify Garage keeps photo objects private
+        run: scripts/ci-gate.sh garage
       - name: Build frontend and application
         run: scripts/ci-gate.sh build
       - name: Start disposable services
