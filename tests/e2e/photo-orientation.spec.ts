@@ -8,6 +8,7 @@ import { API, WEB, apiCreateEvent, apiDeleteEvent, apiSignIn, uniqueSlug } from 
 const samples = [
   {
     file: "exif-6.jpg",
+    compactName: "exif-6.jpg",
     mime: "image/jpeg",
     width: 1,
     height: 2,
@@ -15,6 +16,7 @@ const samples = [
   },
   {
     file: "exif-2.jpg",
+    compactName: "exif-2.jpg",
     mime: "image/jpeg",
     width: 2,
     height: 1,
@@ -22,6 +24,7 @@ const samples = [
   },
   {
     file: "exif-6.heic",
+    compactName: "exif-6 (2).jpg",
     mime: "image/heic",
     width: 1,
     height: 2,
@@ -162,14 +165,14 @@ test("applies Exif rotation and reflection to display, thumbnail and compact ZIP
 import base64, io, json, pathlib, sys, zipfile
 with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
     assert archive.testzip() is None
-    print(json.dumps({pathlib.PurePosixPath(n).stem: base64.b64encode(archive.read(n)).decode() for n in archive.namelist()}))
+    print(json.dumps({pathlib.PurePosixPath(n).name: base64.b64encode(archive.read(n)).decode() for n in archive.namelist()}))
 `,
           ],
           { input: await response.body(), encoding: "utf8", maxBuffer: 8 * 1024 * 1024 },
         ),
       ) as Record<string, string>;
-      for (const [id, encoded] of Object.entries(records))
-        entries.set(id, Buffer.from(encoded, "base64"));
+      for (const [name, encoded] of Object.entries(records))
+        entries.set(name, Buffer.from(encoded, "base64"));
     }
     expect(entries.size).toBe(files.length);
 
@@ -184,7 +187,7 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
       for (const [body, longSide] of [
         [await display.body(), 1920],
         [await thumb.body(), 400],
-        [entries.get(photo.id)!, 1920],
+        [entries.get(fixture.compactName)!, 1920],
       ] as const) {
         expect(await observe(page, body)).toEqual({
           width: (longSide * fixture.width) / 2,
