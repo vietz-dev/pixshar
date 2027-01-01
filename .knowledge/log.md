@@ -1,5 +1,8 @@
 # Pixshar Knowledge Bundle — Update Log
 
+## 2027-01-02
+* **Change**: Share links spell letters such as ø, æ and ł as plain letters instead of hyphens. Updated [events](/data-model/events.md).
+
 ## 2027-01-01
 * **Change**: Owners preview an album, including a draft, with their own session instead of the gallery password. Updated [admin API](/api/admin-api.md) and [frontend](/architecture/frontend.md).
 * **Change**: Suggested share links keep German letters readable and are never empty. Updated [events](/data-model/events.md).
