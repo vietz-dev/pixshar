@@ -648,16 +648,10 @@ export default function GalleryViewPage() {
           photoId={openPhotoId}
           onShow={setOpenPhotoId}
           onClose={() => setOpenPhotoId(null)}
-          onDownload={async (photoId) => {
-            const res = await fetch(`${photosURL}/${photoId}/download`, {
-              credentials: "include",
-            });
-            // The live feed can lag or be down, so the refusal itself also removes the photo.
-            if (res.status === 404) removePhotos([photoId]);
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || "Download failed");
-            return data.url;
-          }}
+          onDownload={(photoId) =>
+            fetch(`${photosURL}/${photoId}/download`, { credentials: "include" })
+          }
+          onMissing={(photoId) => removePhotos([photoId])}
         />
       )}
 

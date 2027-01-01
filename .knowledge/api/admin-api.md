@@ -61,7 +61,7 @@ Manual verified-payment attestation is disabled unless both paid albums and manu
 Returns current counts: `{ total, pending, processed, failed }`, without reservations whose file has not arrived. Used for the admin progress bar.
 
 ## GET /api/upload/events/:id/photos/status/stream
-The one SSE stream behind the album page and its Preview. It sends `photo-status`, `photo-new` and `photo-removed` like the guest photo stream, plus `download-status` with the DownloadJob state of each variant, told apart by `quality`. The owner’s `photo-status` includes `canRetryFailed`, which reports whether any failed photo meets the retry endpoint’s photo eligibility rules. Keep new owner updates on this stream: over plain HTTP a browser opens at most six connections to a site across all tabs, and every open stream holds one. Each Go web process shares a photo watcher per active gallery; archive status still polls per stream.
+The one SSE stream behind the album page and its Preview. It sends `photo-status`, `photo-new` and `photo-removed` like the guest photo stream, plus `download-status` with the DownloadJob state of each variant, told apart by `quality`. It does not replay events missed while disconnected, so the album page refetches the event on reconnect. The owner’s `photo-status` includes `canRetryFailed`, which reports whether any failed photo meets the retry endpoint’s photo eligibility rules. Keep new owner updates on this stream: over plain HTTP a browser opens at most six connections to a site across all tabs, and every open stream holds one. Each Go web process shares a photo watcher per active gallery; archive status still polls per stream.
 
 # Archive Control
 
