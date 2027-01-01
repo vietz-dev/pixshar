@@ -167,7 +167,7 @@ export default function EventDetailPage() {
   const fileMapRef = useRef<Map<string, File>>(new Map());
   const abortRef = useRef(false);
   const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [tickedIds, setTickedIds] = useState<Set<string>>(new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [bulkRenameOpen, setBulkRenameOpen] = useState(false);
@@ -676,6 +676,13 @@ export default function EventDetailPage() {
     return processedPhotos;
   }, [processedPhotos, activePhotographer, showAnonymous]);
 
+  // Ticks outlive a filter change, so bulk actions read this set, never tickedIds: a photo the
+  // filter hides must not be deleted or renamed.
+  const selectedIds = useMemo(
+    () => new Set(filteredPhotos.filter((p) => tickedIds.has(p.id)).map((p) => p.id)),
+    [filteredPhotos, tickedIds],
+  );
+
   useEffect(() => {
     if (activePhotographer && !photographers.includes(activePhotographer)) {
       setActivePhotographer(null);
@@ -684,11 +691,11 @@ export default function EventDetailPage() {
 
   function exitSelection() {
     setSelectionMode(false);
-    setSelectedIds(new Set());
+    setTickedIds(new Set());
   }
 
   function handleToggleSelect(photoId: string) {
-    setSelectedIds((prev) => {
+    setTickedIds((prev) => {
       const next = new Set(prev);
       if (next.has(photoId)) next.delete(photoId);
       else next.add(photoId);
@@ -697,7 +704,7 @@ export default function EventDetailPage() {
   }
 
   function handleSelectAll() {
-    setSelectedIds(new Set(filteredPhotos.map((p) => p.id)));
+    setTickedIds(new Set(filteredPhotos.map((p) => p.id)));
   }
 
   async function handleBulkDelete() {
@@ -1763,7 +1770,7 @@ export default function EventDetailPage() {
                 <Button
                   onClick={
                     selectedIds.size === filteredPhotos.length
-                      ? () => setSelectedIds(new Set())
+                      ? () => setTickedIds(new Set())
                       : handleSelectAll
                   }
                   variant="outline"
