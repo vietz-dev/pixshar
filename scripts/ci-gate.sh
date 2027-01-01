@@ -114,6 +114,7 @@ case "${1:-}" in
     helm template pixshar helm/pixshar "${secrets[@]}" --set externalDatabase.existingSecret=mydb-app >/dev/null
     helm template pixshar helm/pixshar "${secrets[@]}" --set externalDatabase.existingSecret=mydb --set externalDatabase.existingSecretUrlKey= --set externalDatabase.host=db.example.com >/dev/null
     helm template pixshar helm/pixshar "${secrets[@]}" --set api.highAvailability.enabled=true --set httpRoute.enabled=true >/dev/null
+    helm template pixshar helm/pixshar "${secrets[@]}" --set 'config.trustedProxies=10.42.0.0/16\,192.0.2.10' --show-only templates/configmap.yaml | grep -Fx '  PIXSHAR_TRUSTED_PROXIES: "10.42.0.0/16,192.0.2.10"' >/dev/null
     ;;
   bundle)
     docker image inspect "$image" --format '{{.Id}}' > "$output/image-id.txt"

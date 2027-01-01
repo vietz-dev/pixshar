@@ -191,6 +191,11 @@ secrets:
 config:
   webUrl: "https://pixshar.local"
   secureCookies: true
+  # Addresses or networks of the proxies in front of Pixshar, comma-separated,
+  # such as the pod network of your ingress controller: "10.42.0.0/16".
+  # While this is empty, all guests share the ingress address and so one set of
+  # request limits. See "Client addresses and request limits" in the README.
+  trustedProxies: ""
   supportEmail: ""
   s3Endpoint: "https://s3.amazonaws.com"
   s3Bucket: "pixshar"
