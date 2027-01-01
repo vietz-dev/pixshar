@@ -1133,7 +1133,7 @@ export default function EventDetailPage() {
               />
               <Button
                 onClick={() =>
-                  window.open(`/admin/events/${event.id}/preview`, `preview-${event.id}`)
+                  window.open(`/admin/events/${event.id}/preview`, `preview-${event.id}`)?.focus()
                 }
                 variant="outline"
                 h="38px"
