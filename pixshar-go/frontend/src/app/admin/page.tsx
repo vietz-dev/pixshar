@@ -322,7 +322,7 @@ export default function AdminPage() {
                       _hover={{ textDecoration: "underline" }}
                       onClick={(e) => {
                         e.stopPropagation();
-                        router.push(`/gallery/${ev.slug}`);
+                        router.push(`/admin/events/${ev.id}/preview`);
                       }}
                     >
                       {t("events.viewGallery")}

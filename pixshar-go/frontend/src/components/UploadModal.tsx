@@ -29,7 +29,7 @@ import {
 
 interface UploadModalProps {
   galleryName: string;
-  slug: string;
+  uploadURL: string;
   nameRequired: boolean;
   getPolicyVersion: () => number;
   onNameRequired: (version: number) => void;
@@ -38,7 +38,7 @@ interface UploadModalProps {
 
 export default function UploadModal({
   galleryName,
-  slug,
+  uploadURL,
   nameRequired,
   getPolicyVersion,
   onNameRequired,
@@ -120,8 +120,8 @@ export default function UploadModal({
     try {
       await presignedUpload({
         items: uploadItems,
-        initUrl: `/api/gallery/${slug}/upload/init`,
-        completeUrl: `/api/gallery/${slug}/upload/complete`,
+        initUrl: `${uploadURL}/init`,
+        completeUrl: `${uploadURL}/complete`,
         photographerName: name.trim() || undefined,
         shouldAbort: () => abortRef.current,
         onWait: setWaitSeconds,

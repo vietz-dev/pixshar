@@ -88,7 +88,13 @@ export async function apiSignIn(): Promise<string> {
 
 export async function apiCreateEvent(
   cookie: string,
-  opts: { name: string; slug: string; password: string },
+  opts: {
+    name: string;
+    slug: string;
+    password: string;
+    description?: string;
+    status?: "DRAFT" | "READY";
+  },
 ): Promise<{ id: string; slug: string }> {
   const res = await fetch(`${API}/api/events`, {
     method: "POST",

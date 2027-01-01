@@ -20,7 +20,7 @@ interface ArchivePart {
   sizeBytes: number;
 }
 
-interface DownloadState {
+export interface DownloadState {
   status: DownloadStatus;
   parts?: ArchivePart[];
   partCount?: number;
@@ -69,16 +69,21 @@ export default function DownloadButton({
   slug,
   eventId,
   photoCount,
+  archive,
   emptyState = "empty",
 }: {
   slug: string;
   eventId?: string;
   photoCount?: number;
+  /** The page's own copy of the archive state, null until it loads. Omit it to stream the state here. */
+  archive?: DownloadState | null;
   emptyState?: "empty" | "processing" | "no-downloads";
 }) {
   const t = useTranslations("download.button");
   const router = useRouter();
-  const [state, setState] = useState<DownloadState | null>(null);
+  const [streamed, setStreamed] = useState<DownloadState | null>(null);
+  const state = archive === undefined ? streamed : archive;
+  const ownStream = archive === undefined;
   const isEmpty = photoCount === 0;
   const streamURL = eventId
     ? `/api/events/${eventId}/download/status/stream?quality=DISPLAY`
@@ -86,18 +91,18 @@ export default function DownloadButton({
   const downloadPage = eventId ? `/admin/events/${eventId}/download` : `/gallery/${slug}/download`;
 
   useEffect(() => {
-    if (isEmpty) return;
+    if (isEmpty || !ownStream) return;
     const es = new EventSource(streamURL, { withCredentials: true });
     es.addEventListener("download-status", (e) => {
       const data: DownloadState = JSON.parse(e.data);
-      setState(data);
+      setStreamed(data);
       // Owners can rebuild or cancel ZIPs from this page, so keep watching their state.
       if (!eventId && ((data.status === "READY" && !data.building) || data.status === "FAILED")) {
         es.close();
       }
     });
     return () => es.close();
-  }, [streamURL, eventId, isEmpty]);
+  }, [streamURL, eventId, isEmpty, ownStream]);
 
   if (isEmpty) {
     const emptyLabel =

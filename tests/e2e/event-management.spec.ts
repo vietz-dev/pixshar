@@ -92,6 +92,7 @@ test.describe("Event management", () => {
           name: "Detail View Event",
           slug,
           password: "pass",
+          description: "Photos from the garden party",
         });
         eventId = ev.id;
       });
@@ -112,6 +113,49 @@ test.describe("Event management", () => {
           shareSection.getByText(`${WEB}/gallery/${slug}`, { exact: true }),
         ).toBeVisible();
         await expect(page.getByText(/upload|drag/i).first()).toBeVisible();
+      });
+
+      // Intent: an owner can correct an album's name and description after creating it.
+      test("Then they can change the name and description guests read", async ({
+        page,
+        browser,
+      }) => {
+        await page.goto(`${WEB}/admin/events/${eventId}`);
+        await page.getByRole("button", { name: "Edit details" }).click();
+        const dialog = page.getByRole("dialog", { name: "Edit details" });
+        const name = dialog.getByLabel("Event name");
+        const description = dialog.getByLabel("Description");
+        await expect(name).toHaveValue("Detail View Event");
+        await expect(description).toHaveValue("Photos from the garden party");
+
+        await name.fill("Hannah and Jonas");
+        await description.fill("Photos from our wedding");
+        await dialog.getByRole("button", { name: "Save" }).click();
+        await expect(dialog).toBeHidden();
+        await expect(page.getByRole("heading", { name: "Hannah and Jonas" })).toBeVisible();
+
+        const guest = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+        try {
+          const cover = await guest.newPage();
+          await cover.goto(`${WEB}/gallery/${slug}`);
+          await expect(cover.getByRole("heading", { name: "Hannah and Jonas" })).toBeVisible();
+          await expect(cover.getByText("Photos from our wedding")).toBeVisible();
+        } finally {
+          await guest.close();
+        }
+      });
+
+      // Intent: an owner learns what a new share link breaks before saving it.
+      test("Then editing the share link warns that the old link and printed QR code stop working", async ({
+        page,
+      }) => {
+        await page.goto(`${WEB}/admin/events/${eventId}`);
+        const warning = page.getByText(/old link and any printed QR code stop working/);
+        await expect(page.getByRole("button", { name: "Edit share link" })).toBeVisible();
+        await expect(warning).toHaveCount(0);
+
+        await page.getByRole("button", { name: "Edit share link" }).click();
+        await expect(warning).toBeVisible();
       });
     });
   });

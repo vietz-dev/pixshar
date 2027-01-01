@@ -30,9 +30,10 @@ import { EVENT_STATUS_PALETTE } from "../../page";
 import { FilterChip, FilterChipCount } from "../../../../components/ui/filter-chip";
 import PhotoGrid from "../../../../components/PhotoGrid";
 import Lightbox from "../../../../components/Lightbox";
-import DownloadButton from "../../../../components/DownloadButton";
+import DownloadButton, { type DownloadState } from "../../../../components/DownloadButton";
 import DownloadPanel from "../../../../components/DownloadPanel";
 import AlertDialog from "@/components/AlertDialog";
+import AlbumDetailsDialog, { type AlbumDetails } from "@/components/AlbumDetailsDialog";
 import UploadTray, {
   markCancelledUploads,
   randomTint,
@@ -148,6 +149,10 @@ export default function EventDetailPage() {
   const [qrLoaded, setQrLoaded] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [savingGuestName, setSavingGuestName] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  // One stream feeds both the download button and the panel. Over plain HTTP a browser opens at most
+  // six connections to a site across all tabs, and Preview needs some while this page stays open.
+  const [displayArchive, setDisplayArchive] = useState<DownloadState | null>(null);
   const [slugEditOpen, setSlugEditOpen] = useState(false);
   const [slugDraft, setSlugDraft] = useState("");
   const [slugSaving, setSlugSaving] = useState(false);
@@ -176,10 +181,23 @@ export default function EventDetailPage() {
   const [activePhotographer, setActivePhotographer] = useState<string | null>(null);
   const [showAnonymous, setShowAnonymous] = useState(false);
 
-  const savedNamePolicyRef = useRef<{ version: number; value: boolean } | null>(null);
+  // A load that began before a save would otherwise put the old values back on screen.
+  const savedFieldsRef = useRef<{
+    version: number;
+    values: Partial<AlbumDetails & Pick<EventDetail, "guestNameRequired">>;
+  }>({ version: 0, values: {} });
+
+  const applySavedFields = (values: (typeof savedFieldsRef.current)["values"]) => {
+    const saved = savedFieldsRef.current;
+    savedFieldsRef.current = {
+      version: saved.version + 1,
+      values: { ...saved.values, ...values },
+    };
+    setEvent((prev) => (prev ? { ...prev, ...values } : prev));
+  };
 
   const fetchEvent = useCallback(() => {
-    const policyVersion = savedNamePolicyRef.current?.version ?? 0;
+    const startVersion = savedFieldsRef.current.version;
     return fetch(`/api/events/${id}`, { credentials: "include" })
       .then(async (res) => {
         if (res.status === 401) {
@@ -190,12 +208,8 @@ export default function EventDetailPage() {
       })
       .then((data) => {
         if (data) {
-          const saved = savedNamePolicyRef.current;
-          setEvent(
-            saved && saved.version > policyVersion
-              ? { ...data, guestNameRequired: saved.value }
-              : data,
-          );
+          const saved = savedFieldsRef.current;
+          setEvent(saved.version > startVersion ? { ...data, ...saved.values } : data);
           setQuotaRevision((revision) => revision + 1);
         }
         setLoading(false);
@@ -572,11 +586,7 @@ export default function EventDetailPage() {
       });
       if (!res.ok) throw new Error(t("guestNameSaveFailed"));
       const updated = (await res.json()) as EventDetail;
-      savedNamePolicyRef.current = {
-        version: (savedNamePolicyRef.current?.version ?? 0) + 1,
-        value: updated.guestNameRequired,
-      };
-      setEvent((prev) => (prev ? { ...prev, guestNameRequired: updated.guestNameRequired } : prev));
+      applySavedFields({ guestNameRequired: updated.guestNameRequired });
       toaster.create({ type: "success", title: t("guestNameSaved") });
     } catch {
       toaster.create({ type: "error", title: t("guestNameSaveFailed") });
@@ -1078,15 +1088,41 @@ export default function EventDetailPage() {
                   {statusLabel}
                 </Badge>
               </Flex>
-              <Text fontSize="14px" color="fgMuted" m="7px 0 0">
-                {tEvents("eventDate", { date: eventDate })}
-              </Text>
+              <Flex align="center" columnGap="14px" mt="4px" wrap="wrap">
+                <Text fontSize="14px" color="fgMuted">
+                  {tEvents("eventDate", { date: eventDate })}
+                </Text>
+                <Button
+                  onClick={() => setDetailsOpen(true)}
+                  variant="plain"
+                  h="28px"
+                  p="0"
+                  gap="5px"
+                  color="accent"
+                  fontSize="13.5px"
+                  fontWeight="500"
+                  _hover={{ textDecoration: "underline" }}
+                >
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                  >
+                    <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+                  </svg>
+                  {t("details.edit")}
+                </Button>
+              </Flex>
             </Box>
             <Flex gap="9px" wrap="wrap">
               <DownloadButton
                 slug={event.slug}
                 eventId={event.id}
                 photoCount={processedPhotos.length}
+                archive={displayArchive}
                 emptyState={
                   uploadStatus.pending > 0
                     ? "processing"
@@ -1096,7 +1132,9 @@ export default function EventDetailPage() {
                 }
               />
               <Button
-                onClick={() => window.open(`/gallery/${event.slug}`, "_blank")}
+                onClick={() =>
+                  window.open(`/admin/events/${event.id}/preview`, `preview-${event.id}`)
+                }
                 variant="outline"
                 h="38px"
                 px="14px"
@@ -1302,6 +1340,10 @@ export default function EventDetailPage() {
               </Flex>
               {slugEditOpen && (
                 <chakra.form onSubmit={handleSaveSlug} mt="12px">
+                  <Alert.Root status="warning" mb="12px" borderRadius="control">
+                    <Alert.Indicator />
+                    <Alert.Description fontSize="13px">{t("editShareWarning")}</Alert.Description>
+                  </Alert.Root>
                   <Field.Root>
                     <Field.Label fontSize="12.5px" fontWeight="500" color="fgMuted" mb="6px">
                       {t("editShareLabel")}
@@ -1739,7 +1781,7 @@ export default function EventDetailPage() {
               {t("downloadArchive")}
             </Heading>
           </Flex>
-          <DownloadPanel eventId={event.id} slug={event.slug} />
+          <DownloadPanel eventId={event.id} onDisplayArchive={setDisplayArchive} />
 
           {/* Photos header + bulk-select toolbar */}
           <Flex align="center" justify="space-between" gap="10px" wrap="wrap" m="6px 0 14px">
@@ -1956,6 +1998,15 @@ export default function EventDetailPage() {
             <Text fontSize="13px" color="danger" mt="12px">
               {error}
             </Text>
+          )}
+
+          {detailsOpen && (
+            <AlbumDetailsDialog
+              eventId={event.id}
+              details={event}
+              onSaved={applySavedFields}
+              onClose={() => setDetailsOpen(false)}
+            />
           )}
 
           {/* Delete single photo confirmation dialog */}

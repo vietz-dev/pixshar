@@ -1,12 +1,6 @@
 import { test, expect } from "@playwright/test";
-import {
-  WEB,
-  loginAsAdmin,
-  apiSignIn,
-  apiCreateEvent,
-  apiDeleteEvent,
-  uniqueSlug,
-} from "./helpers.js";
+import { uploadAndProcessPhoto } from "../api/helpers.js";
+import { WEB, apiSignIn, apiCreateEvent, apiDeleteEvent, uniqueSlug } from "./helpers.js";
 
 test.describe("Gallery flow", () => {
   let adminCookie: string;
@@ -136,27 +130,65 @@ test.describe("Gallery flow", () => {
     });
   });
 
-  // ─── Admin gallery preview ─────────────────────────────────────────────────
+  // ─── Owner preview ─────────────────────────────────────────────────────────
+  // Intent: an owner sees the album as guests do, without the password form, published or not.
 
-  test.describe("Given an authenticated admin on the event detail page", () => {
-    test.describe("When they click 'Share this gallery' to preview", () => {
-      test("Then the gallery gate page opens in a new tab", async ({ page, context }) => {
-        await loginAsAdmin(page);
-        await page.goto(`${WEB}/admin/events/${eventId}`);
+  for (const status of ["DRAFT", "READY"] as const) {
+    test.describe(`Given an owner whose ${status} album holds a photo`, () => {
+      const name = `Hannah and Jonas ${status}`;
+      let album: { id: string; slug: string };
 
-        await expect(page.getByRole("heading", { name: "Gallery Flow Event" })).toBeVisible({
-          timeout: 8_000,
+      test.beforeAll(async () => {
+        album = await apiCreateEvent(adminCookie, {
+          name,
+          slug: uniqueSlug("preview"),
+          password: "gallery-pass-123",
+          status,
         });
+        await uploadAndProcessPhoto(adminCookie, { ...album, name });
+      });
 
-        // "Preview" button opens the gallery in a new tab via window.open
-        const [popup] = await Promise.all([
-          context.waitForEvent("page"),
-          page.getByRole("button", { name: /^preview$/i }).click(),
-        ]);
+      test.afterAll(async () => {
+        await apiDeleteEvent(adminCookie, album.id);
+      });
 
-        await popup.waitForLoadState("domcontentloaded");
-        await expect(popup).toHaveURL(new RegExp(`/gallery/${eventSlug}`), { timeout: 8_000 });
+      test.describe("When they click Preview on the album page", () => {
+        test("Then the album opens in a new tab and takes an upload", async ({ page, context }) => {
+          await page.goto(`${WEB}/admin/events/${album.id}`);
+          const [preview] = await Promise.all([
+            context.waitForEvent("page"),
+            page.getByRole("button", { name: "Preview", exact: true }).click(),
+          ]);
+
+          const photos = preview.getByRole("button", { name: /^Open photo/ });
+          await expect(preview.getByRole("heading", { name })).toBeVisible();
+          await expect(photos).toHaveCount(1);
+          await expect(preview.locator("input[type='password']")).toHaveCount(0);
+
+          await preview.getByRole("button", { name: "Upload your photos" }).click();
+          await preview
+            .locator("input[type='file']")
+            .setInputFiles("tests/fixtures/media/parity.jpg");
+          await preview.getByRole("button", { name: "Upload 1 photo" }).click();
+          await preview.getByText("Close", { exact: true }).click();
+          await expect(photos).toHaveCount(2, { timeout: 15_000 });
+        });
+      });
+
+      test.describe("When they click View gallery in the event list", () => {
+        test("Then the album opens without the password form", async ({ page }) => {
+          await page.goto(`${WEB}/admin`);
+          await page
+            .getByText(name, { exact: true })
+            .locator("..")
+            .getByText("View gallery", { exact: true })
+            .click();
+
+          await expect(page.getByRole("button", { name: "Upload your photos" })).toBeVisible();
+          await expect(page.getByRole("button", { name: /^Open photo/ }).first()).toBeVisible();
+          await expect(page.locator("input[type='password']")).toHaveCount(0);
+        });
       });
     });
-  });
+  }
 });

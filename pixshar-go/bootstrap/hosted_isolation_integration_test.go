@@ -351,6 +351,7 @@ func TestHostedProductionRouterLifecycleAndIsolation(t *testing.T) {
 		body         any
 	}{
 		{"GET", "/api/events/" + eventAID, nil},
+		{"GET", "/api/events/" + eventAID + "/preview", nil},
 		{"PATCH", "/api/events/" + eventAID, pixshar.Object{"name": "Hijacked"}},
 		{"PATCH", "/api/events/" + eventAID + "/password", pixshar.Object{"password": "hijacked"}},
 		{"GET", "/api/events/" + eventAID + "/qr", nil},

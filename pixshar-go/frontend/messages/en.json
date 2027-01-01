@@ -181,6 +181,13 @@
       },
       "backToEvents": "Back to events",
       "preview": "Preview",
+      "details": {
+        "edit": "Edit details",
+        "save": "Save",
+        "saving": "Saving…",
+        "saved": "Album details saved",
+        "failed": "Could not save album details"
+      },
       "shareGallery": "Share this gallery",
       "copied": "Copied!",
       "copyLink": "Copy link",
@@ -201,6 +208,7 @@
       "published": "Album published",
       "publishFailed": "Could not publish album",
       "editShare": "Edit share link",
+      "editShareWarning": "The old link and any printed QR code stop working as soon as you save. Share the new link and print the QR code again.",
       "editShareLabel": "Share link slug",
       "saveShare": "Save link",
       "savingShare": "Saving...",

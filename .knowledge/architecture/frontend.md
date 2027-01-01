@@ -18,7 +18,7 @@ Chakra UI v3 and Emotion provide components, layout and styling. The theme defin
 
 # Live updates and routes
 
-The browser consumes server-sent events for photo and archive state. The full-size photo view identifies its photo by id, so photos that arrive or leave never swap the open one; a removed photo is replaced by a message while Next and Previous still lead to its neighbors. The principal routes are `/auth/login`, `/admin`, `/admin/events/new`, `/admin/events/{id}`, `/admin/events/{id}/download`, `/gallery/{slug}`, `/gallery/{slug}/view`, and `/gallery/{slug}/download`. Admin routes require a signed-in session. The ZIP chooser is shared, but its owner route and APIs require ownership of an active album, while the guest route uses a gallery cookie.
+The browser consumes server-sent events for photo and archive state. The full-size photo view identifies its photo by id, so photos that arrive or leave never swap the open one; a removed photo is replaced by a message while Next and Previous still lead to its neighbors. The principal routes are `/auth/login`, `/admin`, `/admin/events/new`, `/admin/events/{id}`, `/admin/events/{id}/download`, `/admin/events/{id}/preview`, `/gallery/{slug}`, `/gallery/{slug}/view`, and `/gallery/{slug}/download`. Admin routes require a signed-in session. The ZIP chooser is shared, but its owner route and APIs require ownership of an active album, while the guest route uses a gallery cookie. The gallery view is shared the same way: an owner's Preview opens it at the admin route with the owner session, for drafts too. The guest link still asks the owner for the gallery password, so an owner can check it as a guest would.
 
 # Storefront preview
 
