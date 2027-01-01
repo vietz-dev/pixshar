@@ -293,6 +293,7 @@ export default function Lightbox({
                   py="24px"
                   color="gray.200"
                   textAlign="center"
+                  textWrap="balance"
                 >
                   {t("removed")}
                 </Text>

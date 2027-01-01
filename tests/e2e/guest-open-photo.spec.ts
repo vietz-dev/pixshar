@@ -49,7 +49,7 @@ const picture = (page: Page) => viewer(page).getByRole("img", { name: "Photo", e
 const shows = (page: Page, photoId: string) =>
   expect(picture(page)).toHaveAttribute("src", new RegExp(`/${photoId}/`));
 
-// PIXS-71 finding 2: an upload moved every photo one place on and swapped the one a guest was looking at.
+// Found in an end-to-end review: an upload swapped the photo a guest was looking at.
 test("A guest's open photo stays when another photo arrives", async ({ page, owner, album }) => {
   const first = await apiAddPhoto(owner, album.id, files.first);
   await unlock(page, album.slug);
@@ -66,7 +66,7 @@ test("A guest's open photo stays when another photo arrives", async ({ page, own
   await shows(page, second);
 });
 
-// PIXS-71 finding 2: a deleted photo stayed with guests until they reloaded the page.
+// Found in the same review: a deleted photo stayed with guests until they reloaded the page.
 test("A photo the owner deletes leaves the guest's view and grid without a reload", async ({
   page,
   owner,
@@ -95,7 +95,7 @@ test("A photo the owner deletes leaves the guest's view and grid without a reloa
   await expect(tiles(page)).toHaveCount(2);
 });
 
-// PIXS-71 finding 2: Download of a deleted photo got a 404 and the guest saw nothing happen.
+// Found in the same review: Download of a deleted photo got a 404 and the guest saw nothing.
 test("Downloading a deleted photo says that it was removed", async ({ page, owner, album }) => {
   const photo = await apiAddPhoto(owner, album.id, files.first);
   await unlock(page, album.slug);

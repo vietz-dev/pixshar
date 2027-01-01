@@ -58,7 +58,7 @@ describe("Approved Fly readiness: shared live photo notifications", () => {
     }
   }, 45_000);
 
-  // PIXS-71 finding 2: guests kept a photo the owner had deleted until they reloaded.
+  // Found in an end-to-end review: guests kept a deleted photo until they reloaded the page.
   it("tells a guest which photo the owner deleted", async () => {
     const admin = await signInAdmin();
     const event = await createEvent(admin, { password: "gallery-password" });
