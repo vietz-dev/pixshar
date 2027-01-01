@@ -27,7 +27,7 @@ mc anonymous set download rehearsal/photos >/dev/null
 signed() { mc share download --expire "$1" --json rehearsal/photos/parity.jpg | python3 -c 'import json,sys; print(json.load(sys.stdin)["share"])'; }
 old=$(signed 1h)
 expect() { actual=$(probe -sS -o /tmp/body -w '%{http_code}' "$2"); [ "$actual" = "$1" ] || { echo "Expected $1, got $actual" >&2; exit 1; }; }
-bytes() { docker exec "$container" cmp /tmp/parity.jpg /tmp/body; }
+bytes() { docker exec "$container" sh -c 'set -- $(sha256sum /tmp/parity.jpg /tmp/body); [ "$1" = "$3" ]'; }
 expect 200 "$url/photos/parity.jpg"
 expect 200 "$url/photos?list-type=2"
 expect 200 "$old"
