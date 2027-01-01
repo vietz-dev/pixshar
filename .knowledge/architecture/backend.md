@@ -3,7 +3,7 @@ type: Architecture
 title: Backend
 description: Laravel Go serves pages and the API; a separate process handles photo and archive work.
 tags: [backend, go, laravel, postgres]
-timestamp: 2026-07-03T00:00:00Z
+timestamp: 2027-01-01T00:00:00Z
 ---
 
 # Runtime
@@ -20,7 +20,7 @@ Stripe Checkout is test-only and off by default. Server-owned purchase snapshots
 
 # Live updates
 
-SSE endpoints provide photo and archive updates. Each web process shares one photo-state watcher per active gallery and notifies its photo streams when the snapshot changes. Archive status still polls per stream. Stream slots and the per-guest session limit are per process.
+SSE endpoints provide photo and archive updates. Each web process shares one photo-state watcher per active gallery and notifies its photo streams when the snapshot changes. The snapshot includes the album's slug, status and password version, so streams recheck a guest's access as soon as one of them changes. Archive status still polls per stream. Stream slots and the per-guest session limit are per process.
 
 # Input and responses
 

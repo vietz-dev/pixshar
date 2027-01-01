@@ -84,13 +84,15 @@ export default function NewEventPage() {
       });
 
       if (!res.ok) {
-        throw new Error(await albumErrorMessage(res, t("createFailed"), tFields));
+        setError(await albumErrorMessage(res, t("createFailed"), tFields));
+        setSubmitting(null);
+        return;
       }
 
       const event = await res.json();
       router.push(`/admin/events/${event.id}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("createFailed"));
+    } catch {
+      setError(t("createFailed"));
       setSubmitting(null);
     }
   }

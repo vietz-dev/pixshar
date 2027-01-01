@@ -201,7 +201,7 @@ export default function AdminPage() {
                   borderRadius="control"
                   _hover={{ bg: "bg" }}
                 >
-                  Tools
+                  {t("events.tools")}
                 </Button>
               </Link>
             )}

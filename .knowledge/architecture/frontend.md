@@ -14,7 +14,7 @@ Keep the frontend `tsconfig.json` paths and `vite.config.ts` aliases aligned so 
 
 # Styling and language
 
-Chakra UI v3 and Emotion provide components, layout and styling. The theme defines semantic colors and named radii; component code uses those names rather than raw values. The `PhotoGrid` virtualizer owns its measured geometry. English and German messages are in `pixshar-go/frontend/messages`, and the frontend uses `use-intl` through its compatibility adapter.
+Chakra UI v3 and Emotion provide components, layout and styling. The theme defines semantic colors and named radii; component code uses those names rather than raw values. `bg`, `fg` and `border` are declared with `DEFAULT`, because a flat value removes Chakra's nested tokens (`fg.error`, `bg.panel`) from its own components. `fgMuted` and `fg.muted` are the same CSS variable and need the same value, as do `fgSubtle` and `fg.subtle`. The `PhotoGrid` virtualizer owns its measured geometry. English and German messages are in `pixshar-go/frontend/messages`, and the frontend uses `use-intl` through its compatibility adapter. The API answers in English only, so pages choose a translated message from the response status or error code and never show the API's text.
 
 # Live updates and routes
 

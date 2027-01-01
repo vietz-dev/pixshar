@@ -4,9 +4,11 @@ import { useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { Alert, Box, Button, Card, Field, Flex, Input, Stack, Text } from "@chakra-ui/react";
+import { authError } from "@/lib/authErrorMessage";
 
 export default function ResetPasswordPage() {
   const t = useTranslations("auth.resetPassword");
+  const tErrors = useTranslations("auth.errors");
   const token =
     typeof window !== "undefined"
       ? (new URLSearchParams(window.location.search).get("token") ?? "")
@@ -32,12 +34,13 @@ export default function ResetPasswordPage() {
         body: JSON.stringify({ token, newPassword }),
       });
       if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
-        throw new Error(data.message || data.error || t("failed"));
+        const refusal = await authError(res, t("failed"), tErrors);
+        setError(refusal.code === "INVALID_TOKEN" ? t("invalidLink") : refusal.message);
+        return;
       }
       setDone(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("failed"));
+    } catch {
+      setError(t("failed"));
     } finally {
       setLoading(false);
     }

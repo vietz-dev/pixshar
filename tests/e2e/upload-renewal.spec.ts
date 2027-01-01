@@ -174,7 +174,7 @@ for (const role of ["guest", "owner"] as const) {
     expect(starts).toBe(1);
 
     await page.clock.fastForward(20_000);
-    await expect(page.getByText("All 1 photos uploaded")).toBeVisible();
+    await expect(page.getByText("1 photo uploaded")).toBeVisible();
     expect(starts).toBe(2);
   });
 }

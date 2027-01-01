@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"go.laravel.com/web"
 	"io"
+	"strings"
 )
 
 type jsonFields struct {
@@ -86,6 +87,13 @@ func (f *jsonFields) text(name string, min, max int, optional bool) string {
 			"message": fmt.Sprintf("String must contain at most %d character(s)", max), "path": []string{name}})
 	}
 	return s
+}
+
+func (f *jsonFields) trimmedText(name string, min, max int) string {
+	if value, ok := f.data[name].(string); ok {
+		f.data[name] = strings.TrimSpace(value)
+	}
+	return f.text(name, min, max, false)
 }
 
 func (f *jsonFields) response() *web.Response {

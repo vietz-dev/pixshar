@@ -24,6 +24,8 @@ interface PhotoGridProps {
   selectable?: boolean;
   selectedIds?: Set<string>;
   onToggleSelect?: (id: string) => void;
+  /** Uploaded photos are still on their way, so an empty grid must not ask for an upload. */
+  awaitingPhotos?: boolean;
 }
 
 const GAP = 8;
@@ -88,6 +90,7 @@ export default function PhotoGrid({
   selectable,
   selectedIds,
   onToggleSelect,
+  awaitingPhotos = false,
 }: PhotoGridProps) {
   const t = useTranslations("photoGrid");
   const tCommon = useTranslations("common");
@@ -246,7 +249,7 @@ export default function PhotoGrid({
         color="fgSubtle"
         fontSize="13.5px"
       >
-        {t("noPhotos")}
+        {awaitingPhotos ? t("processing") : t("noPhotos")}
       </Box>
     );
   }

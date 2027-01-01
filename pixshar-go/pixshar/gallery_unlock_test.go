@@ -12,13 +12,13 @@ func TestGalleryUnlockTotalLimitAcrossAlbums(t *testing.T) {
 	ctx := t.Context()
 	const address = "192.0.2.10"
 	for guest := range 120 {
-		finish := app.reserveGalleryGuess(ctx, "wedding", address)
+		finish, _ := app.reserveGalleryGuess(ctx, "wedding", address)
 		if finish == nil {
 			t.Fatalf("guest %d hit the total limit early", guest+1)
 		}
 		finish(true)
 	}
-	if finish := app.reserveGalleryGuess(ctx, "reception", address); finish != nil {
+	if finish, _ := app.reserveGalleryGuess(ctx, "reception", address); finish != nil {
 		finish(true)
 		t.Fatal("an unlock in a second album escaped the address's total limit")
 	}
@@ -29,7 +29,8 @@ func TestGalleryUnlockDoesNotRefundANewerWindow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		app := &App{limits: make(map[string]quota)}
 		reserve := func() func(bool) {
-			return app.reserveGalleryGuess(t.Context(), "wedding", "192.0.2.10")
+			finish, _ := app.reserveGalleryGuess(t.Context(), "wedding", "192.0.2.10")
+			return finish
 		}
 		previous := reserve()
 		if previous == nil {

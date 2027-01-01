@@ -2,17 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
-import {
-  Badge,
-  Box,
-  Button,
-  Card,
-  Flex,
-  Heading,
-  Progress,
-  SimpleGrid,
-  Text,
-} from "@chakra-ui/react";
+import { Badge, Box, Button, Card, Flex, Progress, SimpleGrid, Text } from "@chakra-ui/react";
 import AlertDialog from "./AlertDialog";
 import type { DownloadState } from "./DownloadButton";
 
@@ -21,7 +11,6 @@ type Quality = "DISPLAY" | "ORIGINAL";
 interface AdminDownloadState {
   quality: Quality;
   status: string;
-  message: string;
   photoCount: number;
   processedPhotos: number;
   uploadProgress: number;
@@ -67,9 +56,6 @@ export default function DownloadPanel({
   const t = useTranslations("download.panel");
   return (
     <Box mb="16px">
-      <Heading as="h3" fontSize="14px" fontWeight="600" color="fg" m="0 0 12px">
-        {t("heading")}
-      </Heading>
       <VariantPanel
         eventId={eventId}
         quality="DISPLAY"
@@ -101,7 +87,6 @@ function VariantPanel({
   hint: string;
 }) {
   const t = useTranslations("download.panel");
-  const tCommon = useTranslations("common");
   const [state, setState] = useState<AdminDownloadState | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -215,6 +200,12 @@ function VariantPanel({
 
   const statusLabel = STATUS_LABEL[state.status] ?? STATUS_LABEL.NONE;
   const statusPalette = STATUS_PALETTE[state.status] ?? STATUS_PALETTE.NONE;
+  const statusHint =
+    state.status === "NONE"
+      ? t("hintNone")
+      : state.status === "DEBOUNCING" && !state.failureReason
+        ? t("hintWaiting")
+        : null;
   const isBuilding = state.status === "BUILDING" || state.status === "QUEUED";
   const canCancel = isBuilding || state.status === "DEBOUNCING";
   const canBuildNow = state.status === "DEBOUNCING";
@@ -246,9 +237,11 @@ function VariantPanel({
               <Box w="6px" h="6px" borderRadius="50%" bg="colorPalette.solid" />
               {statusLabel}
             </Badge>
-            <Text fontSize="13px" color="fgMuted">
-              {state.message}
-            </Text>
+            {statusHint && (
+              <Text fontSize="13px" color="fgMuted">
+                {statusHint}
+              </Text>
+            )}
           </Flex>
           <Flex gap="8px">
             {canCancel && (
@@ -403,17 +396,17 @@ function VariantPanel({
             py="8px"
             borderRadius="7px"
           >
-            {state.failureReason}
+            {canCancel ? t("buildFailedRetrying") : t("buildFailed")}
           </Box>
         )}
       </Card.Body>
 
       <AlertDialog
         open={cancelOpen}
-        title={t("cancelButton")}
+        title={t("cancelTitle")}
         description={t("cancelConfirm")}
-        cancelLabel={tCommon("close")}
-        confirmLabel={t("cancelButton")}
+        cancelLabel={t("cancelKeep")}
+        confirmLabel={t("cancelBuild")}
         destructive
         onCancel={() => setCancelOpen(false)}
         onConfirm={handleCancel}

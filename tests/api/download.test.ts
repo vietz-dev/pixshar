@@ -235,6 +235,43 @@ describe("Gallery archive download", () => {
       });
     });
 
+    // Guests kept reading that a newer version was being prepared after the owner had cancelled it.
+    describe("Given finished ZIP files and a rebuild the owner cancels", () => {
+      it("Then guests get the finished files without a newer version announced", async () => {
+        const party = await createEvent(adminCookie, { password: "cancelled-rebuild" });
+        try {
+          await uploadAndProcessPhoto(adminCookie, party);
+          const control = (action: string, method = "POST") =>
+            authedFetch(`/api/events/${party.id}/download/${action}?quality=DISPLAY`, adminCookie, {
+              method,
+            });
+          await control("build-now");
+          const built = await pollAdminStatus(
+            adminCookie,
+            party.id,
+            "DISPLAY",
+            (status) => status === "READY",
+          );
+          expect(built).toBe("READY");
+
+          expect((await control("rebuild-all")).status).toBe(200);
+          expect((await control("cancel")).status).toBe(200);
+          const status = await control("status", "GET");
+          expect(await status.json()).toMatchObject({ status: "CANCELLED" });
+
+          const guest = await unlockGallery(party.slug, "cancelled-rebuild");
+          const res = await authedFetch(`/api/gallery/${party.slug}/download`, guest);
+          const { DISPLAY } = ((await res.json()) as BothVariantsBody).variants;
+          expect(DISPLAY).toMatchObject({
+            building: false,
+            parts: [{ rebuilding: false }],
+          });
+        } finally {
+          await deleteEvent(adminCookie, party.id);
+        }
+      });
+    });
+
     describe("Given no admin session", () => {
       it("Then it returns 401", async () => {
         const res = await fetch(`${API}/api/events/${event.id}/download/cancel`, {

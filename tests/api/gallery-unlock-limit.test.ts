@@ -33,6 +33,26 @@ describe("Gallery unlocks from one shared address", () => {
     }
   });
 
+  // The password form tells the guest how long to wait.
+  it("tells a guest refused after five wrong passwords when to try again", async () => {
+    const admin = await signInAdmin();
+    const event = await createEvent(admin, { name: "Garden party", password });
+    try {
+      for (let guess = 0; guess < 5; guess++) await unlock(event.slug, `guess-${guess}`);
+      const refused = await fetch(`${API}/api/gallery/${event.slug}/unlock`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      expect(refused.status).toBe(429);
+      const seconds = Number(refused.headers.get("Retry-After"));
+      expect(seconds).toBeGreaterThanOrEqual(1);
+      expect(seconds).toBeLessThanOrEqual(60);
+    } finally {
+      await deleteEvent(admin, event.id);
+    }
+  });
+
   it("admits a burst of correct passwords but does not let simultaneous wrong guesses exceed five", async () => {
     const admin = await signInAdmin();
     const event = await createEvent(admin, { name: "Wedding reception", password });

@@ -5,9 +5,11 @@ import Link from "next/link";
 import { usePage } from "@inertiajs/react";
 import { useTranslations } from "next-intl";
 import { Alert, Box, Button, Card, Field, Flex, Input, Stack, Text } from "@chakra-ui/react";
+import { authError } from "@/lib/authErrorMessage";
 
 export default function SignupPage() {
   const t = useTranslations("auth.signup");
+  const tErrors = useTranslations("auth.errors");
   const { hostedMode } = usePage<{ hostedMode?: boolean }>().props;
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -28,12 +30,12 @@ export default function SignupPage() {
         body: JSON.stringify({ name: name.trim(), email: email.trim() }),
       });
       if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
-        throw new Error(data.message || data.error || t("failed"));
+        setError((await authError(res, t("failed"), tErrors)).message);
+        return;
       }
       setSubmitted(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("failed"));
+    } catch {
+      setError(t("failed"));
     } finally {
       setLoading(false);
     }
@@ -50,12 +52,12 @@ export default function SignupPage() {
         body: JSON.stringify({ email: email.trim() }),
       });
       if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { message?: string };
-        throw new Error(data.message || t("resendFailed"));
+        setError((await authError(res, t("resendFailed"), tErrors)).message);
+        return;
       }
       setResent(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("resendFailed"));
+    } catch {
+      setError(t("resendFailed"));
     } finally {
       setResending(false);
     }

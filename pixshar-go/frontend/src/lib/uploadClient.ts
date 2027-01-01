@@ -7,9 +7,10 @@
 //   3. PUT the bytes straight to S3 (never through the API), with progress.
 //   4. POST {completeUrl} with the ids that landed → server starts processing.
 
+import { retryAfterSeconds } from "./retryAfter";
+
 const MAX_FILE_SIZE = 50 * 1024 * 1024; // Must match the API's maxPhotoBytes.
 const RENEW_BEFORE_MS = 5_000;
-const DEFAULT_RETRY_AFTER_SECONDS = 60;
 const ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"]);
 const MIME_BY_EXT: Record<string, string> = {
   jpg: "image/jpeg",
@@ -195,7 +196,7 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
   }
 
   async function waitToRetry(refusal: Response) {
-    const seconds = Number(refusal.headers.get("Retry-After")) || DEFAULT_RETRY_AFTER_SECONDS;
+    const seconds = retryAfterSeconds(refusal);
     // Background tabs throttle timers, so measure against the clock instead of counting ticks.
     const until = Date.now() + seconds * 1_000;
     for (let left = until - Date.now(); left > 0 && !shouldAbort?.(); left = until - Date.now()) {

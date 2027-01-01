@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { Box, Button, Field, Flex, Heading, Input, Text } from "@chakra-ui/react";
+import { retryAfterSeconds } from "@/lib/retryAfter";
 
 interface GalleryEvent {
   id: string;
@@ -31,8 +32,9 @@ export default function GalleryGatePage() {
     async function loadEvent() {
       try {
         const gallery = await fetch(`/api/gallery/${slug}`, { credentials: "include", signal });
-        if (gallery.ok) {
-          router.push(`/gallery/${slug}/view`);
+        // Only an unlocked guest can reach the load limit, and the gallery page waits it out.
+        if (gallery.ok || gallery.status === 429) {
+          router.replace(`/gallery/${slug}/view`);
           return;
         }
         const info = await fetch(`/api/gallery/${slug}/info`, { signal });
@@ -63,14 +65,19 @@ export default function GalleryGatePage() {
         body: JSON.stringify({ password }),
       });
 
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || t("invalidPassword"));
+      if (res.ok) {
+        router.replace(`/gallery/${slug}/view`);
+      } else if (res.status === 401) {
+        setError(t("invalidPassword"));
+      } else if (res.status === 404) {
+        setError(t("notAvailable"));
+      } else if (res.status === 429) {
+        setError(t("tooManyAttempts", { seconds: retryAfterSeconds(res) }));
+      } else {
+        setError(t("unlockFailed"));
       }
-
-      router.push(`/gallery/${slug}/view`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("unlockFailed"));
+    } catch {
+      setError(t("unlockFailed"));
     } finally {
       setLoading(false);
     }
@@ -180,7 +187,14 @@ export default function GalleryGatePage() {
                 textAlign="center"
                 letterSpacing=".04em"
               />
-              <Field.ErrorText fontSize="12.5px" justifyContent="center" w="100%" mt="6px" mb="8px">
+              <Field.ErrorText
+                fontSize="12.5px"
+                justifyContent="center"
+                textAlign="center"
+                w="100%"
+                mt="6px"
+                mb="8px"
+              >
                 {error}
               </Field.ErrorText>
             </Field.Root>

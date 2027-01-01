@@ -13,10 +13,12 @@ export async function albumErrorMessage(
   fallback: string,
   t: TranslateAlbumFields,
 ): Promise<string> {
+  // A conflict on an album can only be its share link.
+  if (response.status === 409) return t("slugTaken");
   const data: unknown = await response.json().catch(() => null);
   if (!isRecord(data)) return fallback;
   const { error } = data;
-  if (typeof error === "string" && error.trim()) return error;
+  if (error === "Album has expired") return t("expired");
   if (!isRecord(error) || error.name !== "ZodError" || !Array.isArray(error.issues)) {
     return fallback;
   }

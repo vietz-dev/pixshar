@@ -141,7 +141,7 @@ export default function UploadTray({
     : waiting
       ? t("waitingTitle")
       : active
-        ? t("uploadingTitle", { done: fmt(done + staged), total: fmt(total) })
+        ? t("uploadingTitle", { done: done + staged, total })
         : stopped
           ? t("stoppedTitle")
           : awaitingConfirmation
@@ -150,7 +150,7 @@ export default function UploadTray({
               ? t("selectedTitle", { count: queued })
               : err > 0
                 ? t("uploadedWithFailedTitle", { done: fmt(done), failed: err })
-                : t("allUploadedTitle", { total: fmt(total) });
+                : t("allUploadedTitle", { total });
 
   const subtitle = stopping
     ? null
