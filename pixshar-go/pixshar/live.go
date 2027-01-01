@@ -64,7 +64,7 @@ func (a *App) watchPhotos(ctx context.Context, id string, snapshot *photoSnapsho
 		generation := snapshot.started
 		snapshot.mu.Unlock()
 		rows, err := a.DB.Query(ctx, `SELECT jsonb_build_object('id',id,'photographerName',"photographerName",
-            'placeholderDataUrl',"placeholderDataUrl",'thumbKey',"thumbKey",'displayKey',"displayKey") FROM photo
+            'placeholderDataUrl',"placeholderDataUrl",'thumbKey',"thumbKey",'displayKey',"displayKey",`+photoPlaceJSON+`) FROM photo
             WHERE "eventId"=$1 AND status='PROCESSED' ORDER BY "createdAt",id`, id)
 		var photos []Object
 		if err == nil {

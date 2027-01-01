@@ -170,7 +170,11 @@ func (a *App) Migrate(ctx context.Context) error {
                 ADD COLUMN IF NOT EXISTS native_put_expires_at timestamp,
                 ADD COLUMN IF NOT EXISTS native_upload_key text,
                 ADD COLUMN IF NOT EXISTS native_probe_at timestamp,
-                ADD COLUMN IF NOT EXISTS native_queue_entered_at timestamp;
+                ADD COLUMN IF NOT EXISTS native_queue_entered_at timestamp,
+                ADD COLUMN IF NOT EXISTS native_upload_id text,
+                ADD COLUMN IF NOT EXISTS native_upload_position integer NOT NULL DEFAULT 0,
+                ADD COLUMN IF NOT EXISTS native_file_name text,
+                ADD COLUMN IF NOT EXISTS native_original_format text;
             DO $$ BEGIN
                 IF NOT EXISTS (SELECT 1 FROM pixshar_usage_migration WHERE name='initial_backfill') THEN
                     INSERT INTO pixshar_usage_fact(kind,source_id,album_id,units,observed_at)

@@ -2,6 +2,7 @@
 
 ## 2027-01-01
 * **Change**: Owners preview an album, including a draft, with their own session instead of the gallery password. Updated [admin API](/api/admin-api.md) and [frontend](/architecture/frontend.md).
+* **Change**: Albums keep the order photos were picked in, and originals download under their own file name and real extension. Updated [photos](/data-model/photos.md), [upload API](/api/upload-api.md), [gallery API](/api/gallery-api.md) and [archive generation](/architecture/archive-generation.md).
 * **Change**: Suggested share links keep German letters readable and are never empty. Updated [events](/data-model/events.md).
 * **Change**: Refused guest requests carry `Retry-After`, and guest pages wait and load again by themselves. Access changes wake photo streams at once. A canceled rebuild is no longer announced to guests. Updated [gallery API](/api/gallery-api.md) and [backend](/architecture/backend.md).
 * **Change**: Album names are trimmed, and photo batches of 1,000 IDs are accepted. Updated [admin API](/api/admin-api.md).

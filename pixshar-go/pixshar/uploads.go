@@ -6,11 +6,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
+	"mime"
 	"net/url"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -33,6 +34,8 @@ const (
 	albumUploadStarts = 500
 	guestUploadStarts = 50
 )
+
+var uploadIDPattern = regexp.MustCompile("^[a-z0-9-]{1,64}$")
 
 var imageTypes = map[string]string{"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic", "image/heif": "heif"}
 
@@ -59,7 +62,7 @@ func (a *App) getURL(ctx context.Context, event, key, name string) (string, erro
 	}
 	in := &s3.GetObjectInput{Bucket: &a.Bucket, Key: &key}
 	if name != "" {
-		in.ResponseContentDisposition = aws.String(fmt.Sprintf("attachment; filename=%q", name))
+		in.ResponseContentDisposition = aws.String(mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	}
 	request, err := a.Browser.PresignGetObject(ctx, in, s3.WithPresignExpires(lifetime))
 	if err != nil {
@@ -120,6 +123,7 @@ type uploadFile struct {
 	ContentType string `json:"contentType"`
 	Hash        string `json:"fileHash"`
 	Size        int64  `json:"size"`
+	place       uploadPlace
 }
 
 func (f uploadFile) valid() bool {
@@ -222,8 +226,10 @@ func InitUpload(actor string) func(*web.Request, string) *web.Response {
 		var input struct {
 			Files        []uploadFile `json:"files"`
 			Photographer string       `json:"photographerName"`
+			Upload       string       `json:"uploadId"`
 		}
-		if r.JSONInto(&input) != nil || len(input.Files) < 1 || len(input.Files) > 200 || textLength(input.Photographer) > 100 {
+		if r.JSONInto(&input) != nil || len(input.Files) < 1 || len(input.Files) > 200 || textLength(input.Photographer) > 100 ||
+			(input.Upload != "" && !uploadIDPattern.MatchString(input.Upload)) {
 			return problem(400, "Invalid upload metadata")
 		}
 		order := make([]int, len(input.Files))
@@ -256,6 +262,9 @@ func InitUpload(actor string) func(*web.Request, string) *web.Response {
 			if actor == "GUEST" && albumBudget.guestNameRequired && strings.TrimSpace(input.Photographer) == "" {
 				return guestNameRequired
 			}
+			if err := placeUpload(r, tx, id, input.Upload, input.Files); err != nil {
+				return err
+			}
 			for _, i := range order {
 				result, err := a.initUpload(r, tx, id, actor, guest, strings.TrimSpace(input.Photographer), input.Files[i], albumBudget)
 				if err != nil {
@@ -277,10 +286,13 @@ func (a *App) initUpload(ctx context.Context, tx pgx.Tx, event, actor, guest, ph
 	photoID, ext := ID(), imageTypes[file.ContentType]
 	canonical := stagingKey(event, photoID, ext, "")
 	_, err := tx.Exec(ctx, `INSERT INTO photo(id,"eventId","photographerName","originalKey","displayKey","thumbKey",
-		"uploadedBy","fileHash",native_expected_size,native_upload_key,native_probe_at,"createdAt","updatedAt")
-		VALUES ($1,$2,NULLIF($3,''),$4,'','',$5,$6,$7,$8,now()+interval '30 seconds',now(),now())
+		"uploadedBy","fileHash",native_expected_size,native_upload_key,native_probe_at,"createdAt","updatedAt",
+		native_upload_id,native_upload_position,native_file_name)
+		VALUES ($1,$2,NULLIF($3,''),$4,'','',$5,$6,$7,$8,now()+interval '30 seconds',COALESCE($9,now()),now(),
+			NULLIF($10,''),$11,NULLIF($12,''))
 		ON CONFLICT ("eventId","fileHash") DO NOTHING`,
-		photoID, event, photographer, originalKey(event, photoID, ext), actor, file.Hash, file.Size, canonical)
+		photoID, event, photographer, originalKey(event, photoID, ext), actor, file.Hash, file.Size, canonical,
+		file.place.started, file.place.upload, file.place.position, file.place.name)
 	if err != nil {
 		return nil, err
 	}
@@ -757,10 +769,11 @@ func PhotoDownload(r *web.Request, id string) *web.Response {
 	}
 	a := From(r)
 	photo := r.PathValue("photo")
-	var key, name string
+	var key, credit, name, format string
 	guest := r.PathValue("slug") != ""
-	err := a.DB.QueryRow(r, `SELECT "originalKey",COALESCE(NULLIF("photographerName",''),'photo')
-        FROM photo WHERE "eventId"=$1 AND id=$2 AND (NOT $3 OR status='PROCESSED')`, id, photo, guest).Scan(&key, &name)
+	err := a.DB.QueryRow(r, `SELECT "originalKey",COALESCE(NULLIF("photographerName",''),'photo'),
+        COALESCE(native_file_name,''),COALESCE(native_original_format,'')
+        FROM photo WHERE "eventId"=$1 AND id=$2 AND (NOT $3 OR status='PROCESSED')`, id, photo, guest).Scan(&key, &credit, &name, &format)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return problem(404, "Photo not found")
 	}
@@ -770,7 +783,7 @@ func PhotoDownload(r *web.Request, id string) *web.Response {
 	if !validPhotoObjectKey(id, photo, key) {
 		return problem(404, "Photo not found")
 	}
-	url, err := a.getURL(r, id, key, safeFilename(name)+"-"+safeFilename(photo)+".jpg")
+	url, err := a.getURL(r, id, key, photoFile(name, format, safeFilename(credit)+"-"+safeFilename(photo), key))
 	if err != nil {
 		return uploadFailure(err)
 	}

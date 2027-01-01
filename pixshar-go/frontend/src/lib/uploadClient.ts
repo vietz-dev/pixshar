@@ -68,6 +68,9 @@ export interface PresignedUploadOptions {
   batchSize?: number;
 }
 
+// A retry continues the upload a file was first sent in, so photos that failed rejoin the others.
+const uploadIds = new WeakMap<File, string>();
+
 function fileExt(file: File): string {
   return file.name.split(".").pop()?.toLowerCase() || "jpg";
 }
@@ -163,6 +166,11 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
     throw new Error("Secure context required for uploads (HTTPS or localhost).");
   }
 
+  const newUploadId = crypto.randomUUID();
+  for (const { file } of items) {
+    if (!uploadIds.has(file)) uploadIds.set(file, newUploadId);
+  }
+
   // 1. Validate + hash (bounded concurrency). Build metadata aligned with items.
   const metas = await mapPool(items, batchSize, async (it) => {
     const err = validateFile(it.file);
@@ -190,9 +198,13 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
 
   if (valid.length === 0) return;
 
-  for (let offset = 0; offset < valid.length; offset += 200) {
-    if (shouldAbort?.()) break;
-    await uploadBatch(valid.slice(offset, offset + 200));
+  for (let rest = valid; rest.length > 0 && !shouldAbort?.();) {
+    const uploadId = uploadIds.get(rest[0].it.file);
+    const batch = new Set(
+      rest.filter(({ it }) => uploadIds.get(it.file) === uploadId).slice(0, 200),
+    );
+    await uploadBatch([...batch]);
+    rest = rest.filter((entry) => !batch.has(entry));
   }
 
   async function waitToRetry(refusal: Response) {
@@ -215,6 +227,7 @@ export async function presignedUpload(opts: PresignedUploadOptions): Promise<voi
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           files: validBatch.map((v) => v.meta),
+          uploadId: uploadIds.get(validBatch[0].it.file),
           ...(photographerName ? { photographerName } : {}),
         }),
       });

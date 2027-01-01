@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   API,
+  attachmentName,
   authedFetch,
   createEvent,
   deleteEvent,
@@ -25,19 +26,20 @@ afterAll(async () => {
   if (event) await deleteEvent(cookie, event.id);
 });
 
-it("retains JPEG, PNG, WebP and HEIF original bytes and legacy .jpg attachment names", async () => {
+// Source: originals must download with their real extension and a readable name, singly and in the ZIP.
+it("downloads JPEG, PNG, WebP and HEIF originals unchanged under their own names", async () => {
   const started = performance.now();
   const phase = (name: string) =>
     console.log(`Media format phase: ${name} at ${Math.round(performance.now() - started)} ms`);
   phase("upload started");
   const sources = await Promise.all(
     [
-      ["jpg", "jpeg"],
-      ["png", "png"],
-      ["webp", "webp"],
-      ["heic", "heic"],
-      ["heic", "heif"],
-    ].map(async ([extension, subtype], index) => {
+      ["jpg", "jpeg", "IMG_4821.JPG", "IMG_4821.jpg"],
+      ["png", "png", "Screenshot 24.12.2026.png", "Screenshot 24.12.2026.png"],
+      ["webp", "webp", "Müller & Jäger.webp", "Müller & Jäger.webp"],
+      ["heic", "heic", "IMG_4821.HEIC", "IMG_4821 (2).heic"],
+      ["heic", "heif", "img_4821.heif", "img_4821 (3).heif"],
+    ].map(async ([extension, subtype, fileName, savedAs], index) => {
       const bytes = await readFile(
         new URL(`../fixtures/media/parity.${extension}`, import.meta.url),
       );
@@ -46,7 +48,8 @@ it("retains JPEG, PNG, WebP and HEIF original bytes and legacy .jpg attachment n
         index === 4 ? Buffer.concat([bytes, Buffer.from([0, 0, 0, 8, 102, 114, 101, 101])]) : bytes;
       const fileHash = createHash("sha256").update(content).digest("hex");
       return {
-        fileName: `original.${subtype}`,
+        fileName,
+        savedAs,
         ext: subtype,
         contentType: `image/${subtype}`,
         size: content.length,
@@ -59,7 +62,7 @@ it("retains JPEG, PNG, WebP and HEIF original bytes and legacy .jpg attachment n
   const init = await authedFetch(`${prefix}/init`, cookie, {
     method: "POST",
     body: JSON.stringify({
-      files: sources.map(({ content: _content, ...meta }) => meta),
+      files: sources.map(({ content: _content, savedAs: _savedAs, ...meta }) => meta),
       photographerName: "Color sample",
     }),
   });
@@ -98,7 +101,7 @@ it("retains JPEG, PNG, WebP and HEIF original bytes and legacy .jpg attachment n
       const { url } = (await r.json()) as { url: string };
       const download = await fetch(url);
       expect(download.status).toBe(200);
-      expect(download.headers.get("content-disposition")).toMatch(/attachment; filename=".*\.jpg"/);
+      expect(attachmentName(download)).toBe(sourceById.get(id)!.savedAs);
       expect(download.headers.get("content-type")).toBe(sourceById.get(id)!.contentType);
       expect(Buffer.from(await download.arrayBuffer())).toEqual(sourceById.get(id)!.content);
       expect((await fetch(new URL(new URL(url).pathname, url))).status).toBe(403);
@@ -129,14 +132,16 @@ it("retains JPEG, PNG, WebP and HEIF original bytes and legacy .jpg attachment n
       .toEqual([5, 5]);
     phase("archive download started");
     const variants = await archives();
+    const unpacked: Record<string, Map<string, string>> = {
+      ORIGINAL: new Map(),
+      DISPLAY: new Map(),
+    };
     await Promise.all(
       Object.entries(variants).flatMap(([quality, variant]) =>
         variant.parts.map(async (part, index) => {
           const response = await fetch(part.url);
           expect(response.status).toBe(200);
-          expect(response.headers.get("content-disposition")).toMatch(
-            /attachment; filename=".*\.zip"/,
-          );
+          expect(attachmentName(response)).toMatch(/\.zip$/);
           const path = join(directory, `${quality}-${index}.zip`);
           await writeFile(path, Buffer.from(await response.arrayBuffer()));
           const result = JSON.parse(
@@ -156,17 +161,18 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
               { encoding: "utf8" },
             ),
           ) as Record<string, [string, string]>;
-          expect(Object.keys(result)).toHaveLength(part.photoCount);
           for (const [member, [magic, digest]] of Object.entries(result)) {
-            const match = member.match(
-              new RegExp(`^${event.slug}/color_sample/([a-f0-9]+)\\.jpg$`),
-            );
-            expect(match).not.toBeNull();
-            if (quality === "ORIGINAL") expect(digest).toBe(sourceById.get(match![1])!.fileHash);
-            else expect(magic).toMatch(/^ffd8ff/);
+            unpacked[quality].set(member, quality === "ORIGINAL" ? digest : magic.slice(0, 6));
           }
         }),
       ),
+    );
+    const folder = `${event.slug}/color_sample/`;
+    expect(unpacked.ORIGINAL).toEqual(
+      new Map(sources.map(({ savedAs, fileHash }) => [folder + savedAs, fileHash])),
+    );
+    expect(unpacked.DISPLAY).toEqual(
+      new Map(sources.map(({ savedAs }) => [folder + savedAs.replace(/\w+$/, "jpg"), "ffd8ff"])),
     );
     phase("archive download completed");
   } finally {

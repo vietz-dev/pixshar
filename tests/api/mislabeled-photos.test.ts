@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { beforeAll, expect, it } from "vitest";
 import {
+  attachmentName,
   authedFetch,
   createEvent,
   deleteEvent,
@@ -99,6 +100,7 @@ it.each([
       const download = await fetch(url);
       expect(download.status).toBe(200);
       expect(download.headers.get("content-type")).toBe(actualType);
+      expect(attachmentName(download)).toBe(`screenshot.${format}`);
       expect(Buffer.from(await download.arrayBuffer())).toEqual(bytes);
     } finally {
       await deleteEvent(ownerCookie, event.id);
