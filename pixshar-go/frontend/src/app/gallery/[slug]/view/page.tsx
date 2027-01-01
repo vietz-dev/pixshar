@@ -47,8 +47,7 @@ export default function GalleryViewPage() {
   const [error, setError] = useState("");
   const [layout, setLayout] = useState<"masonry" | "uniform">("masonry");
   const [isMobile, setIsMobile] = useState(false);
-  const [lbIndex, setLbIndex] = useState(0);
-  const [lbOpen, setLbOpen] = useState(false);
+  const [openPhotoId, setOpenPhotoId] = useState<string | null>(null);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const refreshPolicyRef = useRef<() => void>(() => {});
   const [photoCounts, setPhotoCounts] = useState<PhotoCounts>({
@@ -59,6 +58,7 @@ export default function GalleryViewPage() {
   });
   const [activePhotographer, setActivePhotographer] = useState<string | null>(null);
   const streamedPhotosRef = useRef<Map<string, { photo: GalleryPhoto; seq: number }>>(new Map());
+  const removedPhotosRef = useRef<Map<string, number>>(new Map());
   const fetchGenRef = useRef(0);
   const authorizedGenRef = useRef(0);
   const eventSeqRef = useRef(0);
@@ -103,17 +103,18 @@ export default function GalleryViewPage() {
           authorizedGenRef.current = Math.max(authorizedGenRef.current, gen);
           if (gen !== fetchGenRef.current) return;
           // Retain photos received from photo-new after this HTTP request started so an older snapshot cannot clobber them.
-          const incomingIds = new Set(data.photos.map((p) => p.id));
+          // The same snapshot may still hold photos removed since, which must not come back.
+          const photos = data.photos.filter(
+            (p) => (removedPhotosRef.current.get(p.id) ?? 0) <= requestStartSeq,
+          );
+          const incomingIds = new Set(photos.map((p) => p.id));
           const newerStreamed: GalleryPhoto[] = [];
           for (const entry of streamedPhotosRef.current.values()) {
             if (entry.seq > requestStartSeq && !incomingIds.has(entry.photo.id)) {
               newerStreamed.push(entry.photo);
             }
           }
-          const merged =
-            newerStreamed.length > 0
-              ? { ...data, photos: [...newerStreamed, ...data.photos] }
-              : data;
+          const merged = { ...data, photos: [...newerStreamed, ...photos] };
           setError("");
           if (policySeqRef.current !== policyStartSeq && policyRef.current !== null) {
             merged.guestNameRequired = policyRef.current;
@@ -151,7 +152,19 @@ export default function GalleryViewPage() {
     return () => window.removeEventListener("resize", check);
   }, []);
 
-  // Live feed: new photos and server-confirmed processing counts appear without a refresh.
+  const removePhotos = useCallback((ids: string[]) => {
+    const seq = ++eventSeqRef.current;
+    for (const id of ids) {
+      removedPhotosRef.current.set(id, seq);
+      streamedPhotosRef.current.delete(id);
+    }
+    const removed = new Set(ids);
+    setGallery((prev) =>
+      prev ? { ...prev, photos: prev.photos.filter((p) => !removed.has(p.id)) } : prev,
+    );
+  }, []);
+
+  // Live feed: new and removed photos and server-confirmed processing counts appear without a refresh.
   const galleryLoaded = !!gallery;
   useEffect(() => {
     if (!galleryLoaded || revokedRef.current) return;
@@ -190,12 +203,16 @@ export default function GalleryViewPage() {
         return { ...prev, photos: [photo, ...prev.photos] };
       });
     });
+    es.addEventListener("photo-removed", (e) => {
+      if (revokedRef.current) return;
+      removePhotos((JSON.parse(e.data) as { ids: string[] }).ids);
+    });
     es.addEventListener("error", () => {
       // Revalidate authorization on stream failure without blanking transient network errors.
       fetchGallery(true);
     });
     return () => es.close();
-  }, [slug, galleryLoaded, fetchGallery]);
+  }, [slug, galleryLoaded, fetchGallery, removePhotos]);
 
   useEffect(() => {
     if (!uploadModalOpen) return;
@@ -284,6 +301,13 @@ export default function GalleryViewPage() {
         : processedPhotos,
     [processedPhotos, activePhotographer],
   );
+
+  // A photographer whose last photo is removed loses the chip that would clear the filter.
+  useEffect(() => {
+    if (activePhotographer && !photographers.includes(activePhotographer)) {
+      setActivePhotographer(null);
+    }
+  }, [photographers, activePhotographer]);
 
   if (loading) {
     return (
@@ -524,31 +548,37 @@ export default function GalleryViewPage() {
               placeholderDataUrl: p.placeholderDataUrl,
             }))}
             layout={isMobile ? "uniform" : layout}
-            onPhotoClick={(_, i) => {
-              setLbIndex(i);
-              setLbOpen(true);
-            }}
+            onPhotoClick={(photo) => setOpenPhotoId(photo.id)}
           />
         )}
       </Box>
 
       {/* Lightbox */}
-      {lbOpen && (
+      {openPhotoId && (
         <Lightbox
-          photos={filteredPhotos.map((p) => ({
-            id: p.id,
-            url: p.displayUrl,
-            photographerName: p.photographerName,
-            placeholderDataUrl: p.placeholderDataUrl ?? null,
-          }))}
-          index={lbIndex}
-          onClose={() => setLbOpen(false)}
-          onNext={() => setLbIndex((i) => (i + 1) % filteredPhotos.length)}
-          onPrev={() => setLbIndex((i) => (i - 1 + filteredPhotos.length) % filteredPhotos.length)}
+          // A new photographer name can take the open photo out of the filter, which is not a removal.
+          photos={processedPhotos
+            .filter(
+              (p) =>
+                !activePhotographer ||
+                p.photographerName === activePhotographer ||
+                p.id === openPhotoId,
+            )
+            .map((p) => ({
+              id: p.id,
+              url: p.displayUrl,
+              photographerName: p.photographerName,
+              placeholderDataUrl: p.placeholderDataUrl ?? null,
+            }))}
+          photoId={openPhotoId}
+          onShow={setOpenPhotoId}
+          onClose={() => setOpenPhotoId(null)}
           onDownload={async (photoId) => {
             const res = await fetch(`/api/gallery/${slug}/photos/${photoId}/download`, {
               credentials: "include",
             });
+            // The live feed can lag or be down, so the refusal itself also removes the photo.
+            if (res.status === 404) removePhotos([photoId]);
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || "Download failed");
             return data.url;

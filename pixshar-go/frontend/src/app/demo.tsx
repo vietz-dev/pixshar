@@ -16,7 +16,7 @@ const photos = [
 ];
 
 export default function Demo() {
-  const [index, setIndex] = useState<number | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
   return (
     <Box
       lang="de"
@@ -53,20 +53,19 @@ export default function Demo() {
             <PhotoGrid
               photos={photos}
               layout="masonry"
-              onPhotoClick={(_, selected) => setIndex(selected)}
+              onPhotoClick={(photo) => setOpenId(photo.id)}
             />
           </Box>
-          {index !== null && (
+          {openId && (
             <Lightbox
               photos={photos.map((photo) => ({
                 id: photo.id,
                 url: photo.displayUrl,
                 photographerName: photo.photographerName,
               }))}
-              index={index}
-              onClose={() => setIndex(null)}
-              onNext={() => setIndex((index + 1) % photos.length)}
-              onPrev={() => setIndex((index + photos.length - 1) % photos.length)}
+              photoId={openId}
+              onShow={setOpenId}
+              onClose={() => setOpenId(null)}
             />
           )}
           <Text fontSize="sm" mt={2}>
