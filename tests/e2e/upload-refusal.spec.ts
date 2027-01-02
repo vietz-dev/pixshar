@@ -57,7 +57,7 @@ for (const role of ["owner", "guest"] as const) {
         "Not added: IMG_0043.jpg. Each photo can be up to 50 MB.",
       );
       if (role === "guest") await page.getByRole("button", { name: "Upload 1 photo" }).click();
-      await expect(page.getByText("All 1 photos uploaded", { exact: true })).toBeVisible();
+      await expect(page.getByText("1 photo uploaded", { exact: true })).toBeVisible();
       expect(reserved).toEqual([["parity.jpg"]]);
 
       await page

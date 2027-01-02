@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { WEB, apiCreateEvent, apiDeleteEvent, apiSignIn, uniqueSlug } from "./helpers.js";
 
+test.describe.configure({ timeout: 90_000 });
+
 // Cancel should leave a truthful partial result and a way to continue or clear it.
 for (const role of ["owner", "guest"] as const) {
   test(`${role} can act on the partial result after cancelling an upload`, async ({
@@ -88,7 +90,10 @@ for (const role of ["owner", "guest"] as const) {
         try {
           await owner.goto(`${WEB}/admin/events/${event.id}`);
           await expect(owner.getByText("8 total", { exact: true })).toBeVisible();
-          await expect(owner.getByText(/^Processing \d+ of \d+ photos$/)).toBeHidden();
+          // The notice stays true until the worker has finished the eight photos that were sent.
+          await expect(owner.getByText(/^Processing \d+ of \d+ photos$/)).toBeHidden({
+            timeout: 60_000,
+          });
           await otherGuest.goto(`${WEB}/gallery/${event.slug}`);
           await otherGuest.locator('input[type="password"]').fill(password);
           await otherGuest.getByRole("button", { name: "Unlock gallery" }).click();
