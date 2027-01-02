@@ -210,13 +210,14 @@ func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
 	}); err != nil {
 		return err
 	}
+	format := kind
+	if kind == "heic" && extension == "heif" {
+		format = "heif"
+	}
 	if claim.Staged {
-		mediaType := "image/" + kind
-		if kind == "jpg" {
+		mediaType := "image/" + format
+		if format == "jpg" {
 			mediaType = "image/jpeg"
-		}
-		if kind == "heic" && extension == "heif" {
-			mediaType = "image/heif"
 		}
 		if err := a.publishOriginal(ctx, originalKey, input, mediaType, claim.Hash); err != nil {
 			return err
@@ -241,9 +242,9 @@ func (a *App) processPhoto(ctx context.Context, claim photoClaim) error {
 		}
 		var event string
 		err := tx.QueryRow(ctx, `UPDATE photo SET status='PROCESSED',native_claim=NULL,native_lease_until=NULL,native_ready_at=NULL,
-          "originalKey"=$3,"displayKey"=$4,"thumbKey"=$5,"sizeBytes"=$6,"placeholderDataUrl"=$7,"lastError"=NULL,"updatedAt"=now()
+          "originalKey"=$3,"displayKey"=$4,"thumbKey"=$5,"sizeBytes"=$6,"placeholderDataUrl"=$7,native_original_format=$8,"lastError"=NULL,"updatedAt"=now()
           WHERE id=$1 AND native_claim=$2 AND native_lease_until>clock_timestamp() RETURNING "eventId"`,
-			claim.ID, claim.Token, originalKey, displayKey, thumbKey, size, output.Placeholder).Scan(&event)
+			claim.ID, claim.Token, originalKey, displayKey, thumbKey, size, output.Placeholder, format).Scan(&event)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errPhotoSuperseded
 		}

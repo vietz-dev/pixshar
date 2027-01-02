@@ -10,6 +10,8 @@ timestamp: 2026-07-11T00:00:00Z
 
 Each gallery can have DISPLAY and ORIGINAL download jobs. A part keeps its index and stored photo membership across rebuilds; newly processed photos are assigned to new parts. The planner uses actual S3 object sizes, ZIP overhead and a safety margin against `DOWNLOAD_MAX_PART_BYTES` (default 2 GiB). A single photo larger than the target gets its own part.
 
+Entries are named `{gallery}/{photographer}/{file name}`, with the original format's extension in ORIGINAL and `.jpg` in DISPLAY. Parts built before photos had stored file names keep their `{photo id}.jpg` entries until they are rebuilt.
+
 The Go worker fetches each source object and writes a ZIP in store mode to temporary disk. It uploads the completed file to S3, using multipart upload above 16 MiB, and commits the part only while its claim, revision and lease remain valid. Existing sealed parts remain available while new parts build. Old objects are scheduled for later cleanup.
 
 # Scheduling and recovery

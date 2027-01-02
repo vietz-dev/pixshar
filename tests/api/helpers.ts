@@ -158,6 +158,14 @@ export async function uploadSigned(
   if (!put.ok) throw new Error(`Signed upload failed ${put.status}: ${await put.text()}`);
 }
 
+/** The file name a browser saves this signed download under. */
+export function attachmentName(response: Response): string {
+  const header = response.headers.get("content-disposition") ?? "";
+  const match = header.match(/^attachment; filename(?:\*=utf-8''(.+)|="(.+)"|=([^" ]+))$/);
+  if (!match) throw new Error(`No attachment name in: ${header}`);
+  return match[1] ? decodeURIComponent(match[1]) : (match[2] ?? match[3]);
+}
+
 /** Valid 1×1 blue-pixel PNG — with verified PNG chunk CRCs. */
 export function bluePng(): Buffer {
   return Buffer.from(

@@ -11,6 +11,7 @@ import UploadModal from "../../../../components/UploadModal";
 import DownloadButton from "../../../../components/DownloadButton";
 import { toaster } from "@/components/ui/toaster";
 import { type LoadRetry, loadRetry, useLoadRetry } from "@/lib/loadRetry";
+import { byAlbumOrder } from "../../../../lib/photoOrder";
 
 interface GalleryPhoto {
   id: string;
@@ -19,6 +20,8 @@ interface GalleryPhoto {
   displayUrl: string;
   status: string;
   placeholderDataUrl: string | null;
+  createdAt: string;
+  uploadPosition: number;
 }
 
 interface PhotoCounts {
@@ -135,7 +138,10 @@ export default function GalleryViewPage() {
               newerStreamed.push(entry.photo);
             }
           }
-          const merged = { ...data, photos: [...newerStreamed, ...photos] };
+          const merged = {
+            ...data,
+            photos: [...newerStreamed, ...photos].sort(byAlbumOrder),
+          };
           setError("");
           setRetry(null);
           if (policySeqRef.current !== policyStartSeq && policyRef.current !== null) {
@@ -210,6 +216,8 @@ export default function GalleryViewPage() {
         displayUrl: string;
         photographerName: string | null;
         placeholderDataUrl: string | null;
+        createdAt: string;
+        uploadPosition: number;
       };
       const photo: GalleryPhoto = {
         id: p.id,
@@ -218,12 +226,14 @@ export default function GalleryViewPage() {
         displayUrl: p.displayUrl,
         status: "PROCESSED",
         placeholderDataUrl: p.placeholderDataUrl ?? null,
+        createdAt: p.createdAt,
+        uploadPosition: p.uploadPosition,
       };
       const seq = ++eventSeqRef.current;
       streamedPhotosRef.current.set(p.id, { photo, seq });
       setGallery((prev) => {
         if (!prev || prev.photos.some((x) => x.id === p.id)) return prev;
-        return { ...prev, photos: [photo, ...prev.photos] };
+        return { ...prev, photos: [photo, ...prev.photos].sort(byAlbumOrder) };
       });
     });
     es.addEventListener("photo-removed", (e) => {

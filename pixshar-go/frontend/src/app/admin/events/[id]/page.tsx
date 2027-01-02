@@ -45,6 +45,7 @@ import {
   presignedUpload,
   type UploadBlock,
 } from "../../../../lib/uploadClient";
+import { byAlbumOrder } from "../../../../lib/photoOrder";
 
 // Deleting takes up to three storage calls per photo, and the server gives up on a request after 30 seconds.
 const PHOTOS_PER_REQUEST = 200;
@@ -60,6 +61,7 @@ interface Photo {
   status: string;
   uploadedBy: string;
   createdAt: string;
+  uploadPosition: number;
   placeholderDataUrl: string | null;
 }
 
@@ -363,6 +365,8 @@ export default function EventDetailPage() {
         displayUrl: string;
         photographerName: string | null;
         placeholderDataUrl: string | null;
+        createdAt: string;
+        uploadPosition: number;
       };
       setEvent((prev) => {
         if (!prev || prev.photos.some((x) => x.id === p.id)) return prev;
@@ -376,10 +380,11 @@ export default function EventDetailPage() {
           displayUrl: p.displayUrl,
           status: "PROCESSED",
           uploadedBy: "ADMIN",
-          createdAt: new Date().toISOString(),
+          createdAt: p.createdAt,
+          uploadPosition: p.uploadPosition,
           placeholderDataUrl: p.placeholderDataUrl ?? null,
         };
-        return { ...prev, photos: [photo, ...prev.photos] };
+        return { ...prev, photos: [photo, ...prev.photos].sort(byAlbumOrder) };
       });
     });
     // Let EventSource auto-reconnect on transient drops (don't close here).

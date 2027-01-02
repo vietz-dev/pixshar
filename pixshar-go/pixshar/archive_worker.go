@@ -87,7 +87,7 @@ func markArchiveProgress(ctx context.Context) {
 	}
 }
 
-type archivePhoto struct{ ID, Source, Credit string }
+type archivePhoto struct{ ID, Source, Credit, Name, Format string }
 type archivePart struct {
 	ID                     string
 	Index                  int
@@ -220,7 +220,7 @@ func (p archivePhoto) entry(slug string) string {
 	if name == "" {
 		name = "unknown"
 	}
-	return safeFilename(slug) + "/" + strings.ToLower(safeFilename(name)) + "/" + safeFilename(p.ID) + ".jpg"
+	return safeFilename(slug) + "/" + strings.ToLower(safeFilename(name)) + "/" + photoFile(p.Name, p.Format, safeFilename(p.ID), p.Source)
 }
 
 func (a *App) buildArchive(ctx context.Context, job archiveJob) error {
@@ -229,13 +229,15 @@ func (a *App) buildArchive(ctx context.Context, job archiveJob) error {
 		return err
 	}
 	rows, err := a.DB.Query(ctx, `SELECT id,CASE WHEN $2='DISPLAY' THEN "displayKey" ELSE "originalKey" END,
-        COALESCE("photographerName",'') FROM photo WHERE "eventId"=$1 AND status='PROCESSED' ORDER BY "createdAt",id`, job.Event, job.Quality)
+        COALESCE("photographerName",''),COALESCE(native_file_name,''),
+        CASE WHEN $2='DISPLAY' THEN 'jpg' ELSE COALESCE(native_original_format,'') END
+        FROM photo WHERE "eventId"=$1 AND status='PROCESSED' ORDER BY "createdAt",native_upload_position,id`, job.Event, job.Quality)
 	if err != nil {
 		return err
 	}
 	photos, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (archivePhoto, error) {
 		var p archivePhoto
-		err := r.Scan(&p.ID, &p.Source, &p.Credit)
+		err := r.Scan(&p.ID, &p.Source, &p.Credit, &p.Name, &p.Format)
 		if err == nil {
 			markArchiveProgress(ctx)
 		}

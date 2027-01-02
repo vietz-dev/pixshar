@@ -70,7 +70,7 @@ it("rebuilds Original and Display ZIPs when the owner changes or clears a photog
                 expect(response.status).toBe(200);
                 const zip = Buffer.from(await response.arrayBuffer());
                 return ["wrong_name", "right_name", "unknown"].filter((name) =>
-                  zip.includes(`${event.slug}/${name}/${photoId}.jpg`),
+                  zip.includes(`${event.slug}/${name}/event-photo.jpg`),
                 );
               }),
             );

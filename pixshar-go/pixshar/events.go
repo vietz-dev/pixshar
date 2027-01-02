@@ -19,9 +19,13 @@ import (
 const eventJSON = `to_jsonb(event)-ARRAY['passwordHash','native_gallery_password_version','native_entitlement_required']||jsonb_build_object(
     'createdAt',to_char("createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'updatedAt',to_char("updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
-const photoJSON = `to_jsonb(photo)-ARRAY['native_ready_at','native_claim','native_lease_until','native_expected_size','native_put_expires_at','native_upload_key','native_probe_at']||
-    jsonb_build_object('createdAt',to_char("createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+const photoJSON = `to_jsonb(photo)-ARRAY['native_ready_at','native_claim','native_lease_until','native_expected_size','native_put_expires_at','native_upload_key','native_probe_at',
+    'native_upload_id','native_upload_position','native_file_name','native_original_format']||
+    jsonb_build_object(` + photoPlaceJSON + `,
     'updatedAt',to_char("updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
+
+// A page inserts photos that arrive on the live stream by these fields, in the order of albumPhotoOrder.
+const photoPlaceJSON = `'createdAt',to_char("createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'uploadPosition',native_upload_position`
 
 func Events(r *web.Request, admin adminSession) *web.Response {
 	if response := throttle(r, "events-index", 60); response != nil {
@@ -415,11 +419,11 @@ func Gallery(r *web.Request, id string) *web.Response {
 }
 
 func photosWithURLs(r *web.Request, id string, guest bool) ([]Object, error) {
-	query := `SELECT ` + photoJSON + ` FROM photo WHERE "eventId"=$1 ORDER BY "createdAt" DESC,id`
+	query := `SELECT ` + photoJSON + ` FROM photo WHERE "eventId"=$1 ORDER BY ` + albumPhotoOrder
 	if guest {
 		query = `SELECT jsonb_build_object('id',id,'photographerName',"photographerName",'status',status,
-        'placeholderDataUrl',"placeholderDataUrl",'thumbKey',"thumbKey",'displayKey',"displayKey")
-        FROM photo WHERE "eventId"=$1 AND status='PROCESSED' ORDER BY "createdAt" DESC,id`
+        'placeholderDataUrl',"placeholderDataUrl",'thumbKey',"thumbKey",'displayKey',"displayKey",` + photoPlaceJSON + `)
+        FROM photo WHERE "eventId"=$1 AND status='PROCESSED' ORDER BY ` + albumPhotoOrder
 	}
 	photos, err := objects(r, query, id)
 	if err != nil {

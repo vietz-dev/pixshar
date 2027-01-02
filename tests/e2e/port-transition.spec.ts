@@ -205,7 +205,9 @@ test("native gallery uploads, archive generations, real downloads and bulk confi
     const originalResponse = await guest.request.get(originalUrl);
     expect(originalResponse.ok()).toBeTruthy();
     expect(await originalResponse.body()).toEqual(original);
-    expect(originalResponse.headers()["content-disposition"]).toMatch(/\.jpg"/);
+    expect(originalResponse.headers()["content-disposition"]).toBe(
+      "attachment; filename=winter-landscape.png",
+    );
     expect(originalResponse.headers()["content-type"]).toBe("image/png");
 
     const photo = mobile.getByRole("button", { name: "Open photo by Studio Fixture" });
@@ -334,7 +336,9 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
           { encoding: "utf8" },
         ),
       );
-      expect(result.name).toBe(`${slug}/studio_fixture/${originalId}.jpg`);
+      expect(result.name).toBe(
+        `${slug}/studio_fixture/winter-landscape.${quality === "ORIGINAL" ? "png" : "jpg"}`,
+      );
       if (quality === "ORIGINAL") {
         expect(result.magic).toBe("89504e47");
         expect(result.hash).toBe(createHash("sha256").update(original).digest("hex"));
