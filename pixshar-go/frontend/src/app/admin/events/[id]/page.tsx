@@ -30,8 +30,11 @@ import { EVENT_STATUS_PALETTE } from "../../page";
 import { FilterChip, FilterChipCount } from "../../../../components/ui/filter-chip";
 import PhotoGrid from "../../../../components/PhotoGrid";
 import Lightbox from "../../../../components/Lightbox";
-import DownloadButton, { type DownloadState } from "../../../../components/DownloadButton";
-import DownloadPanel from "../../../../components/DownloadPanel";
+import DownloadButton from "../../../../components/DownloadButton";
+import DownloadPanel, {
+  type AlbumArchive,
+  type AlbumArchives,
+} from "../../../../components/DownloadPanel";
 import AlertDialog from "@/components/AlertDialog";
 import AlbumDetailsDialog, { type AlbumDetails } from "@/components/AlbumDetailsDialog";
 import RefusedFiles, { selectFiles, type RefusedFile } from "../../../../components/RefusedFiles";
@@ -160,9 +163,7 @@ export default function EventDetailPage() {
   const [publishing, setPublishing] = useState(false);
   const [savingGuestName, setSavingGuestName] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  // One stream feeds both the download button and the panel. Over plain HTTP a browser opens at most
-  // six connections to a site across all tabs, and Preview needs some while this page stays open.
-  const [displayArchive, setDisplayArchive] = useState<DownloadState | null>(null);
+  const [archives, setArchives] = useState<AlbumArchives>({});
   const [slugEditOpen, setSlugEditOpen] = useState(false);
   const [slugDraft, setSlugDraft] = useState("");
   const [slugSaving, setSlugSaving] = useState(false);
@@ -361,11 +362,17 @@ export default function EventDetailPage() {
   const eventLoaded = !!event;
   useEffect(() => {
     if (!eventLoaded || event?.accessState) return;
+    // Every live update on this page comes through this one stream. Over plain HTTP a browser opens at
+    // most six connections to a site across all tabs, and each open stream holds one.
     const es = new EventSource(`/api/upload/events/${id}/photos/status/stream`, {
       withCredentials: true,
     });
     es.addEventListener("photo-status", (e) => {
       setUploadStatus(JSON.parse(e.data));
+    });
+    es.addEventListener("download-status", (e) => {
+      const archive = JSON.parse(e.data) as AlbumArchive;
+      setArchives((prev) => ({ ...prev, [archive.quality]: archive }));
     });
     es.addEventListener("photo-new", (e) => {
       const p = JSON.parse(e.data) as {
@@ -1238,7 +1245,7 @@ export default function EventDetailPage() {
                 slug={event.slug}
                 eventId={event.id}
                 photoCount={processedPhotos.length}
-                archive={displayArchive}
+                archive={archives.DISPLAY}
                 emptyState={
                   awaitingPhotos ? "processing" : uploadStatus.failed > 0 ? "no-downloads" : "empty"
                 }
@@ -1913,7 +1920,7 @@ export default function EventDetailPage() {
               {t("downloadArchive")}
             </Heading>
           </Flex>
-          <DownloadPanel eventId={event.id} onDisplayArchive={setDisplayArchive} />
+          <DownloadPanel eventId={event.id} archives={archives} />
 
           {/* Photos header + bulk-select toolbar */}
           <Flex align="center" justify="space-between" gap="10px" wrap="wrap" m="6px 0 14px">

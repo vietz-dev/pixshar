@@ -24,12 +24,12 @@ export interface DownloadState {
   status: DownloadStatus;
   parts?: ArchivePart[];
   partCount?: number;
-  totalSizeBytes?: number;
+  totalSizeBytes?: number | null;
   photoCount?: number;
   processedPhotos?: number;
   uploadProgress?: number;
   message?: string;
-  debounceUntil?: string;
+  debounceUntil?: string | null;
   building?: boolean;
 }
 
@@ -68,41 +68,41 @@ function DownloadIcon() {
 export default function DownloadButton({
   slug,
   eventId,
+  preview = false,
   photoCount,
   archive,
   emptyState = "empty",
 }: {
   slug: string;
+  /** Set on an owner's pages, which pass `archive` from the live stream they already hold. */
   eventId?: string;
+  /** The owner came from Preview, so the ZIP page leads back there. */
+  preview?: boolean;
   photoCount?: number;
-  /** The page's own copy of the archive state, null until it loads. Omit it to stream the state here. */
-  archive?: DownloadState | null;
+  archive?: DownloadState;
   emptyState?: "empty" | "processing" | "no-downloads";
 }) {
   const t = useTranslations("download.button");
   const router = useRouter();
   const [streamed, setStreamed] = useState<DownloadState | null>(null);
-  const state = archive === undefined ? streamed : archive;
-  const ownStream = archive === undefined;
+  const state = eventId ? archive : streamed;
   const isEmpty = photoCount === 0;
-  const streamURL = eventId
-    ? `/api/events/${eventId}/download/status/stream?quality=DISPLAY`
-    : `/api/gallery/${slug}/download/stream`;
-  const downloadPage = eventId ? `/admin/events/${eventId}/download` : `/gallery/${slug}/download`;
+  const downloadPage = eventId
+    ? `/admin/events/${eventId}/download${preview ? "?from=preview" : ""}`
+    : `/gallery/${slug}/download`;
 
   useEffect(() => {
-    if (isEmpty || !ownStream) return;
-    const es = new EventSource(streamURL, { withCredentials: true });
+    if (isEmpty || eventId) return;
+    const es = new EventSource(`/api/gallery/${slug}/download/stream`, { withCredentials: true });
     es.addEventListener("download-status", (e) => {
       const data: DownloadState = JSON.parse(e.data);
       setStreamed(data);
-      // Owners can rebuild or cancel ZIPs from this page, so keep watching their state.
-      if (!eventId && ((data.status === "READY" && !data.building) || data.status === "FAILED")) {
+      if ((data.status === "READY" && !data.building) || data.status === "FAILED") {
         es.close();
       }
     });
     return () => es.close();
-  }, [streamURL, eventId, isEmpty, ownStream]);
+  }, [slug, eventId, isEmpty]);
 
   if (isEmpty) {
     const emptyLabel =
