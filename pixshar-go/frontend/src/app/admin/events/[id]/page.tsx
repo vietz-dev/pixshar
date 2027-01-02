@@ -882,8 +882,10 @@ export default function EventDetailPage() {
     (!!entitlement?.expiresAt && Date.parse(entitlement.expiresAt) <= now);
   const pending = event.accessState === "pending";
   const inactive = expired || pending;
-  // The status stream trails a finished upload, so a photo it has not counted yet is still on its way.
+  // Photos still being sent are in no count, and the status stream trails a finished upload, so a
+  // photo it has not counted yet is still on its way.
   const awaitingPhotos =
+    uploadInProgress ||
     uploadStatus.pending > 0 ||
     (uploadStatus.total < event.photos.length &&
       event.photos.some((p) => p.status === "PENDING" || p.status === "PROCESSING"));

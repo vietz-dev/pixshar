@@ -97,7 +97,9 @@ for (const role of ["owner", "guest"] as const) {
           await otherGuest.goto(`${WEB}/gallery/${event.slug}`);
           await otherGuest.locator('input[type="password"]').fill(password);
           await otherGuest.getByRole("button", { name: "Unlock gallery" }).click();
-          await expect(otherGuest.getByText("8 photos", { exact: true })).toBeVisible();
+          await expect(otherGuest.getByText("8 photos", { exact: true })).toBeVisible({
+            timeout: 20_000,
+          });
           await expect(otherGuest.getByText(/^Your upload is being processed/)).toBeHidden();
         } finally {
           await owner.close();

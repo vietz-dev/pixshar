@@ -33,21 +33,28 @@ test("An album whose first photo is not processed yet does not ask for an upload
   page,
   album,
 }) => {
-  const init = await authedFetch(`/api/upload/events/${album.id}/photos/init`, await apiSignIn(), {
+  const cookie = await apiSignIn();
+  const init = await authedFetch(`/api/upload/events/${album.id}/photos/init`, cookie, {
     method: "POST",
     body: JSON.stringify({
-      files: [
-        {
-          fileName: "DSC_0042.jpg",
-          ext: "jpg",
-          contentType: "image/jpeg",
-          size: 4_200_000,
-          fileHash: randomBytes(32).toString("hex"),
-        },
-      ],
+      files: ["DSC_0042.jpg", "DSC_0043.jpg"].map((fileName) => ({
+        fileName,
+        ext: "jpg",
+        contentType: "image/jpeg",
+        size: 4_200_000,
+        fileHash: randomBytes(32).toString("hex"),
+      })),
     }),
   });
   expect(init.status).toBe(200);
+  const { photos } = (await init.json()) as { photos: { id: string }[] };
+  // Only a confirmed photo is on its way. The worker looks for the files of a confirmed group
+  // itself, so without them these stay unprocessed for as long as the test needs.
+  const complete = await authedFetch(`/api/upload/events/${album.id}/photos/complete`, cookie, {
+    method: "POST",
+    body: JSON.stringify({ photoIds: photos.map(({ id }) => id) }),
+  });
+  expect(complete.status).toBe(202);
 
   await page.goto(`${WEB}/admin/events/${album.id}`);
   await expect(

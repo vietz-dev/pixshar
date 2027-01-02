@@ -35,6 +35,16 @@ async function startHeldUpload(page: Page, role: "owner" | "guest") {
   return upload;
 }
 
+/** Tries to leave the page and answers the browser's own question with staying. */
+async function stayWhenBrowserAsks(page: Page, leave: () => void) {
+  const question = page.waitForEvent("dialog");
+  const leaving = page.evaluate(leave);
+  const dialog = await question;
+  expect(dialog.type()).toBe("beforeunload");
+  await dialog.dismiss();
+  await leaving;
+}
+
 // Stated intent: the upload window must not lose a running upload, and leaving one asks first.
 for (const role of ["owner", "guest"] as const) {
   test(`${role} is asked before leaving a running upload`, async ({ page }) => {
@@ -67,13 +77,8 @@ for (const role of ["owner", "guest"] as const) {
       const here = page.url();
       upload = await startHeldUpload(page, role);
 
-      const browserQuestion = page.waitForEvent("dialog");
       // Playwright's own reload waits for a page that staying here never loads.
-      const reload = page.evaluate(() => location.reload());
-      const dialog = await browserQuestion;
-      expect(dialog.type()).toBe("beforeunload");
-      await dialog.dismiss();
-      await reload;
+      await stayWhenBrowserAsks(page, () => location.reload());
       await expect(uploading).toBeVisible();
 
       if (role === "guest") {
@@ -83,21 +88,35 @@ for (const role of ["owner", "guest"] as const) {
         await page.keyboard.press("Escape");
         await expect(question).toBeVisible();
         await page.keyboard.press("Escape");
+        await expect(question).toBeHidden();
+        await expect(uploading).toBeVisible();
+
+        // Nothing of the app lies behind an unlocked gallery, so Back leaves the site.
+        await stayWhenBrowserAsks(page, () => history.back());
+        await expect(uploading).toBeVisible();
+        expect(page.url()).toBe(here);
+
+        await page.keyboard.press("Escape");
+        await stop.click();
+        await expect(uploading).toBeHidden();
       } else {
+        await expect(
+          page.getByText("Your photos are being processed and appear here by themselves."),
+        ).toBeVisible();
         await page.getByRole("button", { name: "Back to events" }).click();
         await keep.click();
+        await expect(question).toBeHidden();
+        await expect(uploading).toBeVisible();
+
+        await page.evaluate(() => history.back());
+        await keep.click();
+        await expect(uploading).toBeVisible();
+        expect(page.url()).toBe(here);
+
+        await page.evaluate(() => history.back());
+        await stop.click();
+        await page.waitForURL(previous);
       }
-      await expect(question).toBeHidden();
-      await expect(uploading).toBeVisible();
-
-      await page.evaluate(() => history.back());
-      await keep.click();
-      await expect(uploading).toBeVisible();
-      expect(page.url()).toBe(here);
-
-      await page.evaluate(() => history.back());
-      await stop.click();
-      await page.waitForURL(previous);
       upload.release();
       await expect
         .poll(
