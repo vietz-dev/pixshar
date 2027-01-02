@@ -4,6 +4,7 @@
 * **Change**: Share links spell letters such as ø, æ and ł as plain letters instead of hyphens. Updated [events](/data-model/events.md).
 
 ## 2027-01-01
+* **Change**: Unsent upload reservations are no longer counted as photos and are deleted on expiry, owners can remove failed photos, and the browser refuses unsupported files, asks before a running upload is left and measures its speed. Updated [upload API](/api/upload-api.md), [admin API](/api/admin-api.md) and [photos](/data-model/photos.md).
 * **Change**: Owners preview an album, including a draft, with their own session instead of the gallery password. Updated [admin API](/api/admin-api.md) and [frontend](/architecture/frontend.md).
 * **Change**: Albums keep the order photos were picked in, and originals download under their own file name and real extension. Updated [photos](/data-model/photos.md), [upload API](/api/upload-api.md), [gallery API](/api/gallery-api.md) and [archive generation](/architecture/archive-generation.md).
 * **Change**: Suggested share links keep German letters readable and are never empty. Updated [events](/data-model/events.md).

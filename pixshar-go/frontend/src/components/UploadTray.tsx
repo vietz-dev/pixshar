@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import type { ItemStatus } from "../lib/uploadClient";
 import {
   AbsoluteCenter,
@@ -16,6 +16,7 @@ import {
 export interface UploadItem {
   id: string;
   name: string;
+  size: number;
   status: ItemStatus | "cancelled";
   progress: number;
   tint: string;
@@ -36,6 +37,8 @@ interface UploadTrayProps {
   queue: UploadItem[];
   phase: UploadPhase;
   waitSeconds: number;
+  /** Measured, and null while there is nothing to go by. */
+  bytesPerSecond: number | null;
   showDetails: boolean;
   onToggleDetails: () => void;
   onClear: () => void;
@@ -76,6 +79,7 @@ export default function UploadTray({
   queue,
   phase,
   waitSeconds,
+  bytesPerSecond,
   showDetails,
   onToggleDetails,
   onClear,
@@ -86,16 +90,18 @@ export default function UploadTray({
   retryDisabled = false,
 }: UploadTrayProps) {
   const t = useTranslations("upload.tray");
+  const format = useFormatter();
   const isSmall = size === "small";
 
-  const { done, staged, err, queued, skipped, cancelled, pct } = useMemo(() => {
+  const { done, staged, err, queued, skipped, cancelled, pct, bytesLeft } = useMemo(() => {
     let done = 0,
       staged = 0,
       err = 0,
       queued = 0,
       skipped = 0,
       cancelled = 0,
-      processed = 0;
+      processed = 0,
+      bytesLeft = 0;
     for (const it of queue) {
       if (it.status === "done") {
         done++;
@@ -111,14 +117,16 @@ export default function UploadTray({
         processed += 100;
       } else if (it.status === "uploading") {
         processed += it.progress;
+        bytesLeft += it.size * (1 - it.progress / 100);
       } else if (it.status === "cancelled") {
         cancelled++;
       } else {
         queued++;
+        bytesLeft += it.size;
       }
     }
     const pct = queue.length ? processed / (queue.length * 100) : 0;
-    return { done, staged, err, queued, skipped, cancelled, pct };
+    return { done, staged, err, queued, skipped, cancelled, pct, bytesLeft };
   }, [queue]);
 
   const total = queue.length;
@@ -130,11 +138,33 @@ export default function UploadTray({
   const awaitingConfirmation = !active && staged > 0;
   const showProgress = active || stopped || pendingSelection;
   const pctRounded = Math.round(pct * 100);
-  const remaining = total - done - staged - err - skipped;
-  const etaSec = Math.max(1, Math.ceil(remaining / 4.2));
-  const etaLabel = etaSec >= 60 ? Math.ceil(etaSec / 60) + " min" : etaSec + "s";
-  const speed = (12.6 + (done % 6) * 0.35).toFixed(1);
   const fmt = (n: number) => n.toLocaleString();
+
+  function timeLeft(seconds: number): string {
+    const unit = (value: number, name: "second" | "minute" | "hour") =>
+      format.number(value, { style: "unit", unit: name, unitDisplay: "long" });
+    // Steps of five seconds keep the last minute readable.
+    const rounded = Math.ceil(seconds / 5) * 5;
+    if (rounded < 60) return unit(rounded, "second");
+    const minutes = Math.ceil(seconds / 60);
+    if (minutes < 60) return unit(minutes, "minute");
+    const hours = unit(Math.floor(minutes / 60), "hour");
+    return minutes % 60 > 0 ? `${hours} ${unit(minutes % 60, "minute")}` : hours;
+  }
+
+  function speedLabel(rate: number): string {
+    return rate >= 1_000_000
+      ? format.number(rate / 1_000_000, {
+          style: "unit",
+          unit: "megabyte-per-second",
+          maximumFractionDigits: 1,
+        })
+      : format.number(rate / 1_000, {
+          style: "unit",
+          unit: "kilobyte-per-second",
+          maximumFractionDigits: 0,
+        });
+  }
 
   const title = stopping
     ? t("stoppingTitle")
@@ -157,7 +187,12 @@ export default function UploadTray({
     : waiting
       ? t("waitingSubtitle", { seconds: waitSeconds })
       : active
-        ? t("speedSubtitle", { speed, eta: etaLabel })
+        ? bytesPerSecond && bytesLeft > 0
+          ? t("timeLeft", {
+              time: timeLeft(bytesLeft / bytesPerSecond),
+              speed: speedLabel(bytesPerSecond),
+            })
+          : t("estimating")
         : stopped
           ? t("stoppedSubtitle", { done, notUploaded: cancelled + queued + err, skipped })
           : awaitingConfirmation
@@ -306,14 +341,14 @@ export default function UploadTray({
             {title}
           </Text>
           {subtitle && (
-            // Announce the wait once, not every second of its countdown.
+            // Figures that change every second would be announced every second.
             <Text
               as="span"
               display="block"
               fontSize={subSize}
               color="fgMuted"
               mt="2px"
-              aria-live={waiting ? "off" : undefined}
+              aria-live={active ? "off" : undefined}
             >
               {subtitle}
               {stopped && awaitingConfirmation && (

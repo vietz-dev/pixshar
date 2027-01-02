@@ -170,6 +170,7 @@ func (a *App) Migrate(ctx context.Context) error {
                 ADD COLUMN IF NOT EXISTS native_put_expires_at timestamp,
                 ADD COLUMN IF NOT EXISTS native_upload_key text,
                 ADD COLUMN IF NOT EXISTS native_probe_at timestamp,
+                ADD COLUMN IF NOT EXISTS native_received_at timestamp,
                 ADD COLUMN IF NOT EXISTS native_queue_entered_at timestamp,
                 ADD COLUMN IF NOT EXISTS native_upload_id text,
                 ADD COLUMN IF NOT EXISTS native_upload_position integer NOT NULL DEFAULT 0,

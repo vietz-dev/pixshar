@@ -1,5 +1,6 @@
 import "../../src/app/globals.css";
 import "../css/app.css";
+import "../../src/lib/historyGuard";
 import { createInertiaApp, router, usePage } from "@inertiajs/react";
 import type { ReactNode } from "react";
 import { IntlProvider } from "use-intl";

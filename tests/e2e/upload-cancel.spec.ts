@@ -2,9 +2,14 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { WEB, apiCreateEvent, apiDeleteEvent, apiSignIn, uniqueSlug } from "./helpers.js";
 
+test.describe.configure({ timeout: 90_000 });
+
 // Cancel should leave a truthful partial result and a way to continue or clear it.
 for (const role of ["owner", "guest"] as const) {
-  test(`${role} can act on the partial result after cancelling an upload`, async ({ page }) => {
+  test(`${role} can act on the partial result after cancelling an upload`, async ({
+    page,
+    browser,
+  }) => {
     const cookie = await apiSignIn();
     const password = "gallery-pass-123";
     const event = await apiCreateEvent(cookie, {
@@ -78,6 +83,28 @@ for (const role of ["owner", "guest"] as const) {
         await expect(page.getByText("All 12 photos uploaded")).toBeVisible();
       } else {
         await expect(page.getByRole("button", { name: "Upload 4 photos" })).toBeEnabled();
+
+        // Stated intent: a cancelled upload leaves nobody a lasting notice.
+        const owner = await browser.newPage();
+        const otherGuest = await browser.newPage({ storageState: undefined });
+        try {
+          await owner.goto(`${WEB}/admin/events/${event.id}`);
+          await expect(owner.getByText("8 total", { exact: true })).toBeVisible();
+          // The notice stays true until the worker has finished the eight photos that were sent.
+          await expect(owner.getByText(/^Processing \d+ of \d+ photos$/)).toBeHidden({
+            timeout: 60_000,
+          });
+          await otherGuest.goto(`${WEB}/gallery/${event.slug}`);
+          await otherGuest.locator('input[type="password"]').fill(password);
+          await otherGuest.getByRole("button", { name: "Unlock gallery" }).click();
+          await expect(otherGuest.getByText("8 photos", { exact: true })).toBeVisible({
+            timeout: 20_000,
+          });
+          await expect(otherGuest.getByText(/^Your upload is being processed/)).toBeHidden();
+        } finally {
+          await owner.close();
+          await otherGuest.close();
+        }
       }
       await clear.click();
       await expect(clear).toBeHidden();

@@ -34,18 +34,20 @@ import DownloadButton, { type DownloadState } from "../../../../components/Downl
 import DownloadPanel from "../../../../components/DownloadPanel";
 import AlertDialog from "@/components/AlertDialog";
 import AlbumDetailsDialog, { type AlbumDetails } from "@/components/AlbumDetailsDialog";
+import RefusedFiles, { selectFiles, type RefusedFile } from "../../../../components/RefusedFiles";
 import UploadTray, {
   markCancelledUploads,
-  randomTint,
   type UploadItem,
   type UploadPhase,
 } from "../../../../components/UploadTray";
+import { useUploadGuard } from "../../../../components/useUploadGuard";
 import {
   UploadBlockedError,
   presignedUpload,
   type UploadBlock,
 } from "../../../../lib/uploadClient";
 import { byAlbumOrder } from "../../../../lib/photoOrder";
+import { useTransferSpeed } from "../../../../lib/useTransferSpeed";
 
 // Deleting takes up to three storage calls per photo, and the server gives up on a request after 30 seconds.
 const PHOTOS_PER_REQUEST = 200;
@@ -148,6 +150,8 @@ export default function EventDetailPage() {
     total: 0,
   });
   const [retryingFailed, setRetryingFailed] = useState(false);
+  const [removeFailedOpen, setRemoveFailedOpen] = useState(false);
+  const [removingFailed, setRemovingFailed] = useState(false);
   const [openPhotoId, setOpenPhotoId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [inviteCopied, setInviteCopied] = useState(false);
@@ -169,6 +173,7 @@ export default function EventDetailPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [queue, setQueue] = useState<UploadItem[]>([]);
+  const [refused, setRefused] = useState<RefusedFile[]>([]);
   const [uploadPhase, setUploadPhase] = useState<UploadPhase>("idle");
   const uploadInProgress = uploadPhase !== "idle";
   const [uploadWaitSeconds, setUploadWaitSeconds] = useState(0);
@@ -177,6 +182,10 @@ export default function EventDetailPage() {
   const [uploaderName, setUploaderName] = useState("");
   const fileMapRef = useRef<Map<string, File>>(new Map());
   const abortRef = useRef(false);
+  const { bytesPerSecond, onSent } = useTransferSpeed(
+    uploadPhase === "uploading" && uploadWaitSeconds === 0,
+  );
+  const uploadGuard = useUploadGuard(uploadPhase === "uploading", abortRef);
   const [selectionMode, setSelectionMode] = useState(false);
   const [tickedIds, setTickedIds] = useState<Set<string>>(new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
@@ -406,20 +415,11 @@ export default function EventDetailPage() {
   function handleUpload(files: FileList | null) {
     if (uploadInProgress || !files?.length) return;
 
-    const newItems: UploadItem[] = Array.from(files).map((f) => {
-      const uid = Math.random().toString(36).slice(2);
-      fileMapRef.current.set(uid, f);
-      return {
-        id: uid,
-        name: f.name,
-        status: "queued" as const,
-        progress: 0,
-        tint: randomTint(),
-      };
-    });
-    setQueue((prev) => [...prev, ...newItems]);
+    const selection = selectFiles(files, fileMapRef.current);
+    setRefused(selection.refused);
+    setQueue((prev) => [...prev, ...selection.accepted]);
     setShowUpDetails(false);
-    void runUploadBatch(newItems);
+    void runUploadBatch(selection.accepted);
   }
 
   async function runUploadBatch(items: UploadItem[]) {
@@ -447,6 +447,7 @@ export default function EventDetailPage() {
         photographerName: uploaderName.trim() || undefined,
         shouldAbort: () => abortRef.current,
         onWait: setUploadWaitSeconds,
+        onSent,
         onStatus: (uid, status, progress) => {
           setQueue((prev) =>
             prev.map((q) =>
@@ -491,16 +492,46 @@ export default function EventDetailPage() {
   async function handleRetryFailed() {
     setRetryingFailed(true);
     try {
-      await fetch(`/api/events/${id}/photos/retry`, { method: "POST", credentials: "include" });
+      const res = await fetch(`/api/events/${id}/photos/retry`, {
+        method: "POST",
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("Retry refused");
+      const { requeued } = (await res.json()) as { requeued: number };
       // Progress + new thumbnails arrive via the SSE stream.
+      if (requeued === 0) {
+        toaster.create({ type: "error", title: t("processing.retryImpossible") });
+      }
+    } catch {
+      toaster.create({ type: "error", title: t("processing.retryError") });
     } finally {
       setRetryingFailed(false);
+    }
+  }
+
+  async function handleRemoveFailed() {
+    setRemoveFailedOpen(false);
+    setRemovingFailed(true);
+    try {
+      const res = await fetch(`/api/events/${id}/photos/failed`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("Removal refused");
+      const { deleted } = (await res.json()) as { deleted: number };
+      toaster.create({ type: "success", title: t("processing.removed", { count: deleted }) });
+      fetchEvent();
+    } catch {
+      toaster.create({ type: "error", title: t("processing.removeError") });
+    } finally {
+      setRemovingFailed(false);
     }
   }
 
   function handleClearUpload() {
     setUploadBlock(null);
     setQueue([]);
+    setRefused([]);
     fileMapRef.current.clear();
   }
 
@@ -519,7 +550,7 @@ export default function EventDetailPage() {
       credentials: "include",
     });
     if (res.ok) {
-      router.push("/admin");
+      router.replace("/admin");
     } else {
       setError(t("deleteEvent.failed"));
     }
@@ -854,8 +885,10 @@ export default function EventDetailPage() {
     (!!entitlement?.expiresAt && Date.parse(entitlement.expiresAt) <= now);
   const pending = event.accessState === "pending";
   const inactive = expired || pending;
-  // The status stream trails a finished upload, so a photo it has not counted yet is still on its way.
+  // Photos still being sent are in no count, and the status stream trails a finished upload, so a
+  // photo it has not counted yet is still on its way.
   const awaitingPhotos =
+    uploadInProgress ||
     uploadStatus.pending > 0 ||
     (uploadStatus.total < event.photos.length &&
       event.photos.some((p) => p.status === "PENDING" || p.status === "PROCESSING"));
@@ -1714,21 +1747,38 @@ export default function EventDetailPage() {
               <Alert.Title fontSize="13.5px" fontWeight="500" color="colorPalette.700">
                 {t("processing.failed", { count: uploadStatus.failed })}
               </Alert.Title>
-              <Button
-                onClick={handleRetryFailed}
-                disabled={retryingFailed}
-                variant="outline"
-                h="32px"
-                px="13px"
-                borderRadius="7px"
-                borderColor="colorPalette.200"
-                bg="surface"
-                color="danger"
-                fontSize="12.5px"
-                fontWeight="500"
-              >
-                {retryingFailed ? t("processing.retrying") : t("processing.retryFailed")}
-              </Button>
+              <Flex gap="8px">
+                <Button
+                  onClick={handleRetryFailed}
+                  disabled={retryingFailed || removingFailed}
+                  variant="outline"
+                  h="32px"
+                  px="13px"
+                  borderRadius="control"
+                  borderColor="colorPalette.200"
+                  bg="surface"
+                  color="danger"
+                  fontSize="12.5px"
+                  fontWeight="500"
+                >
+                  {retryingFailed ? t("processing.retrying") : t("processing.retryFailed")}
+                </Button>
+                <Button
+                  onClick={() => setRemoveFailedOpen(true)}
+                  disabled={retryingFailed || removingFailed}
+                  variant="outline"
+                  h="32px"
+                  px="13px"
+                  borderRadius="control"
+                  borderColor="colorPalette.200"
+                  bg="surface"
+                  color="danger"
+                  fontSize="12.5px"
+                  fontWeight="500"
+                >
+                  {removingFailed ? t("processing.removing") : t("processing.remove")}
+                </Button>
+              </Flex>
             </Alert.Root>
           )}
 
@@ -1829,6 +1879,8 @@ export default function EventDetailPage() {
             </Text>
           </Box>
 
+          <RefusedFiles files={refused} />
+
           {uploadBlock && !uploadUnavailable && (
             <Alert.Root status="warning" mb="12px" borderRadius="card">
               <Alert.Indicator />
@@ -1844,6 +1896,7 @@ export default function EventDetailPage() {
               queue={queue}
               phase={uploadPhase}
               waitSeconds={uploadWaitSeconds}
+              bytesPerSecond={bytesPerSecond}
               showDetails={showUpDetails}
               onToggleDetails={() => setShowUpDetails((s) => !s)}
               onClear={handleClearUpload}
@@ -2088,6 +2141,20 @@ export default function EventDetailPage() {
               onClose={() => setDetailsOpen(false)}
             />
           )}
+
+          {uploadGuard.prompt}
+
+          {/* Remove failed photos confirmation dialog */}
+          <AlertDialog
+            open={removeFailedOpen}
+            title={t("processing.removeTitle", { count: uploadStatus.failed })}
+            description={t("processing.removeDescription")}
+            cancelLabel={tCommon("cancel")}
+            confirmLabel={t("processing.remove")}
+            destructive
+            onCancel={() => setRemoveFailedOpen(false)}
+            onConfirm={handleRemoveFailed}
+          />
 
           {/* Delete single photo confirmation dialog */}
           <AlertDialog
