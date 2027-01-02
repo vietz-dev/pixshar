@@ -209,17 +209,18 @@ func RetryPhotos(r *web.Request, id string) *web.Response {
 	return jsonResponse(Object{"success": true, "requeued": count})
 }
 
+const retryableFailedPhoto = `status='FAILED' AND native_upload_key IS NULL
+    AND (NOT (SELECT native_entitlement_required FROM event WHERE id=$1)
+        OR EXISTS (SELECT 1 FROM pixshar_original_reservation r WHERE r.photo_id=photo.id))`
+
 func (a *App) retryPhotos(ctx context.Context, id string) (int64, error) {
 	var count int64
 	err := pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
-		budget, err := lockAlbumUpload(ctx, tx, id)
-		if err != nil {
+		if err := lockAlbumForUpload(ctx, tx, id); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `UPDATE photo SET status='PENDING',native_ready_at=now(),native_claim=NULL,
-			native_lease_until=NULL,attempts=0,"lastError"=NULL WHERE "eventId"=$1 AND status='FAILED'
-			AND native_upload_key IS NULL
-			AND (NOT $2 OR EXISTS (SELECT 1 FROM pixshar_original_reservation r WHERE r.photo_id=photo.id))`, id, budget.required)
+			native_lease_until=NULL,attempts=0,"lastError"=NULL WHERE "eventId"=$1 AND `+retryableFailedPhoto, id)
 		count = tag.RowsAffected()
 		return err
 	})

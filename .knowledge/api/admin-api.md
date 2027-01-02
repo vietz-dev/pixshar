@@ -20,7 +20,7 @@ Returns an array of events owned by the signed-in user (`createdById = session.u
 Creates a new event owned by the signed-in user. `status` defaults to `READY` and also accepts `DRAFT`. Slug must be unique and lowercase. Returns `409` on slug conflict. Spaces around a name are removed, and a name of only spaces is refused; the same applies to updates.
 
 ## GET /api/events/:id
-Returns owner-scoped event details. Active albums include photos with presigned URLs; pending and expired paid albums return no photos and report `accessState`, with the expired gallery password omitted. Archive status is a separate endpoint.
+Returns owner-scoped event details. Active albums include photos with presigned URLs, without private worker fields; pending and expired paid albums return no photos and report `accessState`, with the expired gallery password omitted. Archive status is a separate endpoint.
 
 ## GET /api/events/:id/preview
 Returns an active album in the shape guests receive from `GET /api/gallery/{slug}`, including for a `DRAFT`. It needs the owner session and no gallery cookie. The page at `/admin/events/:id/preview` uses it together with the owner's photo stream, upload and download endpoints, so previewing neither asks for the gallery password nor opens a draft to guests.
@@ -61,7 +61,7 @@ Manual verified-payment attestation is disabled unless both paid albums and manu
 Returns current counts: `{ total, pending, processed, failed }`, without reservations whose file has not arrived. Used for the admin progress bar.
 
 ## GET /api/upload/events/:id/photos/status/stream
-The one SSE stream behind the album page and its Preview. It sends `photo-status`, `photo-new` and `photo-removed` like the guest photo stream, plus `download-status` with the DownloadJob state of each variant, told apart by `quality`. Keep new owner updates on this stream: over plain HTTP a browser opens at most six connections to a site across all tabs, and every open stream holds one. Each Go web process shares a photo watcher per active gallery; archive status still polls per stream.
+The one SSE stream behind the album page and its Preview. It sends `photo-status`, `photo-new` and `photo-removed` like the guest photo stream, plus `download-status` with the DownloadJob state of each variant, told apart by `quality`. The owner’s `photo-status` includes `canRetryFailed`, which reports whether any failed photo meets the retry endpoint’s photo eligibility rules. Keep new owner updates on this stream: over plain HTTP a browser opens at most six connections to a site across all tabs, and every open stream holds one. Each Go web process shares a photo watcher per active gallery; archive status still polls per stream.
 
 # Archive Control
 

@@ -287,10 +287,12 @@ test("native gallery uploads, archive generations, real downloads and bulk confi
       )
       .toEqual([2, 2]);
 
-    await mobile
-      .getByRole("dialog", { name: "Share your photos" })
+    const upload = mobile.getByRole("dialog", { name: "Share your photos" });
+    const closeIcon = upload
       .getByRole("button", { name: "Close", exact: true })
-      .tap();
+      .filter({ hasNotText: "Close" });
+    await expect(closeIcon).toBeVisible();
+    await closeIcon.tap();
     await expect(mobile.getByRole("button", { name: "Open photo by Guest Fixture" })).toBeVisible();
     const appended = await readArchives();
     for (const quality of ["DISPLAY", "ORIGINAL"] as const) {

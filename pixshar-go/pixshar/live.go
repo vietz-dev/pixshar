@@ -55,6 +55,9 @@ func (a *App) releasePhotoSnapshot(id string, snapshot *photoSnapshot) {
 	}
 }
 
+const livePhotoCounts = `SELECT jsonb_build_object(` + photoCountFields + `,
+    'canRetryFailed',COALESCE(bool_or(` + retryableFailedPhoto + `),false))` + countedPhotos
+
 func (a *App) watchPhotos(ctx context.Context, id string, snapshot *photoSnapshot) {
 	timer := time.NewTicker(time.Second)
 	defer timer.Stop()
@@ -74,7 +77,7 @@ func (a *App) watchPhotos(ctx context.Context, id string, snapshot *photoSnapsho
 		// A guest's access depends on this, so a change has to wake the streams, which then recheck it.
 		var access string
 		if err == nil {
-			err = a.DB.QueryRow(ctx, `SELECT (`+photoCounts+`),
+			err = a.DB.QueryRow(ctx, `SELECT (`+livePhotoCounts+`),
                 COALESCE((SELECT slug||' '||status||' '||native_gallery_password_version FROM event WHERE id=$1),'')`, id).Scan(&status, &access)
 		}
 		if ctx.Err() != nil {
@@ -265,6 +268,7 @@ func OwnerStream(r *web.Request, id string) *web.Response {
 
 func photoUpdates(r *web.Request, id string) (release func(), step streamStep, err error) {
 	var previous Object
+	guest := r.PathValue("slug") != ""
 	seen := make(map[string]bool)
 	ids, err := objects(r, `SELECT jsonb_build_object('id',id) FROM photo WHERE "eventId"=$1 AND status='PROCESSED'`, id)
 	if err != nil {
@@ -284,6 +288,10 @@ func photoUpdates(r *web.Request, id string) (release func(), step streamStep, e
 		}
 		if finished < initial {
 			return refresh, nil
+		}
+		if guest && current != nil {
+			current = maps.Clone(current)
+			delete(current, "canRetryFailed")
 		}
 		if current != nil && !reflect.DeepEqual(previous, current) {
 			if err := send(web.Event{Name: "photo-status", Data: current}); err != nil {

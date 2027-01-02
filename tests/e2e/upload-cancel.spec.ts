@@ -100,7 +100,7 @@ for (const role of ["owner", "guest"] as const) {
           await expect(otherGuest.getByText("8 photos", { exact: true })).toBeVisible({
             timeout: 20_000,
           });
-          await expect(otherGuest.getByText(/^Your upload is being processed/)).toBeHidden();
+          await expect(otherGuest.getByText(/^Photos are being processed\./)).toBeHidden();
         } finally {
           await owner.close();
           await otherGuest.close();

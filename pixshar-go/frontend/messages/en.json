@@ -378,7 +378,7 @@
       "busy": "Many people are opening this gallery right now. It opens by itself within about a minute.",
       "enterPasswordAgain": "Please enter the gallery password again.",
       "downloadButton": "Download all photos",
-      "processingUpload": "Your upload is being processed. Photos will appear automatically.",
+      "processingUpload": "Photos are being processed. They’ll appear here automatically.",
       "failedUpload": "{count, plural, one {# uploaded photo could not be processed} other {# uploaded photos could not be processed}}"
     },
     "downloadPage": {
@@ -475,7 +475,9 @@
     },
     "refused": {
       "type": "Not added: {names}{more, plural, =0 {} other { and # more}}. Only photos can be uploaded, as JPEG, PNG, WebP or HEIC.",
-      "size": "Not added: {names}{more, plural, =0 {} other { and # more}}. Each photo can be up to 50 MB."
+      "size": "Not added: {names}{more, plural, =0 {} other { and # more}}. Each photo can be up to 50 MB.",
+      "empty": "Not added: {names}{more, plural, =0 {} other { and # more}}. Empty files can’t be uploaded.",
+      "extension": "Not added: {names}{more, plural, =0 {} other { and # more}}. File names need an extension, such as .jpg."
     }
   },
   "download": {

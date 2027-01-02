@@ -378,7 +378,7 @@
       "busy": "Gerade öffnen viele Menschen diese Galerie. Sie öffnet sich innerhalb von etwa einer Minute von selbst.",
       "enterPasswordAgain": "Bitte gib das Galerie-Passwort noch einmal ein.",
       "downloadButton": "Alle Fotos herunterladen",
-      "processingUpload": "Dein Upload wird verarbeitet. Fotos erscheinen automatisch.",
+      "processingUpload": "Fotos werden verarbeitet. Sie erscheinen hier automatisch.",
       "failedUpload": "{count, plural, one {# hochgeladenes Foto konnte nicht verarbeitet werden} other {# hochgeladene Fotos konnten nicht verarbeitet werden}}"
     },
     "downloadPage": {
@@ -475,7 +475,9 @@
     },
     "refused": {
       "type": "Nicht hinzugefügt: {names}{more, plural, =0 {} other { und # weitere}}. Nur Fotos können hochgeladen werden, als JPEG, PNG, WebP oder HEIC.",
-      "size": "Nicht hinzugefügt: {names}{more, plural, =0 {} other { und # weitere}}. Ein Foto darf höchstens 50 MB groß sein."
+      "size": "Nicht hinzugefügt: {names}{more, plural, =0 {} other { und # weitere}}. Ein Foto darf höchstens 50 MB groß sein.",
+      "empty": "Nicht hinzugefügt: {names}{more, plural, =0 {} other { und # weitere}}. Leere Dateien können nicht hochgeladen werden.",
+      "extension": "Nicht hinzugefügt: {names}{more, plural, =0 {} other { und # weitere}}. Dateinamen müssen eine Endung haben, zum Beispiel .jpg."
     }
   },
   "download": {

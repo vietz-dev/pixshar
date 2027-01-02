@@ -74,7 +74,8 @@ export interface PresignedUploadOptions {
 const uploadIds = new WeakMap<File, string>();
 
 function fileExt(file: File): string {
-  return file.name.split(".").pop()?.toLowerCase() || "jpg";
+  const dot = file.name.lastIndexOf(".");
+  return dot < 0 ? "" : file.name.slice(dot + 1).toLowerCase();
 }
 
 // The content type used for BOTH the init request and the PUT header — they must
@@ -84,14 +85,15 @@ export function fileContentType(file: File): string {
   return MIME_BY_EXT[fileExt(file)] || "image/jpeg";
 }
 
-export type FileRefusal = "type" | "size";
+export type FileRefusal = "type" | "size" | "empty" | "extension";
 
 /** Why a chosen file cannot be uploaded. Callers ask before it enters their queue. */
 export function fileRefusal(file: File): FileRefusal | null {
+  if (file.size === 0) return "empty";
+  const ext = fileExt(file);
+  if (!ext) return "extension";
   // Some systems report no type for HEIC, so its extension has to do.
-  const isPhoto = file.type
-    ? ALLOWED_MIME.has(file.type)
-    : Object.hasOwn(MIME_BY_EXT, fileExt(file));
+  const isPhoto = file.type ? ALLOWED_MIME.has(file.type) : Object.hasOwn(MIME_BY_EXT, ext);
   if (!isPhoto) return "type";
   return file.size > MAX_FILE_SIZE ? "size" : null;
 }
