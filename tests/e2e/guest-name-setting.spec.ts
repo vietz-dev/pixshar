@@ -1,5 +1,10 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect as baseExpect, test, type BrowserContext, type Page } from "@playwright/test";
 import { WEB, apiCreateEvent, apiDeleteEvent, apiSignIn, uniqueSlug } from "./helpers.js";
+
+// Each test takes up to 30 steps across an owner's and a guest's browser. On a busy machine that takes
+// over 30 seconds, and a single step, such as opening the gallery, over the usual 5.
+test.describe.configure({ timeout: 90_000 });
+const expect = baseExpect.configure({ timeout: 30_000 });
 
 // The notice closes itself after two seconds, so watch for it before the click that causes it.
 async function toggleNameRequirementUntilSaved(page: Page) {
@@ -9,12 +14,25 @@ async function toggleNameRequirementUntilSaved(page: Page) {
   ]);
 }
 
+// Call before opening a gallery whose name policy answers a test holds back.
+async function prepareHeldPolicy(guest: BrowserContext) {
+  await guest.clock.install();
+  // Connecting the live feed reloads the gallery, name policy included. On a busy machine that lands
+  // while an answer is held, and the page then ignores the held answer.
+  await guest.route("**/photos/stream", () => {});
+}
+
+// The gallery drops a name policy request that takes too long and asks again. On a busy machine a test
+// holds one past that limit and never sees its answer, so the guest's clock stands still meanwhile.
+async function pauseGuestClock(guest: BrowserContext) {
+  // The clock only pauses at a moment still ahead of it, and it runs on until this call arrives.
+  await guest.clock.pauseAt(Date.now() + 3_600_000);
+}
+
 test("Owner choice controls whether an account-free guest must enter a name", async ({
   page,
   browser,
 }) => {
-  // About 30 steps across an owner's and a guest's browser take over 30 seconds on a busy machine.
-  test.setTimeout(90_000);
   const cookie = await apiSignIn();
   const event = await apiCreateEvent(cookie, {
     name: "Hannah and Jonas",
@@ -86,11 +104,17 @@ test("A guest with selected files can recover when the owner starts requiring na
   let releasePolicy = () => {};
   let releaseLaterPolls = () => {};
   try {
+    await prepareHeldPolicy(guest);
     await page.goto(`${WEB}/admin/events/${event.id}`);
     const guestPage = await guest.newPage();
     await guestPage.goto(`${WEB}/gallery/${event.slug}`);
     await guestPage.locator('input[type="password"]').fill("gallery-pass-123");
     await guestPage.getByRole("button", { name: "Unlock gallery" }).click();
+    await expect(guestPage.getByRole("button", { name: "Upload your photos" })).toBeVisible();
+    const openGallery = await guest.newPage();
+    await openGallery.goto(`${WEB}/gallery/${event.slug}/view`);
+    await expect(openGallery.getByRole("button", { name: "Upload your photos" })).toBeVisible();
+    await pauseGuestClock(guest);
     let markPolicyStarted = () => {};
     const heldPolicy = new Promise<void>((resolve) => {
       releasePolicy = resolve;
@@ -119,9 +143,6 @@ test("A guest with selected files can recover when the owner starts requiring na
     const selectedTitle = guestPage.getByText("1 photo selected");
     await expect(selectedTitle).toBeVisible();
     expect((await selectedTitle.boundingBox())!.width).toBeGreaterThan(100);
-    const openGallery = await guest.newPage();
-    await openGallery.goto(`${WEB}/gallery/${event.slug}/view`);
-    await expect(openGallery.getByRole("button", { name: "Upload your photos" })).toBeVisible();
     await toggleNameRequirementUntilSaved(page);
     const refresh = openGallery.waitForResponse(
       (response) =>
@@ -140,18 +161,14 @@ test("A guest with selected files can recover when the owner starts requiring na
     await expect(
       guestPage.getByText("Your name will be shown with your photos to other guests."),
     ).toBeVisible();
-    const staleResponse = guestPage.waitForResponse((response) =>
-      response.url().endsWith(`/api/gallery/${event.slug}/upload/policy`),
+    // The page asks again only once it has dealt with the outdated answer.
+    const nextPolicy = guestPage.waitForRequest((request) =>
+      request.url().endsWith(`/api/gallery/${event.slug}/upload/policy`),
     );
     releasePolicy();
-    await (await staleResponse).finished();
-    await guestPage.evaluate(
-      () =>
-        new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        ),
-    );
+    await nextPolicy;
     await expect(guestPage.getByLabel("Your name (required)")).toBeVisible();
+    await guest.clock.resume();
     releaseLaterPolls();
     const failureTitle = guestPage.getByText("0 uploaded · 1 failed");
     await expect(failureTitle).toBeVisible();
@@ -192,14 +209,18 @@ test("A delayed name rejection cannot undo a newer optional policy", async ({ pa
   let releaseRejection = () => {};
   let releaseLaterPolls = () => {};
   try {
+    await prepareHeldPolicy(guest);
     await page.goto(`${WEB}/admin/events/${event.id}`);
     const guestPage = await guest.newPage();
     await guestPage.goto(`${WEB}/gallery/${event.slug}`);
     await guestPage.locator('input[type="password"]').fill("gallery-pass-123");
     await guestPage.getByRole("button", { name: "Unlock gallery" }).click();
-    await guestPage.getByRole("button", { name: "Upload your photos" }).click();
-    await guestPage.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.jpg");
-    await expect(guestPage.getByRole("button", { name: "Upload 1 photo" })).toBeEnabled();
+    await expect(guestPage.getByRole("button", { name: "Upload your photos" })).toBeVisible();
+    await pauseGuestClock(guest);
+    let markPollStarted = () => {};
+    const pollStarted = new Promise<void>((resolve) => {
+      markPollStarted = resolve;
+    });
     const heldPoll = new Promise<void>((resolve) => {
       releasePoll = resolve;
     });
@@ -209,9 +230,14 @@ test("A delayed name rejection cannot undo a newer optional policy", async ({ pa
     let pollCount = 0;
     await guestPage.route(`**/api/gallery/${event.slug}/upload/policy`, async (route) => {
       pollCount += 1;
+      markPollStarted();
       await (pollCount === 1 ? heldPoll : laterPolls);
       await route.continue();
     });
+    await guestPage.getByRole("button", { name: "Upload your photos" }).click();
+    await pollStarted;
+    await guestPage.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.jpg");
+    await expect(guestPage.getByRole("button", { name: "Upload 1 photo" })).toBeEnabled();
     await page.getByText("Require guests to enter their name").click();
     await expect(
       page.getByRole("checkbox", { name: "Require guests to enter their name" }),
@@ -241,12 +267,12 @@ test("A delayed name rejection cannot undo a newer optional policy", async ({ pa
     );
     releasePoll();
     await (await freshPolicy).finished();
-    await guestPage.evaluate(
-      () =>
-        new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        ),
+    // The page asks again only once it has taken in the newer answer.
+    const nextPolicy = guestPage.waitForRequest((request) =>
+      request.url().endsWith(`/api/gallery/${event.slug}/upload/policy`),
     );
+    await guest.clock.resume();
+    await nextPolicy;
     const rejection = guestPage.waitForResponse((response) =>
       response.url().endsWith(`/api/gallery/${event.slug}/upload/init`),
     );
