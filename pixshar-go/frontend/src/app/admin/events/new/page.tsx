@@ -67,7 +67,10 @@ export default function NewEventPage() {
   }
 
   function handleSlugChange(value: string) {
-    setSlug(slugify(value));
+    const link = slugify(value);
+    // Keep a separator that was just typed: the next word follows it. Quotes and accents are left
+    // out because on many keyboards they are dead keys that the next letter replaces.
+    setSlug(link && /[-_.&+\s]$/.test(value) ? `${link}-` : link);
     setSlugEdited(true);
   }
 
@@ -80,7 +83,7 @@ export default function NewEventPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ name, slug, description, password, status }),
+        body: JSON.stringify({ name, slug: slugify(slug), description, password, status }),
       });
 
       if (!res.ok) {
@@ -200,6 +203,7 @@ export default function NewEventPage() {
                     name="slug"
                     value={slug}
                     onChange={(e) => handleSlugChange(e.target.value)}
+                    onBlur={() => setSlug(slugify(slug))}
                     placeholder={t("slugPlaceholder")}
                     pattern="[a-z0-9\-]+"
                     h="40px"

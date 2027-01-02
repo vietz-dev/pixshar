@@ -613,7 +613,10 @@ export default function EventDetailPage() {
   async function handleSaveSlug(e: React.FormEvent) {
     e.preventDefault();
     const cleaned = slugify(slugDraft);
-    if (!cleaned) return;
+    if (!cleaned) {
+      toaster.create({ type: "error", title: tFields("required.slug") });
+      return;
+    }
     setSlugSaving(true);
     try {
       const res = await fetch(`/api/events/${id}`, {

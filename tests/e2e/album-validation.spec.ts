@@ -146,6 +146,73 @@ test("An album with a Japanese name gets a share link that opens it", async ({ p
   }
 });
 
+// Intent, from three faults found while fixing the suggested links: a link can be typed with
+// hyphens, an edited link that cannot be used is explained, and letters such as ø, æ and ł stay
+// readable.
+test("A typed share link keeps its hyphens and is saved without a trailing one", async ({
+  page,
+}) => {
+  const cookie = await apiSignIn();
+  await page.goto(`${WEB}/admin/events/new`);
+  await page.getByPlaceholder("e.g. Marlowe & June").fill("Wedding in Potsdam");
+  await page.getByPlaceholder("Guests enter this to unlock").fill(password);
+  const link = page.getByPlaceholder("slug");
+  const slug = uniqueSlug("hannah-and-jonas");
+  await link.fill("");
+  await link.pressSequentially(`${slug}-`);
+  await expect(link).toHaveValue(`${slug}-`);
+
+  const [created] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url() === `${WEB}/api/events` && response.request().method() === "POST",
+    ),
+    link.press("Enter"),
+  ]);
+  expect(created.status()).toBe(201);
+  const event: { id: string; slug: string } = await created.json();
+  try {
+    expect(event.slug).toBe(slug);
+  } finally {
+    await apiDeleteEvent(cookie, event.id);
+  }
+});
+
+test("Saving a link without Latin letters or digits explains what to enter", async ({ page }) => {
+  const cookie = await apiSignIn();
+  const event = await apiCreateEvent(cookie, {
+    name: "佐藤と鈴木の結婚式",
+    slug: uniqueSlug("wedding"),
+    password,
+  });
+
+  try {
+    await page.goto(`${WEB}/admin/events/${event.id}`);
+    await page.getByRole("button", { name: "Edit share link" }).click();
+    const link = page.getByPlaceholder("slug");
+    await link.fill("佐藤と鈴木");
+    await page.getByRole("button", { name: "Save link" }).click();
+
+    await expect(page.getByText("Enter a share link using a–z, 0–9, or hyphens.")).toBeVisible();
+    await expect(link).toHaveValue("佐藤と鈴木");
+  } finally {
+    await apiDeleteEvent(cookie, event.id);
+  }
+});
+
+test("The suggested link spells out letters that are more than a plain letter with an accent", async ({
+  page,
+}) => {
+  await page.goto(`${WEB}/admin/events/new`);
+  const name = page.getByPlaceholder("e.g. Marlowe & June");
+  const link = page.getByPlaceholder("slug");
+
+  await name.fill("Søren & Małgorzata Æbelø");
+  await expect(link).toHaveValue("soren-malgorzata-aebelo");
+  await name.fill("Þórunn Guðmundsdóttir & Đorđe Yıldız");
+  await expect(link).toHaveValue("thorunn-gudmundsdottir-dorde-yildiz");
+});
+
 test.describe("German album form", () => {
   test.use({ locale: "de-DE" });
 

@@ -1,5 +1,8 @@
 # Pixshar Knowledge Bundle — Update Log
 
+## 2027-01-02
+* **Change**: Share links spell letters such as ø, æ and ł as plain letters instead of hyphens. Updated [events](/data-model/events.md).
+
 ## 2027-01-01
 * **Change**: Owners preview an album, including a draft, with their own session instead of the gallery password. Updated [admin API](/api/admin-api.md) and [frontend](/architecture/frontend.md).
 * **Change**: Albums keep the order photos were picked in, and originals download under their own file name and real extension. Updated [photos](/data-model/photos.md), [upload API](/api/upload-api.md), [gallery API](/api/gallery-api.md) and [archive generation](/architecture/archive-generation.md).
