@@ -738,10 +738,11 @@ func (a *App) verifyUpload(ctx context.Context, p uploadCompletion, guest bool) 
 const receivedPhoto = `NOT (status='PENDING' AND native_upload_key IS NOT NULL
         AND native_ready_at IS NULL AND native_received_at IS NULL)`
 
-const photoCounts = `SELECT jsonb_build_object('total',count(*),
+const photoCountFields = `'total',count(*),
         'pending',count(*) FILTER(WHERE status IN ('PENDING','PROCESSING')),
-        'processed',count(*) FILTER(WHERE status='PROCESSED'),'failed',count(*) FILTER(WHERE status='FAILED'))
-        FROM photo WHERE "eventId"=$1 AND ` + receivedPhoto
+        'processed',count(*) FILTER(WHERE status='PROCESSED'),'failed',count(*) FILTER(WHERE status='FAILED')`
+const countedPhotos = ` FROM photo WHERE "eventId"=$1 AND ` + receivedPhoto
+const photoCounts = `SELECT jsonb_build_object(` + photoCountFields + `)` + countedPhotos
 
 func counts(r *web.Request, id string) (Object, error) {
 	return object(r, photoCounts, id)

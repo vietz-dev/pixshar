@@ -4,7 +4,7 @@ import { WEB, apiCreateEvent, apiDeleteEvent, apiSignIn, uniqueSlug } from "./he
 
 test.describe.configure({ timeout: 60_000 });
 
-// Stated intent: the owner can remove failed photos, and their notice goes for everyone.
+// Stated intent: no Retry for unrepeatable failures; removal clears the notice for everyone.
 test("owner removes a broken photo and the guests' notice with it", async ({ page, browser }) => {
   const cookie = await apiSignIn();
   const password = "gallery-pass-123";
@@ -34,8 +34,7 @@ test("owner removes a broken photo and the guests' notice with it", async ({ pag
     await expect(ownerNotice).toBeVisible({ timeout: 20_000 });
     await expect(guestNotice).toBeVisible();
 
-    await page.getByRole("button", { name: "Retry failed" }).click();
-    await expect(page.getByText(/^These photos can’t be retried/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry failed" })).toBeHidden();
     await page.getByRole("button", { name: "Remove", exact: true }).click();
     const question = page.getByRole("alertdialog", {
       name: "Remove 1 failed photo?",

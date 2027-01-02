@@ -71,7 +71,11 @@ test("Owner choice controls whether an account-free guest must enter a name", as
     await guestPage.getByLabel("Your name (required)").fill("Alex");
     await expect(submit).toBeEnabled();
     await submit.click();
-    await expect(guestPage.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+    await expect(
+      guestPage
+        .getByRole("dialog", { name: "Share your photos" })
+        .getByRole("button", { name: "Close", exact: true }),
+    ).toHaveCount(2);
 
     await page.getByText("Require guests to enter their name").click();
     await expect(setting).not.toBeChecked();
@@ -83,7 +87,11 @@ test("Owner choice controls whether an account-free guest must enter a name", as
     await expect(guestPage.getByLabel("Your name (optional)")).toBeVisible();
     await expect(guestPage.getByRole("button", { name: "Upload 1 photo" })).toBeEnabled();
     await guestPage.getByRole("button", { name: "Upload 1 photo" }).click();
-    await expect(guestPage.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+    await expect(
+      guestPage
+        .getByRole("dialog", { name: "Share your photos" })
+        .getByRole("button", { name: "Close", exact: true }),
+    ).toHaveCount(2);
   } finally {
     await guest.close();
     await apiDeleteEvent(cookie, event.id);
@@ -183,7 +191,11 @@ test("A guest with selected files can recover when the owner starts requiring na
     ).not.toBeVisible();
     await expect(retry).toBeEnabled();
     await retry.click();
-    await expect(guestPage.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+    await expect(
+      guestPage
+        .getByRole("dialog", { name: "Share your photos" })
+        .getByRole("button", { name: "Close", exact: true }),
+    ).toHaveCount(2);
     await expect(
       guestPage.getByText(
         "The gallery owner now requires a name. Enter one to retry your selected photos.",
@@ -291,7 +303,11 @@ test("A delayed name rejection cannot undo a newer optional policy", async ({ pa
     releaseLaterPolls();
     await guestPage.unroute(`**/api/gallery/${event.slug}/upload/init`);
     await retry.click();
-    await expect(guestPage.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+    await expect(
+      guestPage
+        .getByRole("dialog", { name: "Share your photos" })
+        .getByRole("button", { name: "Close", exact: true }),
+    ).toHaveCount(2);
     await guestPage.locator('input[type="file"]').setInputFiles("tests/fixtures/media/parity.png");
     await page.getByText("Require guests to enter their name").click();
     await expect(guestPage.getByLabel("Your name (required)")).toBeVisible();

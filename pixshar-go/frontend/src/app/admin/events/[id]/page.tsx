@@ -150,6 +150,7 @@ export default function EventDetailPage() {
     pending: 0,
     processed: 0,
     failed: 0,
+    canRetryFailed: false,
     total: 0,
   });
   const [retryingFailed, setRetryingFailed] = useState(false);
@@ -1755,21 +1756,23 @@ export default function EventDetailPage() {
                 {t("processing.failed", { count: uploadStatus.failed })}
               </Alert.Title>
               <Flex gap="8px">
-                <Button
-                  onClick={handleRetryFailed}
-                  disabled={retryingFailed || removingFailed}
-                  variant="outline"
-                  h="32px"
-                  px="13px"
-                  borderRadius="control"
-                  borderColor="colorPalette.200"
-                  bg="surface"
-                  color="danger"
-                  fontSize="12.5px"
-                  fontWeight="500"
-                >
-                  {retryingFailed ? t("processing.retrying") : t("processing.retryFailed")}
-                </Button>
+                {uploadStatus.canRetryFailed && !paymentHold && !entitlement?.uploadBlocked && (
+                  <Button
+                    onClick={handleRetryFailed}
+                    disabled={retryingFailed || removingFailed}
+                    variant="outline"
+                    h="32px"
+                    px="13px"
+                    borderRadius="control"
+                    borderColor="colorPalette.200"
+                    bg="surface"
+                    color="danger"
+                    fontSize="12.5px"
+                    fontWeight="500"
+                  >
+                    {retryingFailed ? t("processing.retrying") : t("processing.retryFailed")}
+                  </Button>
+                )}
                 <Button
                   onClick={() => setRemoveFailedOpen(true)}
                   disabled={retryingFailed || removingFailed}

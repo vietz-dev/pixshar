@@ -19,9 +19,10 @@ import (
 const eventJSON = `to_jsonb(event)-ARRAY['passwordHash','native_gallery_password_version','native_entitlement_required']||jsonb_build_object(
     'createdAt',to_char("createdAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'updatedAt',to_char("updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
-const photoJSON = `to_jsonb(photo)-ARRAY['native_ready_at','native_claim','native_lease_until','native_expected_size','native_put_expires_at','native_upload_key','native_probe_at','native_received_at',
-    'native_upload_id','native_upload_position','native_file_name','native_original_format']||
-    jsonb_build_object(` + photoPlaceJSON + `,
+const photoJSON = `jsonb_build_object('id',id,'eventId',"eventId",'photographerName',"photographerName",
+    'originalKey',"originalKey",'displayKey',"displayKey",'thumbKey',"thumbKey",'status',status,'uploadedBy',"uploadedBy",
+    'fileHash',"fileHash",'attempts',attempts,'lastError',"lastError",'sizeBytes',"sizeBytes",
+    'placeholderDataUrl',"placeholderDataUrl",` + photoPlaceJSON + `,
     'updatedAt',to_char("updatedAt",'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`
 
 // A page inserts photos that arrive on the live stream by these fields, in the order of albumPhotoOrder.

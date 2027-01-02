@@ -148,7 +148,11 @@ test("Replaces a nearly expired guest link before sending and completes the new 
     photoIds: [renewed.id],
     uploadTokens: { [renewed.id]: renewed.uploadToken },
   });
-  await expect(page.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Share your photos" })
+      .getByRole("button", { name: "Close", exact: true }),
+  ).toHaveCount(2);
 });
 
 // Too many upload starts should make people wait, not fail their photos.
