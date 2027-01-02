@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, type ReactNode, type SyntheticEvent } from "react";
 import { useTranslations } from "next-intl";
 import { Box, Button, chakra, Dialog, Flex, HStack, Image, Portal, Text } from "@chakra-ui/react";
+import { toaster } from "@/components/ui/toaster";
 
 interface LightboxPhoto {
   id: string;
@@ -18,8 +19,34 @@ interface LightboxProps {
   photoId: string;
   onShow: (photoId: string) => void;
   onClose: () => void;
-  onDownload?: (photoId: string) => Promise<string>;
+  /** Asks the API for a signed link; the view reports a refusal itself. */
+  onDownload?: (photoId: string) => Promise<Response>;
+  /** The API no longer knows the photo, which the live feed has not said yet. */
+  onMissing?: (photoId: string) => void;
   onDelete?: (photoId: string) => void;
+  /** A confirmation above the view. Anything outside the view cannot be clicked or read aloud. */
+  children?: ReactNode;
+}
+
+const keepFromPhoto = (e: SyntheticEvent) => e.stopPropagation();
+
+let downloadMessage: string | undefined;
+
+function explain(reason: string) {
+  downloadMessage = toaster.create({ type: "error", title: reason });
+}
+
+/** The photo after (or before) `from` in `order`, wrapping around, among those that are left. */
+export function photoBeside(
+  from: string,
+  order: string[],
+  direction: 1 | -1,
+  isLeft: (photoId: string) => boolean,
+): string | undefined {
+  const at = order.indexOf(from);
+  const others = [...order.slice(at + 1), ...order.slice(0, at)];
+  if (direction < 0) others.reverse();
+  return others.find(isLeft);
 }
 
 /** Shared chrome for the translucent controls floating over the image. */
@@ -35,7 +62,9 @@ export default function Lightbox({
   onShow,
   onClose,
   onDownload,
+  onMissing,
   onDelete,
+  children,
 }: LightboxProps) {
   const t = useTranslations("lightbox");
   const tCommon = useTranslations("common");
@@ -56,11 +85,9 @@ export default function Lightbox({
   }, [photos, photoId]);
 
   function step(direction: 1 | -1) {
-    const at = order.current.indexOf(photoId);
-    const others = [...order.current.slice(at + 1), ...order.current.slice(0, at)];
-    if (direction < 0) others.reverse();
     const left = new Set(photos.map((p) => p.id));
-    const next = others.find((id) => left.has(id)) ?? photos[0]?.id;
+    const next =
+      photoBeside(photoId, order.current, direction, (id) => left.has(id)) ?? photos[0]?.id;
     if (next) onShow(next);
   }
 
@@ -92,14 +119,23 @@ export default function Lightbox({
 
   async function handleDownload() {
     if (!onDownload || !photo) return;
+    // Updating a message in place keeps its first timer, so a second reason could vanish at once.
+    if (downloadMessage) toaster.remove(downloadMessage);
     setDownloading(true);
     try {
-      const url = await onDownload(photo.id);
-      // S3 presigned URL sends Content-Disposition: attachment;
-      // opening in a new tab triggers a download without leaving the page.
-      window.open(url, "_blank");
+      const res = await onDownload(photo.id);
+      if (res.status === 404) onMissing?.(photo.id);
+      else if (res.status === 429) explain(t("downloadLimit"));
+      else if (res.status === 401 || res.status === 403) explain(t("downloadNoAccess"));
+      else if (!res.ok) explain(t("downloadFailed"));
+      else {
+        const { url } = (await res.json()) as { url: string };
+        // S3 presigned URL sends Content-Disposition: attachment;
+        // opening in a new tab triggers a download without leaving the page.
+        if (!window.open(url, "_blank")) explain(t("downloadBlocked"));
+      }
     } catch {
-      // ignore
+      explain(t("downloadOffline"));
     } finally {
       setDownloading(false);
     }
@@ -412,6 +448,15 @@ export default function Lightbox({
                 <path d="m9 18 6-6-6-6" />
               </svg>
             </chakra.button>
+            {/* React passes its events up to the view, where they would close it or turn the page. */}
+            <Box
+              onClick={keepFromPhoto}
+              onTouchStart={keepFromPhoto}
+              onTouchEnd={keepFromPhoto}
+              onKeyDown={keepFromPhoto}
+            >
+              {children}
+            </Box>
           </Dialog.Content>
         </Dialog.Positioner>
       </Portal>

@@ -4,6 +4,7 @@
 * **Change**: The owner's photo stream also carries both ZIP states, so an album page or Preview holds one connection. Updated [admin API](/api/admin-api.md) and [frontend](/architecture/frontend.md).
 * **Change**: A gallery link that leads nowhere says so instead of asking for a password, and the ZIP page opened from Preview leads back to it. Updated [gallery API](/api/gallery-api.md) and [frontend](/architecture/frontend.md).
 * **Change**: Share links spell letters such as ø, æ and ł as plain letters instead of hyphens. Updated [events](/data-model/events.md).
+* **Change**: The owner's album page drops photos deleted in another window, and the full-size view explains a refused download. Updated [frontend](/architecture/frontend.md) and [admin API](/api/admin-api.md).
 
 ## 2027-01-01
 * **Change**: Unsent upload reservations are no longer counted as photos and are deleted on expiry, owners can remove failed photos, and the browser refuses unsupported files, asks before a running upload is left and measures its speed. Updated [upload API](/api/upload-api.md), [admin API](/api/admin-api.md) and [photos](/data-model/photos.md).

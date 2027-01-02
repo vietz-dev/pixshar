@@ -29,7 +29,7 @@ import {
 import { EVENT_STATUS_PALETTE } from "../../page";
 import { FilterChip, FilterChipCount } from "../../../../components/ui/filter-chip";
 import PhotoGrid from "../../../../components/PhotoGrid";
-import Lightbox from "../../../../components/Lightbox";
+import Lightbox, { photoBeside } from "../../../../components/Lightbox";
 import DownloadButton from "../../../../components/DownloadButton";
 import DownloadPanel, {
   type AlbumArchive,
@@ -174,6 +174,10 @@ export default function EventDetailPage() {
   const [pwSaving, setPwSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [deletingPhoto, setDeletingPhoto] = useState(false);
+  // The photo being deleted here and the order it was shown in, to find the one to show next.
+  const ownDeleteRef = useRef<{ photoId: string; order: string[] } | null>(null);
+  const removedPhotosRef = useRef<Set<string>>(new Set());
   const [queue, setQueue] = useState<UploadItem[]>([]);
   const [refused, setRefused] = useState<RefusedFile[]>([]);
   const [uploadPhase, setUploadPhase] = useState<UploadPhase>("idle");
@@ -230,7 +234,12 @@ export default function EventDetailPage() {
       .then((data) => {
         if (data) {
           const saved = savedFieldsRef.current;
-          setEvent(saved.version > startVersion ? { ...data, ...saved.values } : data);
+          setEvent({
+            ...data,
+            ...(saved.version > startVersion && saved.values),
+            // An answer that was on its way during a deletion still holds the deleted photo.
+            photos: data.photos.filter((p) => !removedPhotosRef.current.has(p.id)),
+          });
           setQuotaRevision((revision) => revision + 1);
         }
         setLoading(false);
@@ -360,6 +369,20 @@ export default function EventDetailPage() {
     return () => window.clearTimeout(timer);
   }, [entitlement?.expiresAt, now, fetchEvent]);
 
+  const removePhotos = useCallback((ids: string[]) => {
+    const removed = removedPhotosRef.current;
+    for (const photoId of ids) removed.add(photoId);
+    setEvent((prev) =>
+      prev ? { ...prev, photos: prev.photos.filter((p) => !removed.has(p.id)) } : prev,
+    );
+    // The live feed can report the owner's own deletion before the request answers.
+    const own = ownDeleteRef.current;
+    if (own && removed.has(own.photoId)) {
+      const next = photoBeside(own.photoId, own.order, 1, (photoId) => !removed.has(photoId));
+      setOpenPhotoId((open) => (open === own.photoId ? (next ?? null) : open));
+    }
+  }, []);
+
   const eventLoaded = !!event;
   useEffect(() => {
     if (!eventLoaded || event?.accessState) return;
@@ -404,10 +427,19 @@ export default function EventDetailPage() {
         return { ...prev, photos: [photo, ...prev.photos].sort(byAlbumOrder) };
       });
     });
-    // Let EventSource auto-reconnect on transient drops (don't close here).
-    es.onerror = () => {};
+    es.addEventListener("photo-removed", (e) => {
+      removePhotos((JSON.parse(e.data) as { ids: string[] }).ids);
+    });
+    // EventSource reconnects by itself, but the stream does not replay what it missed.
+    let dropped = false;
+    es.addEventListener("error", () => {
+      dropped = true;
+    });
+    es.addEventListener("open", () => {
+      if (dropped) fetchEvent();
+    });
     return () => es.close();
-  }, [id, eventLoaded, event?.accessState]);
+  }, [id, eventLoaded, event?.accessState, fetchEvent, removePhotos]);
 
   // Backfill safety net: photo-new events can be missed across an SSE reconnect
   // (no replay). Whenever the processed count rises — including the snapshot the
@@ -565,15 +597,26 @@ export default function EventDetailPage() {
   }
 
   async function handleDeletePhoto(photoId: string) {
-    const res = await fetch(`/api/events/${id}/photos/${photoId}`, {
-      method: "DELETE",
-      credentials: "include",
-    });
-    if (res.ok) {
+    // The server refuses a second deletion in the same album while one is running.
+    if (deletingPhoto) return;
+    setDeletingPhoto(true);
+    ownDeleteRef.current = { photoId, order: filteredPhotos.map((p) => p.id) };
+    try {
+      const res = await fetch(`/api/events/${id}/photos/${photoId}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      // 404: another window deleted it first.
+      if (!res.ok && res.status !== 404) throw new Error();
+      removePhotos([photoId]);
       toaster.create({ type: "success", title: t("deletePhoto.success") });
       fetchEvent();
-    } else {
+    } catch {
       toaster.create({ type: "error", title: t("deletePhoto.failed") });
+    } finally {
+      ownDeleteRef.current = null;
+      setDeletingPhoto(false);
+      setDeleteTarget((target) => (target === photoId ? null : target));
     }
   }
 
@@ -752,6 +795,13 @@ export default function EventDetailPage() {
       setActivePhotographer(null);
     }
   }, [photographers, activePhotographer]);
+
+  // Photos deleted in another window can empty the selection these dialogs are about.
+  useEffect(() => {
+    if (selectedIds.size > 0) return;
+    setBulkDeleteOpen(false);
+    setBulkRenameOpen(false);
+  }, [selectedIds]);
 
   function exitSelection() {
     setSelectionMode(false);
@@ -948,6 +998,21 @@ export default function EventDetailPage() {
     : null;
   const hasPending = uploadStatus.pending > 0;
   const shareLink = `${typeof window !== "undefined" ? window.location.origin : ""}/gallery/${event.slug}`;
+
+  const deletePhotoConfirmation = (
+    <AlertDialog
+      open={deleteTarget !== null}
+      title={t("deletePhoto.title")}
+      description={t("deletePhoto.description")}
+      cancelLabel={tCommon("cancel")}
+      confirmLabel={deletingPhoto ? "…" : t("deletePhoto.deleteButton")}
+      destructive
+      onCancel={() => setDeleteTarget(null)}
+      onConfirm={() => {
+        if (deleteTarget) handleDeletePhoto(deleteTarget);
+      }}
+    />
+  );
 
   const gridPhotos = filteredPhotos.map((p) => ({
     id: p.id,
@@ -2124,17 +2189,16 @@ export default function EventDetailPage() {
               }))}
               photoId={openPhotoId}
               onShow={setOpenPhotoId}
-              onClose={() => setOpenPhotoId(null)}
-              onDownload={async (photoId) => {
-                const res = await fetch(`/api/events/${id}/photos/${photoId}/download`, {
-                  credentials: "include",
-                });
-                const data = await res.json();
-                if (!res.ok) throw new Error(data.error || "Download failed");
-                return data.url;
-              }}
+              // Escape reaches the view even while the confirmation is the one to close.
+              onClose={() => (deleteTarget ? setDeleteTarget(null) : setOpenPhotoId(null))}
+              onDownload={(photoId) =>
+                fetch(`/api/events/${id}/photos/${photoId}/download`, { credentials: "include" })
+              }
+              onMissing={(photoId) => removePhotos([photoId])}
               onDelete={(photoId) => setDeleteTarget(photoId)}
-            />
+            >
+              {deletePhotoConfirmation}
+            </Lightbox>
           )}
 
           {error && (
@@ -2166,22 +2230,7 @@ export default function EventDetailPage() {
             onConfirm={handleRemoveFailed}
           />
 
-          {/* Delete single photo confirmation dialog */}
-          <AlertDialog
-            open={deleteTarget !== null}
-            title={t("deletePhoto.title")}
-            description={t("deletePhoto.description")}
-            cancelLabel={tCommon("cancel")}
-            confirmLabel={t("deletePhoto.deleteButton")}
-            destructive
-            onCancel={() => setDeleteTarget(null)}
-            onConfirm={() => {
-              if (deleteTarget) {
-                handleDeletePhoto(deleteTarget);
-                setDeleteTarget(null);
-              }
-            }}
-          />
+          {!openPhotoId && deletePhotoConfirmation}
 
           {/* Bulk delete confirmation dialog */}
           <AlertDialog

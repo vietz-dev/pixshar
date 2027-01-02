@@ -542,7 +542,12 @@
     "download": "Herunterladen",
     "downloading": "Lädt…",
     "photoAlt": "Foto",
-    "removed": "Dieses Foto wurde aus dem Album entfernt."
+    "removed": "Dieses Foto wurde aus dem Album entfernt.",
+    "downloadLimit": "In der letzten Minute wurden zu viele Fotos heruntergeladen. Warte eine Minute und versuche es dann erneut.",
+    "downloadNoAccess": "Dein Zugang zu diesem Album ist abgelaufen. Lade die Seite neu, um zu sehen, wie es weitergeht.",
+    "downloadBlocked": "Dein Browser hat den Download blockiert. Erlaube Pop-ups für diese Seite und versuche es dann erneut.",
+    "downloadOffline": "Der Download konnte nicht starten. Prüfe deine Internetverbindung und versuche es dann erneut.",
+    "downloadFailed": "Der Download konnte wegen eines Problems auf unserer Seite nicht starten. Versuche es gleich noch einmal."
   },
   "photoGrid": {
     "openPhoto": "Foto von {name} öffnen",
