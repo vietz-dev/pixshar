@@ -9,6 +9,7 @@ import PhotoGrid from "../../../../components/PhotoGrid";
 import Lightbox from "../../../../components/Lightbox";
 import UploadModal from "../../../../components/UploadModal";
 import DownloadButton from "../../../../components/DownloadButton";
+import type { AlbumArchive } from "../../../../components/DownloadPanel";
 import { toaster } from "@/components/ui/toaster";
 import { type LoadRetry, loadRetry, useLoadRetry } from "@/lib/loadRetry";
 import { byAlbumOrder } from "../../../../lib/photoOrder";
@@ -72,6 +73,7 @@ export default function GalleryViewPage() {
     failed: 0,
   });
   const [activePhotographer, setActivePhotographer] = useState<string | null>(null);
+  const [ownerArchive, setOwnerArchive] = useState<AlbumArchive>();
   const streamedPhotosRef = useRef<Map<string, { photo: GalleryPhoto; seq: number }>>(new Map());
   const removedPhotosRef = useRef<Map<string, number>>(new Map());
   const fetchGenRef = useRef(0);
@@ -239,6 +241,11 @@ export default function GalleryViewPage() {
     es.addEventListener("photo-removed", (e) => {
       if (revokedRef.current) return;
       removePhotos((JSON.parse(e.data) as { ids: string[] }).ids);
+    });
+    // Only the owner's stream carries ZIP states; a guest's download button opens its own.
+    es.addEventListener("download-status", (e) => {
+      const archive = JSON.parse(e.data) as AlbumArchive;
+      if (archive.quality === "DISPLAY") setOwnerArchive(archive);
     });
     es.addEventListener("error", () => {
       // Revalidate authorization on stream failure without blanking transient network errors.
@@ -502,6 +509,8 @@ export default function GalleryViewPage() {
             <DownloadButton
               slug={gallery.slug}
               eventId={eventId}
+              preview={!!eventId}
+              archive={ownerArchive}
               photoCount={processedPhotos.length}
               emptyState={
                 photoCounts.pending > 0

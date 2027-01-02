@@ -62,7 +62,7 @@ const waitingBuild =
 
 // "Close" and "Cancel" did not say which one ends the build, and the section had two headings.
 test("Canceling a ZIP build names both choices under one heading", async ({ page, album }) => {
-  await page.route("**/download/status/stream?quality=DISPLAY", (route) =>
+  await page.route("**/photos/status/stream", (route) =>
     route.fulfill({ contentType: "text/event-stream", body: waitingBuild }),
   );
   await page.goto(`${WEB}/admin/events/${album.id}`);

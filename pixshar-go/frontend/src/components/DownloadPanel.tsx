@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { Badge, Box, Button, Card, Flex, Progress, SimpleGrid, Text } from "@chakra-ui/react";
 import AlertDialog from "./AlertDialog";
@@ -8,9 +8,9 @@ import type { DownloadState } from "./DownloadButton";
 
 type Quality = "DISPLAY" | "ORIGINAL";
 
-interface AdminDownloadState {
+/** One variant's ZIP state, as the owner's live stream sends it. */
+export interface AlbumArchive extends DownloadState {
   quality: Quality;
-  status: string;
   photoCount: number;
   processedPhotos: number;
   uploadProgress: number;
@@ -19,8 +19,10 @@ interface AdminDownloadState {
   partCount: number;
   debounceUntil: string | null;
   failureReason: string | null;
-  updatedAt: string;
+  updatedAt: string | null;
 }
+
+export type AlbumArchives = Partial<Record<Quality, AlbumArchive>>;
 
 /** Status → Chakra colorPalette for the state badge. */
 const STATUS_PALETTE: Record<string, string> = {
@@ -48,10 +50,10 @@ const actionBase = {
 
 export default function DownloadPanel({
   eventId,
-  onDisplayArchive,
+  archives,
 }: {
   eventId: string;
-  onDisplayArchive: (state: DownloadState) => void;
+  archives: AlbumArchives;
 }) {
   const t = useTranslations("download.panel");
   return (
@@ -59,13 +61,14 @@ export default function DownloadPanel({
       <VariantPanel
         eventId={eventId}
         quality="DISPLAY"
-        onState={onDisplayArchive}
+        state={archives.DISPLAY}
         label={t("variantKompakt")}
         hint={t("variantKompaktHint")}
       />
       <VariantPanel
         eventId={eventId}
         quality="ORIGINAL"
+        state={archives.ORIGINAL}
         label={t("variantOriginal")}
         hint={t("variantOriginalHint")}
       />
@@ -76,19 +79,17 @@ export default function DownloadPanel({
 function VariantPanel({
   eventId,
   quality,
-  onState,
+  state,
   label,
   hint,
 }: {
   eventId: string;
   quality: Quality;
-  onState?: (state: DownloadState) => void;
+  state?: AlbumArchive;
   label: string;
   hint: string;
 }) {
   const t = useTranslations("download.panel");
-  const [state, setState] = useState<AdminDownloadState | null>(null);
-  const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
 
@@ -101,24 +102,6 @@ function VariantPanel({
     FAILED: t("statusFailed"),
     CANCELLED: t("statusCancelled"),
   };
-
-  useEffect(() => {
-    const es = new EventSource(`/api/events/${eventId}/download/status/stream?quality=${quality}`, {
-      withCredentials: true,
-    });
-    es.addEventListener("download-status", (e) => {
-      const data = JSON.parse(e.data);
-      setState(data);
-      onState?.(data);
-      setLoading(false);
-    });
-    // Don't close on error — let EventSource auto-reconnect after a transient
-    // drop (the browser stops on its own for hard failures like 401/404).
-    es.onerror = () => {
-      setLoading(false);
-    };
-    return () => es.close();
-  }, [eventId, quality, onState]);
 
   async function handleBuildNow() {
     setActionLoading("buildNow");
@@ -177,7 +160,7 @@ function VariantPanel({
     mb: "12px",
   } as const;
 
-  if (loading) {
+  if (!state) {
     return (
       <Card.Root {...panelProps}>
         <Card.Body p="16px">
@@ -186,14 +169,6 @@ function VariantPanel({
             {t("loadingStatus")}
           </Text>
         </Card.Body>
-      </Card.Root>
-    );
-  }
-
-  if (!state) {
-    return (
-      <Card.Root {...panelProps}>
-        <Card.Body p="16px">{titleBlock}</Card.Body>
       </Card.Root>
     );
   }

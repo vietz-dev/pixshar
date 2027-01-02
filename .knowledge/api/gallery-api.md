@@ -3,12 +3,12 @@ type: API
 title: Gallery API
 description: Guest gallery unlock, photo access, uploads and archive downloads.
 tags: [api, gallery, guests]
-timestamp: 2027-01-01T00:00:00Z
+timestamp: 2027-01-02T00:00:00Z
 ---
 
 # Gallery access
 
-`GET /api/gallery/{slug}/info` returns public gallery information for non-`DRAFT` galleries; paid albums must also have an active entitlement. `POST /api/gallery/{slug}/unlock` checks the same access conditions and the password before issuing a signed per-event `gallery_{slug}` cookie. Other gallery endpoints require that cookie, check the event's active access and reject a token for another event. The current cookie path is `/`; the signed event identifier enforces scope.
+`GET /api/gallery/{slug}/info` returns public gallery information for non-`DRAFT` galleries; paid albums must also have an active entitlement. Any other slug returns the same `404`, so a draft cannot be told apart from a link that never existed. `POST /api/gallery/{slug}/unlock` checks the same access conditions and the password before issuing a signed per-event `gallery_{slug}` cookie. Other gallery endpoints require that cookie, check the event's active access and reject a token for another event. The current cookie path is `/`; the signed event identifier enforces scope.
 
 Each process allows five wrong passwords per minute per gallery and client address. In-flight checks temporarily reserve slots so simultaneous guesses cannot exceed that allowance; correct passwords release their slots. A separate ceiling of 120 unlock attempts per minute per client address across galleries bounds password hashing.
 

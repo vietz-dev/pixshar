@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
+import { usePage } from "@inertiajs/react";
 import { useTranslations } from "next-intl";
 import { Box, Button, chakra, Flex, Heading, Spinner, Stack, Tabs, Text } from "@chakra-ui/react";
 import { toaster } from "@/components/ui/toaster";
@@ -97,8 +98,12 @@ export default function GalleryDownloadPage() {
   const router = useRouter();
   const { id: eventId, slug } = params;
   const archiveURL = eventId ? `/api/events/${eventId}/download` : `/api/gallery/${slug}/download`;
-  const backPath = eventId ? `/admin/events/${eventId}` : `/gallery/${slug}/view`;
-  const backLabel = eventId ? t("backToAlbum") : t("backToGallery");
+  const fromPreview = new URLSearchParams(usePage().url.split("?")[1]).get("from") === "preview";
+  const [backPath, backLabel] = !eventId
+    ? [`/gallery/${slug}/view`, t("backToGallery")]
+    : fromPreview
+      ? [`/admin/events/${eventId}/preview`, t("backToPreview")]
+      : [`/admin/events/${eventId}`, t("backToAlbum")];
   const storageScope = eventId ? `pixshar_owner_dl_${eventId}` : `pixshar_dl_${slug}`;
 
   const [payload, setPayload] = useState<DownloadPayload | null>(null);

@@ -3,7 +3,7 @@ type: API
 title: Admin API
 description: Admin-only endpoints for event CRUD, photo management, processing status, and archive control.
 tags: [api, admin]
-timestamp: 2027-01-01T00:00:00Z
+timestamp: 2027-01-02T00:00:00Z
 ---
 
 # Authentication
@@ -55,7 +55,7 @@ Manual verified-payment attestation is disabled unless both paid albums and manu
 Returns current counts: `{ total, pending, processed, failed }`. Used for the admin progress bar.
 
 ## GET /api/upload/events/:id/photos/status/stream
-The SSE stream reports photo processing status; a separate archive stream reports archive build status. Each Go web process shares a photo watcher per active gallery; archive status still polls per stream.
+The one SSE stream behind the album page and its Preview. It sends `photo-status`, `photo-new` and `photo-removed` like the guest photo stream, plus `download-status` with the DownloadJob state of each variant, told apart by `quality`. Keep new owner updates on this stream: over plain HTTP a browser opens at most six connections to a site across all tabs, and every open stream holds one. Each Go web process shares a photo watcher per active gallery; archive status still polls per stream.
 
 # Archive Control
 
@@ -77,7 +77,7 @@ Marks every part of that variant `STALE` and reconciles, regenerating each part'
 Cancels a QUEUED/BUILDING/DEBOUNCING job for that variant. Already-committed (immutable) parts stay downloadable, and the guest payload stops announcing a rebuild.
 
 ## GET /api/events/:id/download/status/stream?quality=…
-SSE stream for real-time build progress of the selected variant (server-filtered by `quality`), pushed on state changes.
+SSE stream for real-time build progress of the selected variant (server-filtered by `quality`), pushed on state changes. The pages read the same states from the owner's photo stream above; this one remains for pages loaded before that change.
 
 # Auth Routes
 

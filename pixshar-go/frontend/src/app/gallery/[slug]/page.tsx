@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { Box, Button, Field, Flex, Heading, Input, Text } from "@chakra-ui/react";
+import { toaster } from "@/components/ui/toaster";
 import { retryAfterSeconds } from "@/lib/retryAfter";
 
 interface GalleryEvent {
@@ -21,9 +22,15 @@ export default function GalleryGatePage() {
   const [loading, setLoading] = useState(false);
   const [event, setEvent] = useState<GalleryEvent | null>(null);
   const [loadingEvent, setLoadingEvent] = useState(true);
+  const [notFound, setNotFound] = useState(false);
   const router = useRouter();
   const params = useParams();
   const slug = params.slug as string;
+
+  // An open gallery that loses its link sends its guest here with a toast asking for the password again.
+  useEffect(() => {
+    if (notFound) toaster.dismiss();
+  }, [notFound]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -41,6 +48,8 @@ export default function GalleryGatePage() {
         if (info.ok) {
           const data = (await info.json()) as GalleryEvent;
           if (!signal.aborted) setEvent(data);
+        } else if (info.status === 404 && !signal.aborted) {
+          setNotFound(true);
         }
       } catch {
         // The password form can still retry after a transient request failure.
@@ -70,7 +79,8 @@ export default function GalleryGatePage() {
       } else if (res.status === 401) {
         setError(t("invalidPassword"));
       } else if (res.status === 404) {
-        setError(t("notAvailable"));
+        // The owner can change the link while this form is open.
+        setNotFound(true);
       } else if (res.status === 429) {
         setError(t("tooManyAttempts", { seconds: retryAfterSeconds(res) }));
       } else {
@@ -113,16 +123,18 @@ export default function GalleryGatePage() {
         textAlign="center"
         animation="pxRise .55s ease both"
       >
-        <Text
-          fontSize="12px"
-          letterSpacing=".22em"
-          textTransform="uppercase"
-          color="rgba(255,255,255,.82)"
-          fontWeight="500"
-          mb="14px"
-        >
-          {t("privateGallery")}
-        </Text>
+        {!notFound && (
+          <Text
+            fontSize="12px"
+            letterSpacing=".22em"
+            textTransform="uppercase"
+            color="rgba(255,255,255,.82)"
+            fontWeight="500"
+            mb="14px"
+          >
+            {t("privateGallery")}
+          </Text>
+        )}
         <Heading
           as="h1"
           fontFamily="serif"
@@ -134,86 +146,88 @@ export default function GalleryGatePage() {
           letterSpacing="-.01em"
           textShadow="0 2px 20px rgba(0,0,0,.25)"
         >
-          {event?.name || t("galleryFallback")}
+          {notFound ? t("notFoundTitle") : event?.name || t("galleryFallback")}
         </Heading>
         <Text fontSize="14px" color="rgba(255,255,255,.85)" mb="30px">
-          {event?.description || t("descriptionFallback")}
+          {notFound ? t("notFoundDescription") : event?.description || t("descriptionFallback")}
         </Text>
-        <Box
-          bg="rgba(255,255,255,.97)"
-          backdropFilter="blur(8px)"
-          borderRadius="16px"
-          boxShadow="0 20px 50px -18px rgba(0,0,0,.5)"
-          px="22px"
-          py="24px"
-          textAlign="left"
-        >
-          <Flex
-            align="center"
-            justify="center"
-            gap="8px"
-            fontSize="13.5px"
-            fontWeight="500"
-            color="gray.600"
-            mb="16px"
+        {!notFound && (
+          <Box
+            bg="rgba(255,255,255,.97)"
+            backdropFilter="blur(8px)"
+            borderRadius="16px"
+            boxShadow="0 20px 50px -18px rgba(0,0,0,.5)"
+            px="22px"
+            py="24px"
+            textAlign="left"
           >
-            <svg
-              width="15"
-              height="15"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
+            <Flex
+              align="center"
+              justify="center"
+              gap="8px"
+              fontSize="13.5px"
+              fontWeight="500"
+              color="gray.600"
+              mb="16px"
             >
-              <rect x="4" y="11" width="16" height="10" rx="2"></rect>
-              <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
-            </svg>
-            {t("isPrivate")}
-          </Flex>
-          <form onSubmit={handleSubmit}>
-            <Field.Root invalid={!!error}>
-              <Input
-                type="password"
-                aria-label={t("passwordPlaceholder")}
-                autoComplete="current-password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={t("passwordPlaceholder")}
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <rect x="4" y="11" width="16" height="10" rx="2"></rect>
+                <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
+              </svg>
+              {t("isPrivate")}
+            </Flex>
+            <form onSubmit={handleSubmit}>
+              <Field.Root invalid={!!error}>
+                <Input
+                  type="password"
+                  aria-label={t("passwordPlaceholder")}
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={t("passwordPlaceholder")}
+                  h="42px"
+                  px="14px"
+                  borderRadius="9px"
+                  fontSize="14.5px"
+                  textAlign="center"
+                  letterSpacing=".04em"
+                />
+                <Field.ErrorText
+                  fontSize="12.5px"
+                  justifyContent="center"
+                  textAlign="center"
+                  w="100%"
+                  mt="6px"
+                  mb="8px"
+                >
+                  {error}
+                </Field.ErrorText>
+              </Field.Root>
+              <Button
+                type="submit"
+                disabled={loading}
+                colorPalette="accent"
+                w="100%"
                 h="42px"
-                px="14px"
+                mt="14px"
                 borderRadius="9px"
                 fontSize="14.5px"
-                textAlign="center"
-                letterSpacing=".04em"
-              />
-              <Field.ErrorText
-                fontSize="12.5px"
-                justifyContent="center"
-                textAlign="center"
-                w="100%"
-                mt="6px"
-                mb="8px"
+                fontWeight="500"
+                boxShadow="0 1px 2px rgba(0,0,0,.08)"
               >
-                {error}
-              </Field.ErrorText>
-            </Field.Root>
-            <Button
-              type="submit"
-              disabled={loading}
-              colorPalette="accent"
-              w="100%"
-              h="42px"
-              mt="14px"
-              borderRadius="9px"
-              fontSize="14.5px"
-              fontWeight="500"
-              boxShadow="0 1px 2px rgba(0,0,0,.08)"
-            >
-              {loading ? t("unlocking") : t("unlock")}
-            </Button>
-          </form>
-        </Box>
+                {loading ? t("unlocking") : t("unlock")}
+              </Button>
+            </form>
+          </Box>
+        )}
         <Flex
           align="center"
           justify="center"

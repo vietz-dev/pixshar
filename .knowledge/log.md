@@ -1,6 +1,8 @@
 # Pixshar Knowledge Bundle — Update Log
 
 ## 2027-01-02
+* **Change**: The owner's photo stream also carries both ZIP states, so an album page or Preview holds one connection. Updated [admin API](/api/admin-api.md) and [frontend](/architecture/frontend.md).
+* **Change**: A gallery link that leads nowhere says so instead of asking for a password, and the ZIP page opened from Preview leads back to it. Updated [gallery API](/api/gallery-api.md) and [frontend](/architecture/frontend.md).
 * **Change**: Share links spell letters such as ø, æ and ł as plain letters instead of hyphens. Updated [events](/data-model/events.md).
 
 ## 2027-01-01

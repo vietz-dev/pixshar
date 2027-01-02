@@ -116,7 +116,7 @@ func (s *photoSnapshot) get() ([]Object, Object, <-chan struct{}, <-chan struct{
 	return s.photos, s.status, s.change, s.refresh, s.finished, s.err
 }
 
-func live(r *web.Request, id string, release func(), poll bool, step func(func(web.Event) error) (<-chan struct{}, error)) *web.Response {
+func live(r *web.Request, id string, release func(), poll bool, step streamStep) *web.Response {
 	a := From(r)
 	var guest [32]byte
 	isGuest := r.PathValue("slug") != ""
@@ -226,12 +226,52 @@ func liveAuthorized(r *web.Request, id string) bool {
 	return err == nil && active
 }
 
+type streamStep func(send func(web.Event) error) (<-chan struct{}, error)
+
 func PhotoStream(r *web.Request, id string) *web.Response {
+	release, photos, err := photoUpdates(r, id)
+	if err != nil {
+		return failure(err)
+	}
+	return live(r, id, release, false, photos)
+}
+
+// OwnerStream adds both ZIP states to the photo updates. One connection carries them all because a browser
+// opens at most six to a site over plain HTTP, counted across every tab.
+func OwnerStream(r *web.Request, id string) *web.Response {
+	release, photos, err := photoUpdates(r, id)
+	if err != nil {
+		return failure(err)
+	}
+	archives := make(map[string]Object)
+	return live(r, id, release, true, func(send func(web.Event) error) (<-chan struct{}, error) {
+		changed, err := photos(send)
+		if err != nil {
+			return nil, err
+		}
+		for _, quality := range []string{"DISPLAY", "ORIGINAL"} {
+			current, err := archiveStatus(r, id, quality)
+			if err != nil {
+				return nil, err
+			}
+			if reflect.DeepEqual(current, archives[quality]) {
+				continue
+			}
+			if err := send(web.Event{Name: "download-status", Data: current}); err != nil {
+				return nil, err
+			}
+			archives[quality] = current
+		}
+		return changed, nil
+	})
+}
+
+func photoUpdates(r *web.Request, id string) (release func(), step streamStep, err error) {
 	var previous Object
 	seen := make(map[string]bool)
 	ids, err := objects(r, `SELECT jsonb_build_object('id',id) FROM photo WHERE "eventId"=$1 AND status='PROCESSED'`, id)
 	if err != nil {
-		return failure(err)
+		return nil, nil, err
 	}
 	for _, photo := range ids {
 		seen[photo["id"].(string)] = true
@@ -240,7 +280,7 @@ func PhotoStream(r *web.Request, id string) *web.Response {
 	// A query already in flight can contain photos deleted before this stream opened.
 	initial := snapshot.nextGeneration()
 	// Share per-album photo and count snapshots from watchPhotos instead of polling DB per connection.
-	return live(r, id, func() { From(r).releasePhotoSnapshot(id, snapshot) }, false, func(send func(web.Event) error) (<-chan struct{}, error) {
+	return func() { From(r).releasePhotoSnapshot(id, snapshot) }, func(send func(web.Event) error) (<-chan struct{}, error) {
 		photos, current, changed, refresh, finished, err := snapshot.get()
 		if err != nil {
 			return nil, err
@@ -294,7 +334,7 @@ func PhotoStream(r *web.Request, id string) *web.Response {
 			seen[key] = true
 		}
 		return changed, nil
-	})
+	}, nil
 }
 
 func ArchiveStream(r *web.Request, id string) *web.Response {
