@@ -1,6 +1,6 @@
 {
   "name": "pixshar",
-  "version": "0.0.31",
+  "version": "0.1.0",
   "private": true,
   "scripts": {
     "build:frontend": "sh pixshar-go/scripts/build-frontend.sh",
